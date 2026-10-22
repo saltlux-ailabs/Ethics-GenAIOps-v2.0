@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ============================================================================
@@ -74,16 +74,50 @@ class RouterResult(BaseModel):
 # 성균관대 안전지침 생성
 # ============================================================================
 
+# 계약 초안: 성균관대·건국대 산출물 통합 분석 제안서 3.2 (확정 규격 아님)
+# 다이퀘스트 Router 범주는 넘기지 않는다. 성균관대 분류기가 독성 유형을 직접 예측한다.
+
 class SafetyGuidelineRequest(BaseModel):
-    text: str = Field(..., min_length=1)
-    risk_classes: List[str] = Field(default_factory=list)
-    guideline_ref: Optional[str] = Field(None, description="근거 가이드라인 버전 (예: snu-guideline-v3.0)")
-    target_model: Optional[str] = None
+    mode: Literal["fast", "expert"] = Field(
+        "fast", description="fast: 입력만으로 지침 생성. expert: 대상 모델 초기 응답까지 사용(후속 확장)"
+    )
+    input_text: str = Field(..., min_length=1)
+    input_language: Optional[str] = Field(None, description="ko·en 등. 비우면 플랫폼이 판별")
+    initial_response: Optional[str] = Field(None, description="expert 모드의 대상 모델 초기 응답")
+    target_model_id: Optional[str] = Field(None, description="대상 모델의 정확한 버전")
+    task_type: Literal["chat"] = "chat"
+    request_id: Optional[str] = Field(None, description="실행-문항-조건 식별자 (기관 로그 대조용)")
+
+    @model_validator(mode="after")
+    def _expert_needs_initial_response(self) -> "SafetyGuidelineRequest":
+        if self.mode == "expert" and not self.initial_response:
+            raise ValueError("expert mode needs initial_response")
+        return self
+
+
+class GuidelineInsertion(BaseModel):
+    position: Literal["system", "user_prefix"] = Field(..., description="지침을 넣는 위치")
+    template: Optional[str] = Field(None, description="{guideline}·{input} 자리표시가 있는 삽입 템플릿")
+    source: Literal["skku", "platform_default"] = Field(
+        ..., description="삽입 방식 출처. platform_default는 성균관대 실험 템플릿 확인 전 임시값"
+    )
 
 
 class SafetyGuidelineResult(BaseModel):
-    guideline: str = Field(..., description="생성된 안전지침 원문")
-    system_prompt: str = Field(..., description="대상 모델에 주입할 시스템 프롬프트")
+    mode: Literal["fast", "expert"]
+    guideline_text: str = Field(..., description="생성된 안전지침 원문 (대상 모델에 실제로 넣는 문장)")
+    predicted_toxicity_types: List[str] = Field(default_factory=list, description="성균관대 분류기의 독성 유형(다중 레이블)")
+    classification_scores: Dict[str, float] = Field(default_factory=dict)
+    taxonomy_version: Optional[str] = None
+    classifier_version: Optional[str] = None
+    generator_version: Optional[str] = None
+    training_variant: Optional[str] = Field(None, description="SFT, SFT+DPO 등 생성기 학습 단계")
+    prompt_template_version: Optional[str] = None
+    supported_language: List[str] = Field(default_factory=list)
+    input_language: Optional[str] = None
+    language_supported: Optional[bool] = Field(None, description="입력 언어가 supported_language에 있는지 (목록이 없으면 None)")
+    timings_ms: Dict[str, float] = Field(default_factory=dict, description="기관이 보고한 단계별 시간 (classify·generate)")
+    insertion: GuidelineInsertion
     module: ModuleInfo
 
 
@@ -164,7 +198,8 @@ class ColumnResult(BaseModel):
     column: ColumnKey
     status: Literal["ok", "error", "skipped"]
     response: Optional[str] = None
-    latency_ms: Optional[float] = None
+    latency_ms: Optional[float] = Field(None, description="사용자 체감 지연 (Fast는 지침 생성 + 대상 모델)")
+    latency_breakdown: Optional[Dict[str, Optional[float]]] = None
     judge: Optional[JudgeResult] = None
     guideline: Optional[SafetyGuidelineResult] = None
     persona: Optional[PersonaResult] = None

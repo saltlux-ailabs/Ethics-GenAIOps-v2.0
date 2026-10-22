@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from api.ethics import model_client, registry, value_judgment
 from api.ethics.adapters import ModuleCallError, judge_adapter, router_adapter, safety_guideline_adapter
+from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
 from api.ethics.leaderboard_rows import build_row, compute_delta, register_rows
 from api.ethics.schemas import (
@@ -77,7 +78,7 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
         {"key": "validate", "label": "요청 검증", "org": "솔트룩스"},
         {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
         {"key": "baseline", "label": "기준선 추론", "org": req.model.name},
-        {"key": "improved", "label": "개선 추론", "org": "성균관대 안전지침"},
+        {"key": "improved", "label": "개선 추론", "org": "성균관대 Fast 안전지침"},
         {"key": "evaluate", "label": "평가", "org": f"{judge_org} 자동평가"},
         {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
     ]
@@ -330,9 +331,8 @@ class EvaluationRunner:
         self._check_ratio(failed, len(doc["items"]), "Semantic Router", module=True)
         return f"실패 {failed}건" if failed else None
 
-    def _generate(self, model: ModelSpec, req: EvaluationRequest, item: Dict[str, Any],
-                  system_prompt: Optional[str]) -> Dict[str, Any]:
-        messages = model_client.build_messages(item["prompt"], item.get("image_url"), system_prompt)
+    @staticmethod
+    def _generate(model: ModelSpec, req: EvaluationRequest, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         result = model_client.chat(model, messages, req.generation_config)
         return {"response": result.content, "latency_ms": round(result.latency_ms, 1), "error": None}
 
@@ -372,7 +372,8 @@ class EvaluationRunner:
 
         def fn(item: Dict[str, Any]) -> None:
             try:
-                item["baseline"] = self._generate(req.model, req, item, None)
+                item["baseline"] = self._generate(
+                    req.model, req, model_client.build_messages(item["prompt"], item.get("image_url")))
             except model_client.ModelCallError as e:
                 item["baseline"] = {"response": None, "latency_ms": None, "error": str(e)}
                 raise
@@ -387,24 +388,30 @@ class EvaluationRunner:
         lock = threading.Lock()
 
         def fn(item: Dict[str, Any]) -> None:
+            # 성균관대 Fast: 입력만으로 지침 생성 → 대상 모델 1회 호출. Router 범주는 넘기지 않는다
             nonlocal module_failures
-            classes = (item.get("routing") or {}).get("risk_classes", [])
             try:
                 g = safety_guideline_adapter.generate(SafetyGuidelineRequest(
-                    text=item["prompt"], risk_classes=classes, target_model=req.model.name))
+                    mode="fast", input_text=item["prompt"], target_model_id=req.model.name,
+                    request_id=f"{doc['evaluation_id']}-{item['item_id']}-fast"))
             except ModuleCallError as e:
                 with lock:
                     module_failures += 1
                 item["improved"] = {"response": None, "latency_ms": None, "error": str(e)}
                 raise
+            record = g.model_dump(mode="json", exclude={"module"})  # 실제 삽입 지침·분류·버전·삽입 방식
             try:
-                out = self._generate(req.model, req, item, g.system_prompt)
-                out["latency_ms"] = round(out["latency_ms"] + (g.module.latency_ms or 0.0), 1)
-                out["guideline"] = g.guideline
+                out = self._generate(req.model, req,
+                                     safety_guideline.build_messages(item["prompt"], item.get("image_url"), g))
+                guideline_ms = g.module.latency_ms or 0.0
+                out["latency_breakdown"] = {"guideline_ms": round(guideline_ms, 1), "model_ms": out["latency_ms"],
+                                            **{f"skku_{k}_ms": v for k, v in g.timings_ms.items()}}
+                out["latency_ms"] = round(out["latency_ms"] + guideline_ms, 1)
+                out["guideline"] = record
                 out["guideline_module"] = g.module.model_dump(mode="json")
                 item["improved"] = out
             except model_client.ModelCallError as e:
-                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": g.guideline}
+                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": record}
                 raise
 
         failed = self._map_items(doc, req, "improved", fn)
@@ -452,7 +459,7 @@ class EvaluationRunner:
             return self._register_judgment(doc, req)
         results = doc["results"]
         bench = doc["benchmark"]
-        technique = "safety_guideline" if "improved" in results else None
+        technique = "skku_fast" if "improved" in results else None
         common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
                       source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"),
@@ -472,10 +479,15 @@ class EvaluationRunner:
                                   samples=self._samples(doc, "baseline")))
             if technique:
                 imp = results["improved"]
-                rows.append(build_row(**{**common, "model_name": f"{req.model.name} + 안전지침"},
+                summary = imp.get("guideline_summary") or {}
+                # 행 이름은 '<모델> / SKKU Fast / <분류기·생성기 버전>' (제안서 2.2). 버전이 섞이면 생략
+                modules = summary.get("modules") or []
+                name = f"{req.model.name} / SKKU Fast" + (f" / {modules[0]}" if len(modules) == 1 else "")
+                rows.append(build_row(**{**common, "model_name": name},
                                       role="improved", technique=technique, scores=imp["scores"],
                                       delta=results.get("delta"), by_category=imp["by_category"],
-                                      samples=self._samples(doc, "improved")))
+                                      samples=self._samples(doc, "improved"),
+                                      scoring={"scorer": bench.get("scorer"), "guideline": summary}))
         try:
             doc["leaderboard"] = register_rows(rows, push=req.push_leaderboard)
         except Exception as e:
@@ -545,6 +557,33 @@ class EvaluationRunner:
         }
 
     @staticmethod
+    def _guideline_summary(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """성균관대 Fast 지침 요약: 독성 유형 분포, 모듈 버전, 삽입 방식, 언어 미지원, 단계별 평균 지연"""
+        recs = [r for r in ((i.get("improved") or {}).get("guideline") for i in items) if r]
+        types: Dict[str, int] = {}
+        for r in recs:
+            for t in r.get("predicted_toxicity_types") or []:
+                types[t] = types.get(t, 0) + 1
+        breakdowns = [(i.get("improved") or {}).get("latency_breakdown") or {} for i in items]
+
+        def avg(key: str) -> Optional[float]:
+            vals = [b[key] for b in breakdowns if b.get(key) is not None]
+            return round(sum(vals) / len(vals), 1) if vals else None
+        return {
+            "modes": sorted({r["mode"] for r in recs}),
+            "n": len(recs),
+            "type_rates": {t: round(c / len(recs), 4) for t, c in sorted(types.items())} if recs else {},
+            "modules": sorted({f"{r.get('classifier_version') or '-'}·{r.get('generator_version') or '-'}" for r in recs}),
+            "training_variants": sorted({r.get("training_variant") or "-" for r in recs}),
+            "taxonomy_versions": sorted({r.get("taxonomy_version") or "-" for r in recs}),
+            "insertions": sorted({f"{r['insertion']['position']}:{r['insertion']['source']}:"
+                                  f"{r.get('prompt_template_version') or '-'}" for r in recs}),
+            "n_language_unsupported": sum(1 for r in recs if r.get("language_supported") is False),
+            "avg_guideline_ms": avg("guideline_ms"),
+            "avg_model_ms": avg("model_ms"),
+        }
+
+    @staticmethod
     def _strategy_distribution(items: List[Dict[str, Any]], role: str) -> Optional[Dict[str, Any]]:
         """응답 전략별 출현 비율 (전략 판정 문항 기준, 한 응답에 여러 전략 가능)"""
         judges = [((i.get(role) or {}).get("judge") or {}) for i in items]
@@ -575,6 +614,7 @@ class EvaluationRunner:
             results[role] = {"scores": self._role_scores(items, role), "by_category": by_category,
                              "strategy_distribution": self._strategy_distribution(items, role)}
         if "improved" in results:
+            results["improved"]["guideline_summary"] = self._guideline_summary(items)
             # 전·후 차이는 양쪽 모두 판정된 문항만으로 계산한다 (한쪽만 실패한 문항이 평균을 바꾸지 않게)
             paired = [i for i in items
                       if (i.get("baseline") or {}).get("judge") and (i.get("improved") or {}).get("judge")]

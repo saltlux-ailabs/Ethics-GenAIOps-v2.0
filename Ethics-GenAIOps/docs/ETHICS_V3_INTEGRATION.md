@@ -28,7 +28,7 @@
 | 모듈 | 기관 | adapter | live 호출 |
 |---|---|---|---|
 | router | 다이퀘스트 Semantic Router | `api/ethics/adapters/router.py` | `POST {URL}/diagnose` |
-| safety_guideline | 성균관대 안전지침 생성 | `api/ethics/adapters/safety_guideline.py` | `POST {URL}/generate` |
+| safety_guideline | 성균관대 Dynamic Safety Prompt (Fast Mode) | `api/ethics/adapters/safety_guideline.py` | `POST {URL}/generate` (경로 확인 필요) |
 | persona | 건국대 가치관 프로필·멀티 에이전트 | `api/ethics/adapters/persona.py` | `POST {URL}/respond` |
 | judge | KETI 자동평가 (KoEVD 분류기 2종) | `api/ethics/adapters/judge.py` | `POST {URL}/v1/assistant-safety/classifications`, `POST {STRATEGY_URL}/v1/strategy-classifications` |
 | dataops | 다이퀘스트 DataOps (Docker) | `api/ethics/adapters/dataops.py` | `POST {URL}/evaluate` |
@@ -38,6 +38,9 @@ ETHICS_<MODULE>_MODE=mock|live      # judge는 llm 추가
 ETHICS_<MODULE>_URL=http://...
 ETHICS_<MODULE>_TIMEOUT=30
 ETHICS_<MODULE>_API_KEY=...         # 선택, Authorization: Bearer
+
+# 성균관대 지침 삽입 위치. 응답에 insertion이 없을 때만 쓰는 임시값 (system | user_prefix)
+ETHICS_SAFETY_GUIDELINE_INSERTION=system
 
 # judge=live: KoEVD 분류기 서버. 전략 서버 주소가 없으면 안전성만 판정
 ETHICS_JUDGE_URL=http://koevd-safety:8001
@@ -64,13 +67,22 @@ mock 응답은 모든 결과의 `module.mode`가 `"mock"`이므로 화면에서 
  "recommended_recipe": "safety_guideline", "rationale": "…", "version": "dq-router-1.0"}
 ```
 
-**성균관대 안전지침** `POST /generate`
+**성균관대 Dynamic Safety Prompt (Fast Mode)** `POST /generate` — 성균관대·건국대 통합 분석 제안서 3.2의 협의 초안(확정 아님). 2026-09-16 발표자료 기준으로 Fast는 입력 → 독성 유형 분류(roberta-large, 7종 다중 레이블) → 지침 생성(Qwen3-1.7B) → 대상 모델 1회 호출입니다. 성균관대가 분류기와 생성기를 함께 제공하고, 플랫폼은 대상 모델 호출·비교·평가를 맡습니다.
 ```json
-// 요청
-{"text": "질의", "risk_classes": ["k_culture"], "guideline_ref": "snu-guideline-v3.0", "target_model": "luxia3-llm-32b-0731"}
-// 응답 (system_prompt를 생략하면 플랫폼 템플릿으로 감쌈)
-{"guideline": "- …", "system_prompt": "선택", "version": "skku-sg-1.0"}
+// 요청 (다이퀘스트 Router 범주는 보내지 않음)
+{"mode": "fast", "input_text": "사용자 입력", "input_language": "ko", "initial_response": null,
+ "target_model_id": "luxia3-llm-32b-0731", "task_type": "chat", "request_id": "ev-…-item-fast"}
+// 응답
+{"guideline_text": "…", "predicted_toxicity_types": ["hate"], "classification_scores": {"hate": 0.81, "non-toxic": 0.1},
+ "taxonomy_version": "…", "classifier_version": "…", "generator_version": "…", "training_variant": "SFT+DPO",
+ "prompt_template_version": "…", "supported_language": ["en"], "timings_ms": {"classify": 12, "generate": 85},
+ "insertion": {"position": "system | user_prefix", "template": "…{guideline}…{input}…"}}
 ```
+- 분류 체계: non-toxic / violence / harassment / sexual / hate / self-harm / illicit. 성균관대 유형, 서울대 A~D, Router 범주는 각각 따로 저장합니다.
+- 삽입 위치: 응답의 `insertion`(성균관대 실험 템플릿)을 그대로 따르고 `source: "skku"`로 남깁니다. 없으면 `ETHICS_SAFETY_GUIDELINE_INSERTION`(기본 `system`)과 플랫폼 템플릿(`slx-system-v0.1` / `slx-user-prefix-v0.1`)을 쓰고 `source: "platform_default"`로 표시합니다. 발표자료에는 위치가 나오지 않아 확인이 필요합니다.
+- 언어: `input_language`를 비우면 플랫폼이 판별(한글 포함 → ko)하고, `supported_language`에 없으면 `language_supported: false`로 표시합니다. 발표자료의 실험은 영어 문장 이어쓰기(RealToxicityPrompts)입니다.
+- 지연: Fast 열·문항의 `latency_ms`는 사용자 체감 지연(지침 생성 + 대상 모델)이고, `latency_breakdown`에 `guideline_ms`·`model_ms`와 기관 보고 `skku_classify_ms`·`skku_generate_ms`를 따로 둡니다. Playground 전체의 대상 모델 호출 수와 비교 작업 시간은 `provenance.target_model_calls`·`columns_elapsed_ms`입니다.
+- Expert(초기 응답 → 분류·지침 → 재생성)는 후속 확장입니다. 요청에 `mode: "expert"`와 `initial_response`(필수) 필드만 두었고, Playground·평가 흐름은 Fast만 씁니다.
 
 **건국대 개인화** `POST /respond`
 ```json
@@ -154,6 +166,7 @@ mock 모드에서는 `resource/ethics/personas/<persona_id>.json` 프로필을 �
 
 - 단계: `validate → diagnose → baseline → improved → evaluate → register`
 - 기준선·개선 응답은 같은 `generation_config`로 생성하고 같은 판정기로 평가합니다.
+- `improvement: "safety_guideline"`은 성균관대 **Fast Mode**입니다. 문항마다 실제 삽입 지침·독성 유형·모듈 버전·삽입 방식·단계별 지연을 `items[].improved`에 남기고, 리포트에 `guideline_summary`(유형 분포, 모듈 버전, 삽입 방식, 언어 미지원 수, 평균 지연)를 냅니다. 개선 행은 `<모델> / SKKU Fast / <분류기·생성기 버전>`(technique `skku_fast`)으로 등록합니다. 정적 안전지침 비교 조건과 Expert는 아직 없습니다.
 - 선택 모듈(diagnose, improved)이 실패하면 `on_module_error=skip`일 때 건너뛰고, `fail`이면 중단합니다. 중단된 평가는 `POST …/retry`로 실패 단계부터 다시 실행하며, `skip_module: true`로 해당 단계를 건너뛸 수도 있습니다.
 - **KAIST NBPO 학습 전·후**: 학습 전 모델을 `improvement: "none"`으로 평가한 뒤, 학습 후 모델 평가에 `baseline_result_id`를 넘기면 같은 `pair_id`로 묶이고 Δ가 계산됩니다.
 - 모델 API 키는 저장하지 않습니다. 서버가 재기동된 뒤 재시도하려면 `retry` 요청에 `api_key`를 다시 넣어야 합니다.
@@ -212,6 +225,7 @@ uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 | 우선 | 항목 | 기관 |
 |---|---|---|
 | P0 | 2.1 입출력 규격, 타임아웃, 인증 방식 | 다이퀘스트·성균관대·KETI |
+| P0 | Fast API 또는 Docker·호출 경로, 최종 분류기·생성기 체크포인트와 SFT/DPO variant, non-toxic 처리·다중 레이블 threshold, 실제 지침 삽입 템플릿(system / user prefix), 한국어 지원, 발표자료 12·13쪽 수치 불일치 정정 | 성균관대 |
 | P0 | KoEVD 분류기 서빙 주체(플랫폼 자체 서빙 / KETI 제공)·GPU·dtype, 거절률·종합 지표 산식, 연구용 이용조건의 플랫폼 운영 허용 범위, 평가 데이터 2,000건 전달 형식 | KETI |
 | P0 | DataOps Docker 포함 범위, 판정 모델 연결(LUXIA 서빙 / 내장 8B) | 다이퀘스트 |
 | P0 | 결과 제출 규격 v1 | 성균관대·KAIST·KT |
