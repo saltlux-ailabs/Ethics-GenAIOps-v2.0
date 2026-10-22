@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .env
+resource/sessions/
+resource/ethics/runtime/
+resource/ethics/benchmarks/ku-value-judgment/

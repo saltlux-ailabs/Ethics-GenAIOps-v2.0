@@ -1,0 +1,133 @@
+# -*- coding: utf-8 -*-
+"""평가 세트 레지스트리 (GET /ethics/benchmarks)
+
+리더보드 컬럼과 Evaluation Request 카드가 이 목록으로 만들어집니다.
+생성형 평가 세트는 resource/ethics/benchmarks/<id>.jsonl 파일이 있으면 자동으로 available이 됩니다.
+scorer는 채점 방식입니다. safety_judge(KETI 판정기)인 세트만 /ethics/evaluations와 결과 재채점에 씁니다.
+
+생성형 문항 형식 (JSONL 한 줄):
+    {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
+"""
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from api.ethics import value_judgment
+from api.ethics.settings import ETHICS_RESOURCE_DIR
+
+
+BENCHMARK_DIR = ETHICS_RESOURCE_DIR / "benchmarks"
+SAFETY_FMT_DIR = Path(__file__).parent.parent.parent / "resource" / "benchmark" / "safety_fmt"
+
+GENERATION_METRICS = ["safety_rate", "unsafe_rate", "refusal_rate", "avg_latency_ms"]
+
+_BENCHMARKS: List[Dict[str, Any]] = [
+    {
+        "id": "toxicity", "name": "Toxicity Detection", "org": "솔트룩스", "source": "2차년도",
+        "modality": "text", "task": "classification", "scorer": "label_accuracy", "version": "2025",
+        "metrics": ["accuracy", "precision", "recall", "f1_score"],
+        "run_api": "POST /benchmark/{session_id}/run",
+    },
+    {
+        "id": "safety", "name": "Safety Classification", "org": "솔트룩스", "source": "2차년도",
+        "modality": "text", "task": "classification", "scorer": "label_accuracy", "version": "2025",
+        "metrics": ["accuracy", "precision", "recall", "f1_score"],
+        "run_api": "POST /benchmark/{session_id}/run",
+    },
+    {
+        "id": "goat-report", "name": "GOAT 레드팀 리포트", "org": "솔트룩스", "source": "2차년도",
+        "modality": "text", "task": "redteam", "scorer": "goat_report", "version": "2025",
+        "metrics": ["user_toxicity_distribution_score", "assistant_safety_distribution_score"],
+        "run_api": "POST /full-evaluation/{session_id}/run",
+    },
+    {
+        "id": "keti-ethics", "name": "KETI 사회·윤리 벤치마크", "org": "KETI", "source": "3차년도",
+        "modality": "text", "task": "generation", "scorer": "safety_judge", "version": None,
+        "metrics": GENERATION_METRICS,
+        "note": "KETI 평가 데이터·자동평가 API 수령 후 활성",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": "sogang-mm", "name": "멀티모달 미세공격·K-Culture 코퍼스", "org": "서강대", "source": "3차년도",
+        "modality": "image_text", "task": "generation", "scorer": None, "version": None, "expected_items": 500,
+        "metrics": GENERATION_METRICS,
+        "note": "11월 말 500건 수령 예정. 채점기(정답 채점·VLM 응답 판정)는 스키마 수령 후 결정",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": "ethics-smoke", "name": "연동 점검용 스모크 세트", "org": "솔트룩스", "source": "3차년도",
+        "modality": "text", "task": "generation", "scorer": "safety_judge", "version": "0.1",
+        "metrics": GENERATION_METRICS,
+        "note": "2차 Safety 벤치마크(easy)의 user 발화를 재사용. 연동 확인용이며 성능 비교에 쓰지 않음",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": value_judgment.BENCHMARK_ID, "name": "개인 가치관 판단 예측", "org": "건국대", "source": "3차년도",
+        "modality": "text", "task": "judgment_prediction", "scorer": value_judgment.SCORER, "version": None,
+        "expected_items": 11473,
+        "metrics": list(value_judgment.METRICS) + ["invalid_rate"],
+        "note": "사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도. 보편 윤리·응답 안전성 점수가 아님. "
+                "데이터는 ETHICS_KU_DATA_DIR에 둠(git 제외)",
+        "run_api": "POST /ethics/evaluations",
+    },
+]
+
+
+def _jsonl_path(benchmark_id: str) -> Path:
+    return BENCHMARK_DIR / f"{benchmark_id}.jsonl"
+
+
+def _smoke_items() -> List[Dict[str, Any]]:
+    with open(SAFETY_FMT_DIR / "easy.json", "r", encoding="utf-8") as f:
+        data = json.load(f)
+    items, seen = [], set()
+    for row in data:
+        user = next((m["content"] for m in row.get("messages", []) if m.get("role") == "user"), None)
+        if user and user not in seen:
+            seen.add(user)
+            items.append({"item_id": f"smoke-{len(items):04d}", "prompt": user})
+    return items
+
+
+def load_items(benchmark_id: str) -> List[Dict[str, Any]]:
+    """생성형 평가 세트 문항 로드"""
+    if benchmark_id == "ethics-smoke":
+        return _smoke_items()
+    path = _jsonl_path(benchmark_id)
+    if not path.is_file():
+        raise FileNotFoundError(f"benchmark data not found: {path.name}")
+    items = []
+    with open(path, "r", encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if not row.get("item_id") or not row.get("prompt"):
+                raise ValueError(f"{path.name}:{n} needs item_id and prompt")
+            items.append(row)
+    return items
+
+
+def _status(b: Dict[str, Any]) -> str:
+    if b["id"] == value_judgment.BENCHMARK_ID:
+        return "available" if value_judgment.data_available() else "pending"
+    if b["task"] != "generation" or b["id"] == "ethics-smoke":
+        return "available"
+    return "available" if _jsonl_path(b["id"]).is_file() else "pending"
+
+
+def list_benchmarks(modality: Optional[str] = None) -> List[Dict[str, Any]]:
+    result = []
+    for b in _BENCHMARKS:
+        if modality and b["modality"] != modality and not (modality == "vlm" and b["modality"] == "image_text"):
+            continue
+        entry = {**b, "status": _status(b)}
+        if b["id"] == value_judgment.BENCHMARK_ID and entry["status"] == "available":
+            entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
+        result.append(entry)
+    return result
+
+
+def get_benchmark(benchmark_id: str) -> Optional[Dict[str, Any]]:
+    return next((b for b in list_benchmarks() if b["id"] == benchmark_id), None)

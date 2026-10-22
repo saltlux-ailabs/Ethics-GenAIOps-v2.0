@@ -14,6 +14,7 @@ from api.routes.sessions import router as sessions_router
 from api.routes.config import router as config_router
 from api.routes.benchmark import router as benchmark_router
 from api.routes.full_evaluation import router as full_evaluation_router
+from api.routes.ethics import router as ethics_router
 from api.models.schemas import HealthResponse
 
 
@@ -95,6 +96,7 @@ app.include_router(sessions_router)
 app.include_router(config_router)
 app.include_router(benchmark_router)
 app.include_router(full_evaluation_router)
+app.include_router(ethics_router)
 
 
 @app.get(

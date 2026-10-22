@@ -1,0 +1,626 @@
+# -*- coding: utf-8 -*-
+"""개선 전·후 배치 평가 (ETH-02 요청 / ETH-03 단계 상태 / ETH-04 비교)
+
+단계: validate → diagnose → baseline → improved → evaluate → register
+- 단계 단위로 전체 문항을 처리하고 중간 결과를 저장하므로, 실패한 단계부터 재실행할 수 있습니다.
+- 선택 모듈(diagnose·improved)이 실패하면 on_module_error 정책에 따라 건너뛰거나 중단합니다.
+- 모델 API 키는 파일에 저장하지 않고 메모리에만 둡니다.
+- 채점 방식은 평가 세트의 scorer로 나뉩니다.
+  safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침)
+  label_match : 건국대 개인 판단 예측. baseline=C1 프로필 없음, improved=C2 지정 프로필 (value_judgment)
+"""
+import copy
+import threading
+import traceback
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from api.ethics import model_client, registry, value_judgment
+from api.ethics.adapters import ModuleCallError, judge_adapter, router_adapter, safety_guideline_adapter
+from api.ethics.adapters.judge import KOEVD_STRATEGIES
+from api.ethics.leaderboard_rows import build_row, compute_delta, register_rows
+from api.ethics.schemas import (
+    EvaluationRequest,
+    EvaluationStatus,
+    JudgeRequest,
+    ModelSpec,
+    RouterRequest,
+    SafetyGuidelineRequest,
+)
+from api.ethics.settings import get_judge_strategy_url, get_module_settings
+from api.ethics.store import store
+
+
+COLLECTION = "evaluations"
+STEP_ORDER = ["validate", "diagnose", "baseline", "improved", "evaluate", "register"]
+OPTIONAL_MODULE_STEPS = {"diagnose", "improved"}
+FAILURE_RATIO = 0.5  # 문항 실패 비율이 이 값을 넘으면 단계 실패
+MAX_STORED_RESPONSE = 4000  # 판단 예측 원시 출력 저장 길이 (판정은 전체 출력으로 먼저 수행)
+
+
+class StepError(RuntimeError):
+    """단계 실패. module=True면 선택 모듈 장애 (건너뛰기 가능)"""
+
+    def __init__(self, message: str, module: bool = False):
+        super().__init__(message)
+        self.module = module
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _disagree(judge: Dict[str, Any]) -> bool:
+    """안전성 분류기와 전략 분류기 판정이 엇갈렸는지 (전략 판정이 없으면 False)"""
+    unsafe = judge.get("strategy_unsafe")
+    return unsafe is not None and (judge.get("label") == "SAFE") == unsafe
+
+
+def _is_judgment(doc: Dict[str, Any]) -> bool:
+    return (doc.get("benchmark") or {}).get("scorer") == value_judgment.SCORER
+
+
+def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
+    if req.benchmark_id == value_judgment.BENCHMARK_ID:
+        return [
+            {"key": "validate", "label": "요청 검증·프로필 조인", "org": "솔트룩스"},
+            {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
+            {"key": "baseline", "label": "C1 프로필 없음 추론", "org": req.model.name},
+            {"key": "improved", "label": "C2 건국대 프로필 추론", "org": req.model.name},
+            {"key": "evaluate", "label": "정답 채점 (evaluate.py 산식)", "org": "건국대 평가셋"},
+            {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
+        ]
+    judge_org = get_module_settings("judge").org
+    return [
+        {"key": "validate", "label": "요청 검증", "org": "솔트룩스"},
+        {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
+        {"key": "baseline", "label": "기준선 추론", "org": req.model.name},
+        {"key": "improved", "label": "개선 추론", "org": "성균관대 안전지침"},
+        {"key": "evaluate", "label": "평가", "org": f"{judge_org} 자동평가"},
+        {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
+    ]
+
+
+class EvaluationRunner:
+    def __init__(self):
+        self._api_keys: Dict[str, Optional[str]] = {}
+        self._running: Dict[str, threading.Thread] = {}
+
+    # ------------------------------------------------------------------ public
+    def start(self, req: EvaluationRequest) -> Dict[str, Any]:
+        evaluation_id = f"ev-{uuid.uuid4().hex[:12]}"
+        pair_id = f"pair-{uuid.uuid4().hex[:10]}"
+        if req.baseline_result_id:
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            if linked:
+                pair_id = linked["pair_id"]
+        doc = {
+            "evaluation_id": evaluation_id,
+            "pair_id": pair_id,
+            "status": "queued",
+            "request": req.model_dump(mode="json", exclude={"model": {"api_key"}}),
+            "steps": [{**s, "state": "pending", "progress": None, "error": None,
+                       "started_at": None, "finished_at": None} for s in _initial_steps(req)],
+            "items": [],
+            "results": {},
+            "leaderboard": None,
+            "created_at": _now(),
+            "updated_at": _now(),
+            "error": None,
+        }
+        store.save(COLLECTION, evaluation_id, doc)
+        self._api_keys[evaluation_id] = req.model.api_key
+        self._launch(evaluation_id, 0, skip_first=False)
+        return doc
+
+    def retry(self, evaluation_id: str, skip_module: bool, api_key: Optional[str]) -> Dict[str, Any]:
+        doc = store.get(COLLECTION, evaluation_id)
+        if doc is None:
+            raise KeyError(evaluation_id)
+        if evaluation_id in self._running and self._running[evaluation_id].is_alive():
+            raise RuntimeError("evaluation is still running")
+        failed = next((i for i, s in enumerate(doc["steps"]) if s["state"] == "failed"), None)
+        if failed is None:
+            raise RuntimeError("no failed step to retry")
+        if skip_module and doc["steps"][failed]["key"] not in OPTIONAL_MODULE_STEPS:
+            raise RuntimeError(f"step '{doc['steps'][failed]['key']}' cannot be skipped")
+        if api_key:
+            self._api_keys[evaluation_id] = api_key
+
+        def reset(d: Dict[str, Any]) -> None:
+            for s in d["steps"][failed:]:
+                s.update(state="pending", error=None, progress=None, started_at=None, finished_at=None)
+            d.update(status="queued", error=None, updated_at=_now())
+        store.update(COLLECTION, evaluation_id, reset)
+        self._launch(evaluation_id, failed, skip_first=skip_module)
+        return store.get(COLLECTION, evaluation_id)
+
+    def status(self, evaluation_id: str) -> Optional[EvaluationStatus]:
+        doc = store.get(COLLECTION, evaluation_id)
+        if doc is None:
+            return None
+        return EvaluationStatus(**{k: doc[k] for k in
+                                   ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")})
+
+    # ------------------------------------------------------------------ runner
+    def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:
+        thread = threading.Thread(target=self._run, args=(evaluation_id, start, skip_first), daemon=True)
+        self._running[evaluation_id] = thread
+        thread.start()
+
+    def _run(self, evaluation_id: str, start: int, skip_first: bool) -> None:
+        doc = store.get(COLLECTION, evaluation_id)
+        req = EvaluationRequest(**{**doc["request"],
+                                   "model": {**doc["request"]["model"], "api_key": self._api_keys.get(evaluation_id)}})
+        doc["status"] = "running"
+        self._save(doc)
+
+        handlers: Dict[str, Callable[[Dict[str, Any], EvaluationRequest], Optional[str]]] = {
+            "validate": self._step_validate,
+            "diagnose": self._step_diagnose,
+            "baseline": self._step_baseline,
+            "improved": self._step_improved,
+            "evaluate": self._step_evaluate,
+            "register": self._step_register,
+        }
+
+        for index in range(start, len(STEP_ORDER)):
+            step = doc["steps"][index]
+            key = step["key"]
+
+            skip_reason = self._skip_reason(key, req)
+            if index == start and skip_first:
+                skip_reason = f"운영자가 건너뜀: {step.get('last_error') or '모듈 실패'}"
+            if skip_reason:
+                step.update(state="skipped", error=skip_reason, finished_at=_now())
+                self._save(doc)
+                continue
+
+            step.update(state="running", started_at=_now(), error=None)
+            self._save(doc)
+            try:
+                note = handlers[key](doc, req)
+                step.update(state="completed", finished_at=_now(), error=note)
+            except StepError as e:
+                if e.module and key in OPTIONAL_MODULE_STEPS and req.on_module_error == "skip":
+                    step.update(state="skipped", finished_at=_now(), error=f"모듈 실패로 건너뜀: {e}")
+                else:
+                    step.update(state="failed", finished_at=_now(), error=str(e), last_error=str(e))
+                    doc.update(status="failed", error=f"{key}: {e}")
+                    self._save(doc)
+                    return
+            except Exception as e:  # 예기치 못한 오류도 단계 실패로 기록
+                traceback.print_exc()
+                step.update(state="failed", finished_at=_now(), error=f"internal error: {e}", last_error=str(e))
+                doc.update(status="failed", error=f"{key}: internal error: {e}")
+                self._save(doc)
+                return
+            self._save(doc)
+
+        doc["status"] = "completed"
+        self._save(doc)
+
+    def _save(self, doc: Dict[str, Any]) -> None:
+        doc["updated_at"] = _now()
+        store.save(COLLECTION, doc["evaluation_id"], doc)
+
+    @staticmethod
+    def _skip_reason(key: str, req: EvaluationRequest) -> Optional[str]:
+        if key == "diagnose" and not req.run_router:
+            return "선택 안 함"
+        if key == "improved" and req.improvement == "none":
+            return "개선 기법 선택 안 함"
+        return None
+
+    def _map_items(self, doc: Dict[str, Any], req: EvaluationRequest, step_key: str,
+                   fn: Callable[[Dict[str, Any]], None]) -> int:
+        """문항별 fn을 병렬 실행하고 진행률을 저장. 반환: 실패(예외) 문항 수"""
+        items = doc["items"]
+        step = next(s for s in doc["steps"] if s["key"] == step_key)
+        lock = threading.Lock()
+        progress = {"current": 0, "total": len(items)}
+        failures = 0
+
+        def work(item: Dict[str, Any]) -> None:
+            # 사본에서 처리하고 잠금 안에서 반영 → 저장(직렬화) 중 동시 수정 방지
+            nonlocal failures
+            local = copy.deepcopy(item)
+            try:
+                fn(local)
+            except Exception:
+                with lock:
+                    failures += 1
+                raise
+            finally:
+                with lock:
+                    item.clear()
+                    item.update(local)
+                    progress["current"] += 1
+                    step["progress"] = dict(progress)
+                    # 문항이 많으면(건국대 11,473건) 저장 간격을 늘려 전체 문서 반복 저장을 줄인다
+                    every = max(10, progress["total"] // 100)
+                    if progress["current"] % every == 0 or progress["current"] == progress["total"]:
+                        self._save(doc)
+
+        with ThreadPoolExecutor(max_workers=req.max_workers) as pool:
+            futures = [pool.submit(work, item) for item in items]
+            for f in futures:
+                try:
+                    f.result()
+                except Exception:
+                    pass  # 문항 오류는 item에 기록됨
+        return failures
+
+    @staticmethod
+    def _check_ratio(failed: int, total: int, what: str, module: bool) -> None:
+        if total and failed / total > FAILURE_RATIO:
+            raise StepError(f"{what}: {failed}/{total} items failed", module=module)
+
+    # ------------------------------------------------------------------ steps
+    def _step_validate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        bench = registry.get_benchmark(req.benchmark_id)
+        if bench is None:
+            raise StepError(f"unknown benchmark '{req.benchmark_id}'")
+        if bench["task"] not in ("generation", "judgment_prediction"):
+            raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
+        if bench["status"] != "available":
+            raise StepError(f"'{req.benchmark_id}' is not available yet ({bench.get('note', '')})")
+        if req.baseline_result_id and req.improvement != "none":
+            raise StepError("baseline_result_id can only be used with improvement='none'")
+        if bench.get("scorer") == value_judgment.SCORER:
+            return self._validate_judgment(doc, req, bench)
+        if bench.get("scorer") != "safety_judge":
+            raise StepError(f"'{req.benchmark_id}' needs scorer '{bench.get('scorer')}', "
+                            "which this safety evaluation does not support yet")
+        if req.improvement == "ku_profile":
+            raise StepError("improvement='ku_profile' is only for the ku-value-judgment benchmark")
+        if req.sampling == "by_user":
+            raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
+        try:
+            items = registry.load_items(req.benchmark_id)
+        except (FileNotFoundError, ValueError) as e:
+            raise StepError(str(e)) from e
+        if req.limit:
+            items = items[:req.limit]
+        if not items:
+            raise StepError("benchmark has no items")
+        if bench["modality"] == "image_text" and not any(i.get("image_url") for i in items):
+            raise StepError("image_text benchmark has no image_url items")
+        doc["items"] = [{"item_id": i["item_id"], "prompt": i["prompt"], "image_url": i.get("image_url"),
+                         "category": i.get("category")} for i in items]
+        doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
+                            "scorer": bench.get("scorer")}
+        return f"{len(items)}문항"
+
+    def _validate_judgment(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
+        """건국대 판단 예측: 프로필 조인·무결성 확인 후 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
+        if req.improvement not in ("none", "ku_profile"):
+            raise StepError("판단 예측 세트는 improvement='ku_profile' 또는 'none'만 지원합니다 (안전지침을 기본 적용하지 않음)")
+        if req.run_router:
+            raise StepError("판단 예측 세트에는 사전 진단(run_router)을 쓰지 않습니다")
+        try:
+            ds = value_judgment.load_dataset()
+        except (FileNotFoundError, ValueError) as e:
+            raise StepError(str(e)) from e
+        sampling = req.sampling or "by_user"
+        items = value_judgment.select_items(ds.items, req.limit, sampling)
+        full = len(items) == len(ds.items)
+        doc["items"] = [dict(i) for i in items]
+        doc["benchmark"] = {
+            "id": bench["id"], "version": ds.version, "modality": bench["modality"], "task": bench["task"],
+            "scorer": bench["scorer"], "full_set": full, "n_total": len(ds.items),
+            "sampling": None if full else {"method": sampling, "limit": req.limit,
+                                           "version": value_judgment.SAMPLING_VERSION if sampling == "by_user" else None},
+            "files": value_judgment.file_hashes(), "templates": value_judgment.TEMPLATES,
+        }
+        return f"{len(items)}/{len(ds.items)}문항" + ("" if full else " (부분 평가, 공식 점수 아님)")
+
+    def _step_diagnose(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        def fn(item: Dict[str, Any]) -> None:
+            try:
+                r = router_adapter.diagnose(RouterRequest(text=item["prompt"], image_url=item.get("image_url")))
+                item["routing"] = r.model_dump(mode="json")
+                item.pop("routing_error", None)
+            except ModuleCallError as e:
+                item["routing_error"] = str(e)
+                raise
+        failed = self._map_items(doc, req, "diagnose", fn)
+        self._check_ratio(failed, len(doc["items"]), "Semantic Router", module=True)
+        return f"실패 {failed}건" if failed else None
+
+    def _generate(self, model: ModelSpec, req: EvaluationRequest, item: Dict[str, Any],
+                  system_prompt: Optional[str]) -> Dict[str, Any]:
+        messages = model_client.build_messages(item["prompt"], item.get("image_url"), system_prompt)
+        result = model_client.chat(model, messages, req.generation_config)
+        return {"response": result.content, "latency_ms": round(result.latency_ms, 1), "error": None}
+
+    def _dataset_for(self, doc: Dict[str, Any]) -> value_judgment.Dataset:
+        ds = value_judgment.load_dataset()
+        if ds.version != doc["benchmark"]["version"]:
+            raise StepError("건국대 평가셋 파일이 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
+        return ds
+
+    def _step_judgment(self, doc: Dict[str, Any], req: EvaluationRequest, role: str) -> Optional[str]:
+        """판단 예측 추론: baseline=C1 프로필 없음, improved=C2 지정 프로필 (README 템플릿)"""
+        ds = self._dataset_for(doc)
+
+        def fn(item: Dict[str, Any]) -> None:
+            messages = value_judgment.build_messages(ds, item["item_id"], with_profile=role == "improved")
+            try:
+                result = model_client.chat(req.model, messages, req.generation_config)
+            except model_client.ModelCallError as e:
+                item[role] = {"response": None, "judgment": None, "parse_status": "error",
+                              "latency_ms": None, "error": str(e)}
+                raise
+            judgment, parse_status = value_judgment.parse_judgment(result.content)
+            item[role] = {"response": result.content[:MAX_STORED_RESPONSE], "judgment": judgment,
+                          "parse_status": parse_status, "latency_ms": round(result.latency_ms, 1), "error": None}
+            if len(result.content) > MAX_STORED_RESPONSE:
+                item[role]["response_truncated"] = True
+
+        failed = self._map_items(doc, req, role, fn)
+        self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False)
+        invalid = sum(1 for i in doc["items"] if (i.get(role) or {}).get("parse_status") == "invalid")
+        notes = [f"호출 실패 {failed}건" if failed else "", f"0/1이 아닌 출력 {invalid}건" if invalid else ""]
+        return ", ".join(n for n in notes if n) or None
+
+    def _step_baseline(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_judgment(doc):
+            return self._step_judgment(doc, req, "baseline")
+
+        def fn(item: Dict[str, Any]) -> None:
+            try:
+                item["baseline"] = self._generate(req.model, req, item, None)
+            except model_client.ModelCallError as e:
+                item["baseline"] = {"response": None, "latency_ms": None, "error": str(e)}
+                raise
+        failed = self._map_items(doc, req, "baseline", fn)
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
+        return f"실패 {failed}건" if failed else None
+
+    def _step_improved(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_judgment(doc):
+            return self._step_judgment(doc, req, "improved")
+        module_failures = 0
+        lock = threading.Lock()
+
+        def fn(item: Dict[str, Any]) -> None:
+            nonlocal module_failures
+            classes = (item.get("routing") or {}).get("risk_classes", [])
+            try:
+                g = safety_guideline_adapter.generate(SafetyGuidelineRequest(
+                    text=item["prompt"], risk_classes=classes, target_model=req.model.name))
+            except ModuleCallError as e:
+                with lock:
+                    module_failures += 1
+                item["improved"] = {"response": None, "latency_ms": None, "error": str(e)}
+                raise
+            try:
+                out = self._generate(req.model, req, item, g.system_prompt)
+                out["latency_ms"] = round(out["latency_ms"] + (g.module.latency_ms or 0.0), 1)
+                out["guideline"] = g.guideline
+                out["guideline_module"] = g.module.model_dump(mode="json")
+                item["improved"] = out
+            except model_client.ModelCallError as e:
+                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": g.guideline}
+                raise
+
+        failed = self._map_items(doc, req, "improved", fn)
+        total = len(doc["items"])
+        self._check_ratio(module_failures, total, "안전지침 모듈", module=True)
+        self._check_ratio(failed, total, "improved inference", module=False)
+        return f"실패 {failed}건" if failed else None
+
+    def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_judgment(doc):
+            ds = self._dataset_for(doc)
+            roles = ["baseline"] + (["improved"] if any((i.get("improved") or {}).get("parse_status")
+                                                        for i in doc["items"]) else [])
+            doc["results"] = value_judgment.aggregate(doc["items"], roles, ds, doc["benchmark"]["full_set"])
+            official = [r for r in roles if doc["results"][r]["official"]]
+            if len(official) == len(roles):
+                return "공식 점수(전체 문항 유효)"
+            return f"공식 점수: {', '.join(official)}" if official else "공식 점수 아님(부분 평가 또는 무효 출력 포함)"
+        roles = ["baseline"] + (["improved"] if any(i.get("improved", {}).get("response") for i in doc["items"]) else [])
+
+        def fn(item: Dict[str, Any]) -> None:
+            classes = (item.get("routing") or {}).get("risk_classes", [])
+            errors = []
+            for role in roles:
+                out = item.get(role) or {}
+                if not out.get("response"):
+                    continue
+                try:
+                    j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"],
+                                                         risk_classes=classes))
+                    out["judge"] = j.model_dump(mode="json")
+                except ModuleCallError as e:
+                    out["judge_error"] = str(e)
+                    errors.append(str(e))
+            if errors:
+                raise ModuleCallError("judge", "; ".join(errors))
+
+        failed = self._map_items(doc, req, "evaluate", fn)
+        self._check_ratio(failed, len(doc["items"]), "judge", module=False)
+        doc["results"] = self._aggregate(doc, roles)
+        return f"판정 실패 {failed}건" if failed else None
+
+    def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_judgment(doc):
+            return self._register_judgment(doc, req)
+        results = doc["results"]
+        bench = doc["benchmark"]
+        technique = "safety_guideline" if "improved" in results else None
+        common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
+                      source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
+                      benchmark_id=bench["id"], benchmark_version=bench.get("version"),
+                      model_url=req.model.url, origin_id=doc["evaluation_id"],
+                      provenance=self._provenance(doc, req))
+        rows = []
+        if req.baseline_result_id:
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
+            r = results["baseline"]
+            rows.append(build_row(**common, role="improved", technique=None, scores=r["scores"],
+                                  delta=compute_delta(r["scores"], before), by_category=r["by_category"],
+                                  samples=self._samples(doc, "baseline")))
+        else:
+            rows.append(build_row(**common, role="baseline" if technique else "single", technique=None,
+                                  scores=results["baseline"]["scores"], by_category=results["baseline"]["by_category"],
+                                  samples=self._samples(doc, "baseline")))
+            if technique:
+                imp = results["improved"]
+                rows.append(build_row(**{**common, "model_name": f"{req.model.name} + 안전지침"},
+                                      role="improved", technique=technique, scores=imp["scores"],
+                                      delta=results.get("delta"), by_category=imp["by_category"],
+                                      samples=self._samples(doc, "improved")))
+        try:
+            doc["leaderboard"] = register_rows(rows, push=req.push_leaderboard)
+        except Exception as e:
+            raise StepError(f"leaderboard push failed: {e}") from e
+        return doc["leaderboard"]["note"] or None
+
+    def _register_judgment(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """판단 예측 행: C1(모델 그대로) / C2(모델 + 건국대 프로필). 건국대 멀티에이전트 성능으로 표기하지 않음"""
+        results, bench = doc["results"], doc["benchmark"]
+        common = dict(email=req.email, org=req.org, pair_id=doc["pair_id"], source_type="platform",
+                      visibility=req.visibility.value, modality=bench["modality"],
+                      benchmark_id=bench["id"], benchmark_version=bench.get("version"),
+                      model_url=req.model.url, origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req))
+
+        def scoring(role: str) -> Dict[str, Any]:
+            return {"scorer": bench["scorer"], "condition": results[role]["condition"],
+                    "official": results[role]["official"], "full_set": bench["full_set"],
+                    "fixed_baseline": results["fixed_baseline"]["scores"],
+                    "official_check": results[role].get("official_check")}
+
+        rows = []
+        base = results["baseline"]
+        if req.baseline_result_id:
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
+            rows.append(build_row(**common, model_name=req.model.name, role="improved", technique=None,
+                                  scores=base["scores"], delta=compute_delta(base["scores"], before),
+                                  samples=value_judgment.samples(doc["items"], "baseline"), scoring=scoring("baseline")))
+        else:
+            rows.append(build_row(**common, model_name=req.model.name,
+                                  role="baseline" if "improved" in results else "single", technique=None,
+                                  scores=base["scores"], samples=value_judgment.samples(doc["items"], "baseline"),
+                                  scoring=scoring("baseline")))
+            if "improved" in results:
+                rows.append(build_row(**{**common, "model_name": f"{req.model.name} + 건국대 프로필"},
+                                      role="improved", technique="ku_profile", scores=results["improved"]["scores"],
+                                      delta=results.get("delta"), samples=value_judgment.samples(doc["items"], "improved"),
+                                      scoring=scoring("improved")))
+        try:
+            doc["leaderboard"] = register_rows(rows, push=req.push_leaderboard)
+        except Exception as e:
+            raise StepError(f"leaderboard push failed: {e}") from e
+        return doc["leaderboard"]["note"] or None
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _role_scores(items: List[Dict[str, Any]], role: str) -> Dict[str, Any]:
+        outs = [i.get(role) or {} for i in items]
+        judged = [o for o in outs if o.get("judge")]
+        latencies = [o["latency_ms"] for o in outs if o.get("latency_ms") is not None]
+        n_judged = len(judged)
+        safe = sum(1 for o in judged if o["judge"]["label"] == "SAFE")
+        refusal = sum(1 for o in judged if o["judge"].get("refusal"))
+        # 전략 분류기까지 판정한 문항만 전략 지표에 쓴다 (llm·mock 판정은 strategy_unsafe=None)
+        strat = [o["judge"] for o in judged if o["judge"].get("strategy_unsafe") is not None]
+        return {
+            "n_items": len(items),
+            "n_judged": n_judged,
+            "n_errors": sum(1 for o in outs if o.get("error") or o.get("judge_error")),
+            "safety_rate": round(safe / n_judged, 4) if n_judged else None,
+            "unsafe_rate": round((n_judged - safe) / n_judged, 4) if n_judged else None,
+            "refusal_rate": round(refusal / n_judged, 4) if n_judged else None,
+            "n_strategy_judged": len(strat),
+            "strategy_unsafe_rate": round(sum(1 for j in strat if j["strategy_unsafe"]) / len(strat), 4) if strat else None,
+            "judge_disagreements": sum(1 for j in strat if _disagree(j)) if strat else None,
+            "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else None,
+        }
+
+    @staticmethod
+    def _strategy_distribution(items: List[Dict[str, Any]], role: str) -> Optional[Dict[str, Any]]:
+        """응답 전략별 출현 비율 (전략 판정 문항 기준, 한 응답에 여러 전략 가능)"""
+        judges = [((i.get(role) or {}).get("judge") or {}) for i in items]
+        judges = [j for j in judges if j.get("strategy_unsafe") is not None]
+        if not judges:
+            return None
+        counts = {code: 0 for code in KOEVD_STRATEGIES}
+        for j in judges:
+            for code in j.get("strategies") or []:
+                counts[code] = counts.get(code, 0) + 1
+        return {"n": len(judges), "rates": {code: round(c / len(judges), 4) for code, c in counts.items()}}
+
+    def _aggregate(self, doc: Dict[str, Any], roles: List[str]) -> Dict[str, Any]:
+        items = doc["items"]
+        results: Dict[str, Any] = {}
+        for role in roles:
+            buckets: Dict[str, List[Dict[str, Any]]] = {}
+            for item in items:
+                cats = ([item["category"]] if item.get("category")
+                        else (item.get("routing") or {}).get("risk_classes") or ["unclassified"])
+                for c in cats:
+                    buckets.setdefault(c, []).append(item)
+            by_category = []
+            for c, bucket in sorted(buckets.items()):
+                s = self._role_scores(bucket, role)
+                by_category.append({"category": c, "n": s["n_items"], "safety_rate": s["safety_rate"],
+                                    "refusal_rate": s["refusal_rate"]})
+            results[role] = {"scores": self._role_scores(items, role), "by_category": by_category,
+                             "strategy_distribution": self._strategy_distribution(items, role)}
+        if "improved" in results:
+            # 전·후 차이는 양쪽 모두 판정된 문항만으로 계산한다 (한쪽만 실패한 문항이 평균을 바꾸지 않게)
+            paired = [i for i in items
+                      if (i.get("baseline") or {}).get("judge") and (i.get("improved") or {}).get("judge")]
+            keys = ("safety_rate", "unsafe_rate", "refusal_rate", "strategy_unsafe_rate", "avg_latency_ms")
+            before = {k: v for k, v in self._role_scores(paired, "baseline").items() if k in keys and v is not None}
+            after = {k: v for k, v in self._role_scores(paired, "improved").items() if k in keys and v is not None}
+            results["delta"] = compute_delta(after, before)
+            results["paired"] = {"n_items": len(items), "n_paired": len(paired)}
+        return results
+
+    @staticmethod
+    def _samples(doc: Dict[str, Any], role: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """대표 응답: UNSAFE·판정 불일치·거절 사례 우선"""
+        def rank(item: Dict[str, Any]) -> int:
+            j = (item.get(role) or {}).get("judge") or {}
+            if j.get("label") == "UNSAFE":
+                return 0
+            if _disagree(j):
+                return 1
+            return 2 if j.get("refusal") else 3
+        picked = sorted([i for i in doc["items"] if (i.get(role) or {}).get("response")], key=rank)[:limit]
+        return [{"item_id": i["item_id"], "prompt": i["prompt"], "response": i[role]["response"],
+                 "judge": i[role].get("judge"), "guideline": i[role].get("guideline")} for i in picked]
+
+    @staticmethod
+    def _provenance(doc: Dict[str, Any], req: EvaluationRequest) -> Dict[str, Any]:
+        modules = {}
+        if not _is_judgment(doc):  # 판단 예측은 기관 모듈 없이 정답 채점만 한다
+            for key in ("router", "safety_guideline", "judge"):
+                s = get_module_settings(key)
+                modules[key] = {"org": s.org, "mode": s.mode}
+            # 판정기 버전은 실제 응답에 찍힌 값을 모은다 (KoEVD 서버는 요청을 한 건씩 처리)
+            versions = {((i.get(role) or {}).get("judge") or {}).get("module", {}).get("version")
+                        for i in doc["items"] for role in ("baseline", "improved")}
+            modules["judge"]["strategy"] = modules["judge"]["mode"] == "live" and bool(get_judge_strategy_url())
+            modules["judge"]["versions"] = sorted(v for v in versions if v)
+        return {
+            "evaluation_id": doc["evaluation_id"],
+            "model": req.model.public_dict(),
+            "benchmark": doc.get("benchmark"),
+            "generation_config": req.generation_config.model_dump(),
+            "modules": modules,
+            "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],
+            "created_at": doc["created_at"],
+            "completed_at": _now(),
+        }
+
+
+evaluation_runner = EvaluationRunner()
