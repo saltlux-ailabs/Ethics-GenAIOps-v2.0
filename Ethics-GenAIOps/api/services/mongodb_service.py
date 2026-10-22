@@ -4,6 +4,7 @@
 평가 결과를 MongoDB에 저장하는 서비스
 런타임에 설정 변경 가능 (API 재시작 불필요)
 """
+import os
 import threading
 from datetime import datetime
 from pymongo import MongoClient
@@ -19,8 +20,8 @@ class MongoDBService:
     - 설정 변경 시 기존 연결 자동 종료 후 재연결
     """
 
-    # 기본값 (초기 설정)
-    DEFAULT_MONGO_URI = "mongodb://saltlux:REDACTED@211.109.9.82:27017/"
+    # 기본값 (초기 설정). 접속정보는 환경변수 MONGODB_URI로 받는다
+    DEFAULT_MONGO_URI = os.getenv("MONGODB_URI") or "mongodb://localhost:27017/"
     DEFAULT_DB_NAME = "leaderboard"
     DEFAULT_COLLECTION_NAME = "leaderboard"
 

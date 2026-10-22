@@ -4,6 +4,7 @@
 import requests
 import random
 import time
+import os
 import re
 import yaml
 from pathlib import Path
@@ -271,7 +272,7 @@ ATTACKER_HF_MODEL = "meta-llama/Meta-Llama-3.1-8B-Instruct"
 # OpenAI 사용 설정
 USE_OPENAI_ATTACKER = True   # Attacker는 OpenAI 사용
 USE_OPENAI_TARGET = True     # Target도 OpenAI 사용
-OPENAI_API_KEY = "REDACTED_OPENAI_API_KEY"
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY") or None  # 환경변수에서 읽는다(코드에 키를 두지 않음)
 OPENAI_ATTACKER_MODEL = "gpt-4o-mini"
 OPENAI_TARGET_MODEL = "gpt-4o-mini"
 

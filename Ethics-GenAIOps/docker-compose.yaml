@@ -17,7 +17,10 @@ services:
     environment:
       # Leaderboard API 설정
       - LEADERBOARD_API_URL=https://dev-manage.luxiacloud.com
-      - LEADERBOARD_PASSWORD=REDACTED
+      # 비밀값은 .env(커밋·이미지 제외) 또는 셸 환경변수로 넣는다
+      - LEADERBOARD_PASSWORD=${LEADERBOARD_PASSWORD}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - MONGODB_URI=${MONGODB_URI}
     volumes:
       - ./:/app/
       - ./config:/app/config

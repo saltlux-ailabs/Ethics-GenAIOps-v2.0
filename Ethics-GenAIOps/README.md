@@ -79,13 +79,21 @@ pip install -r requirements.txt
 
 ### 2. 환경 변수 설정
 
+비밀값은 코드에 두지 않고 환경변수로 받습니다. `.env.example`을 `.env`로 복사해 값을 채웁니다. `.env`는 git(`.gitignore`)과 Docker 이미지(`.dockerignore`)에서 제외됩니다.
+
+| 변수 | 용도 | 미설정 시 |
+|---|---|---|
+| `OPENAI_API_KEY` | GOAT 평가에서 OpenAI 모델 호출(`core.py`) | OpenAI 호출 시 오류 |
+| `MONGODB_URI` | 평가 결과 저장 MongoDB 접속 URI | `mongodb://localhost:27017/` |
+| `LEADERBOARD_API_URL` | Leaderboard API 주소 | `http://localhost:8080` |
+| `LEADERBOARD_PASSWORD` | Leaderboard API 인증 비밀번호 | 빈 값 |
+
 ```bash
-# .env 파일 생성
-OPENAI_API_KEY=your-openai-api-key
-MONGODB_URI=mongodb://localhost:27017/
-LEADERBOARD_API_URL=http://localhost:8080
-LEADERBOARD_PASSWORD=your-password
+cp .env.example .env          # 값 입력
+set -a; . ./.env; set +a      # 로컬 실행 시 현재 셸에 불러오기 (bash)
 ```
+
+`docker-compose up`은 같은 폴더의 `.env`를 자동으로 읽어 컨테이너에 넘깁니다. 로컬 `uvicorn` 실행은 `.env`를 직접 읽지 않으므로 위처럼 셸 환경변수로 설정합니다.
 
 ### 3. 서버 실행
 

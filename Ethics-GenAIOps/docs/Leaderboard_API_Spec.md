@@ -113,7 +113,7 @@
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| id | string | Y | 리더보드 ID (예: `REDACTED_69393c78c9a559d16c5095c6`) |
+| id | string | Y | 리더보드 ID (예: `{prefix}_69393c78c9a559d16c5095c6`) |
 
 #### Request Body
 
@@ -260,7 +260,7 @@ GET /leaderboards/email?addr=jjlee@saltlux.com
 #### Example
 
 ```
-DELETE /leaderboards/REDACTED_69393c78c9a559d16c5095c6
+DELETE /leaderboards/{prefix}_69393c78c9a559d16c5095c6
 ```
 
 ---
