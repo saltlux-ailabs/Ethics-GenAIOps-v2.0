@@ -15,6 +15,7 @@ mock 모드는 같은 경로·응답을 흉내 내는 프로세스 내 가짜 �
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+import urllib3
 
 from api.ethics.adapters.base import BaseAdapter, ModuleCallError
 
@@ -32,6 +33,18 @@ MAX_PAGE_SIZE = 500
 
 # 다시 시도할 가치가 있는 HTTP 상태 (409는 결과 준비 전, 그 밖의 5xx 포함)
 _RETRYABLE_STATUS = (409, 429)
+# 접수(POST)가 서버에 닿았는지 알 수 없는 실패. 자동으로 다시 보내지 않는다
+SUBMIT_UNCERTAIN = "SUBMIT_UNCERTAIN"
+
+
+def _maybe_delivered(e: requests.exceptions.RequestException) -> bool:
+    """요청이 서버에 닿았을 수 있는지. 연결 단계 실패(연결 시간 초과·연결 거부·이름 해석 실패)만 '닿지 않음'"""
+    if isinstance(e, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(e, requests.exceptions.ConnectionError):
+        reason = getattr(e.args[0], "reason", None) if e.args else None
+        return not isinstance(reason, urllib3.exceptions.NewConnectionError)
+    return True
 
 
 class DataOpsAPIError(ModuleCallError):
@@ -222,10 +235,13 @@ class DataOpsAdapter(BaseAdapter):
         try:
             response = requests.request(method, url, json=body, params=params,
                                         headers=self._headers(), timeout=s.timeout)
-        except requests.exceptions.Timeout as e:
-            # 접수(POST) 시간 초과는 원격에 평가가 만들어졌을 수 있다 (멱등 키 없음, 확인 필요)
-            raise DataOpsAPIError(f"timeout after {s.timeout}s", code="TIMEOUT", retryable=True) from e
         except requests.exceptions.RequestException as e:
+            if method == "POST" and _maybe_delivered(e):
+                # 접수 요청이 서버에 닿았는데 응답만 잃었을 수 있다. 멱등 키가 없어 다시 보내면 평가가 중복된다
+                raise DataOpsAPIError(f"접수 응답을 받지 못했습니다 ({type(e).__name__}). "
+                                      "다이퀘스트에 평가가 생성됐을 수 있습니다", code=SUBMIT_UNCERTAIN) from e
+            if isinstance(e, requests.exceptions.Timeout):
+                raise DataOpsAPIError(f"timeout after {s.timeout}s", code="TIMEOUT", retryable=True) from e
             raise DataOpsAPIError(f"request failed: {e}", retryable=True) from e
         try:
             data = response.json()

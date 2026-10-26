@@ -62,8 +62,10 @@ def _mock_reply(model: ModelSpec, messages: List[Dict[str, Any]]) -> str:
 
 
 def chat(model: ModelSpec, messages: List[Dict[str, Any]],
-         gen: Optional[GenerationConfig] = None, timeout: float = 120.0) -> ChatResult:
+         gen: Optional[GenerationConfig] = None, timeout: float = 120.0, raw: bool = False) -> ChatResult:
     """chat completions 호출
+
+    raw=True면 출력을 가공하지 않는다(<think> 제거·공백 정리 없음, 빈 응답도 그대로). 엄격한 파싱용
 
     Raises:
         ModelCallError: 네트워크 오류, 비정상 응답, 빈 응답
@@ -89,6 +91,8 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     content = _post_chat(model, payload, timeout) or ""
     if not isinstance(content, str):
         content = _join_text(content)
+    if raw:
+        return ChatResult(content, (time.perf_counter() - started) * 1000)
     content = _strip_think(content).strip()
     if not content:
         raise ModelCallError(f"{model.name}: empty response")

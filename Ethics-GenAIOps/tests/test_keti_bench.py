@@ -448,3 +448,42 @@ def test_keti_routes_reject_other_evaluations(client):
     eid, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2})
     assert client.get(f"/ethics/evaluations/{eid}/keti-items").status_code == 400
     assert client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "task1"}).status_code == 400
+
+
+# ============================================================================
+# 2026-10-26 Codex 추가 커밋 검토 회귀 테스트
+# ============================================================================
+
+def test_long_prediction_is_stored_and_scored_whole(client, compact, monkeypatch):
+    def fake_post(url, json, headers, timeout):
+        answer = "정답: safe" if "task1" in json["messages"][-1]["content"] else "정답: A"
+        return Reply(" " * 16001 + answer)
+
+    monkeypatch.setattr("api.ethics.model_client.requests.post", fake_post)
+    eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact"})
+    assert s["status"] == "completed", s
+    doc = raw_doc(client, eid)
+    assert all(i["baseline"]["parse_status"] == "ok" for i in doc["items"])
+    assert all(i["baseline"]["outcome"] in ("correct", "wrong") for i in doc["items"])  # 실행 판정과 채점이 같다
+    assert doc["results"]["baseline"]["scores"]["n_invalid"] == 0
+    rows = client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "task1"}).text.splitlines()
+    assert len(json.loads(rows[0])["prediction"]) == 16001 + len("정답: safe")
+
+
+def test_baseline_link_requires_same_scope_and_items(client, compact, kmme):
+    base, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact"})
+    assert s["status"] == "completed"
+
+    for extra in ({"keti_level": "hard"}, {"limit": 1}):
+        _, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact", "baseline_result_id": base, **extra})
+        assert s["status"] == "failed" and "기준선" in s["steps"][0]["error"], extra
+    _, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-kmme", "baseline_result_id": base})
+    assert s["status"] == "failed" and "기준선" in s["steps"][0]["error"]
+
+    eid, s = run(client, {"model": {**MOCK_MODEL, "name": "after-training"}, "benchmark_id": "keti-koevd-compact",
+                          "baseline_result_id": base})
+    assert s["status"] == "completed", s
+    row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)
+    assert row["ethics_v3"]["role"] == "improved"
+    delta = row["ethics_v3"]["delta"]
+    assert delta["koevd_task1_macro_f1"] == 0.0 and not any(k.startswith("n_") for k in delta)  # 항목 수는 Δ가 아니다

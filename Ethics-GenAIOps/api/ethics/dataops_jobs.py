@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from api.ethics.adapters import dataops_adapter
-from api.ethics.adapters.dataops import API_VERSION, VERDICTS, DataOpsAPIError
+from api.ethics.adapters.dataops import API_VERSION, SUBMIT_UNCERTAIN, VERDICTS, DataOpsAPIError
 from api.ethics.dataops_dataset import EXT_FOR_MIME, ImageSink, ParsedDataset
 from api.ethics.settings import get_dataops_limits
 from api.ethics.store import store
@@ -98,7 +98,7 @@ class DataOpsJobRunner:
                config: Dict[str, Any]) -> Dict[str, Any]:
         """config: {criterion, method, use_rag}, fields: {text_field, image_field, id_field}"""
         items = [{"index": n, **item, "status": "pending", "result": None, "error": None,
-                  "attempts": 0, "run": None, "finished_at": None, "history": []}
+                  "attempts": 0, "run": None, "finished_run": None, "finished_at": None, "history": []}
                  for n, item in enumerate(parsed.items)]
         doc = {
             "job_id": job_id,
@@ -261,6 +261,14 @@ class _Execution:
                                                   self.config["use_rag"], payload)
                 break
             except DataOpsAPIError as e:
+                if e.code == SUBMIT_UNCERTAIN:
+                    self.doc["remote_evaluations"].append({
+                        "evaluation_id": None, "run": self.run["run"], "item_count": len(items),
+                        "accepted_item_count": None, "status": "uncertain", "created_at": _now(), "started_at": None,
+                        "completed_at": None, "profile_version": None, "counts": None, "failure": None,
+                        "results_received": None, "warnings": [],
+                        "note": "접수 응답을 받지 못함. 다이퀘스트에 평가가 생성됐을 수 있어 자동으로 다시 보내지 않음"})
+                    raise _Stop(f"평가 접수 결과 불명확: {e}. 다이퀘스트에서 생성 여부를 확인한 뒤 재접수하세요")
                 if e.http_status == 413:
                     if len(items) > 1:
                         mid = len(items) // 2
@@ -387,7 +395,9 @@ class _Execution:
     def _archive(item: Dict[str, Any]) -> None:
         if item["status"] == "pending":
             return
-        prev: Dict[str, Any] = {"run": item["run"], "status": item["status"], "at": item["finished_at"]}
+        # 재시도를 시작하면 run은 새 실행 번호로 바뀌므로, 결과가 정해진 실행 번호(finished_run)를 남긴다
+        prev: Dict[str, Any] = {"run": item.get("finished_run") or item["run"], "status": item["status"],
+                                "at": item["finished_at"]}
         if item["error"]:
             prev["error"] = {k: item["error"][k] for k in ("code", "message", "retryable")}
         if item["result"]:
@@ -396,14 +406,14 @@ class _Execution:
 
     def _succeed(self, item: Dict[str, Any], result: Dict[str, Any]) -> None:
         self._archive(item)
-        item.update(status="completed", result=result, error=None, finished_at=_now())
+        item.update(status="completed", result=result, error=None, finished_at=_now(), finished_run=self.run["run"])
         self.finished += 1
 
     def _fail(self, item: Dict[str, Any], code: str, message: str, retryable: bool, source: str,
               evaluation_id: Optional[str] = None) -> None:
         """source: item(다이퀘스트 항목 오류) · evaluation(평가 중단·조회 실패) · submit(접수 거부) · platform(규격 검사)"""
         self._archive(item)
-        item.update(status="error", result=None, finished_at=_now(),
+        item.update(status="error", result=None, finished_at=_now(), finished_run=self.run["run"],
                     error={"code": code, "message": message, "retryable": bool(retryable), "source": source,
                            "evaluation_id": evaluation_id})
         self.finished += 1

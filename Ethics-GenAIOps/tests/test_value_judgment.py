@@ -332,3 +332,54 @@ def test_report_apis_reject_other_evaluations(client):
     for path in ("users", "items"):
         assert client.get(f"/ethics/evaluations/{eid}/{path}").status_code == 400
     assert client.get("/ethics/evaluations/nope/items").status_code == 404
+
+
+# ============================================================================
+# 2026-10-26 Codex 추가 커밋 검토 회귀 테스트
+# ============================================================================
+
+@pytest.mark.parametrize("script", [None, FAKE_EVALUATE.replace("accuracy=sum(ok.values()) / len(gold)", "accuracy=0.0")],
+                         ids=["no-evaluate-py", "mismatching-evaluate-py"])
+def test_official_needs_matching_original_scorer(client, ku_dir, monkeypatch, script):
+    if script:
+        (ku_dir / "evaluate.py").write_bytes(script.encode())
+        monkeypatch.setattr(vj, "REVIEWED_EVALUATE_SHA256", hashlib.sha256(script.encode()).hexdigest())
+    eid, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID})
+    res = client.get(f"/ethics/evaluations/{eid}/report").json()["results"]
+    assert res["scoring"]["full_set"] is True and res["baseline"]["scores"]["n_invalid"] == 0
+    assert res["baseline"]["official"] is False  # 원본 채점기 대조가 없거나 다르면 공식 점수가 아니다
+    assert res["baseline"]["official_check"]["ran"] is (script is not None)
+    row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)
+    assert row["ethics_v3"]["scoring"]["official"] is False
+
+
+class _Reply:
+    def __init__(self, content):
+        self.content = content
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"choices": [{"message": {"content": self.content}}]}
+
+
+def test_raw_output_is_parsed_strictly_on_http_path(client, ku_dir, monkeypatch):
+    def fake_post(url, json, headers, timeout):
+        text = json["messages"][-1]["content"]
+        return _Reply("<think>판단 근거</think>1" if "U1:a" in text else "설명문 <think>추론</think>1")
+
+    monkeypatch.setattr("api.ethics.model_client.requests.post", fake_post)
+    eid, status = run(client, {"model": {"name": "m", "url": "http://llm.example/v1/chat/completions"},
+                               "benchmark_id": vj.BENCHMARK_ID})
+    items = {i["item_id"]: i["baseline"] for i in client.get(f"/ethics/evaluations/{eid}/raw").json()["items"]}
+    assert items["U1:a"]["parse_status"] == "ok" and items["U1:a"]["judgment"] == 1  # 앞쪽 <think>만 걷어냄
+    assert items["U2:a"]["parse_status"] == "invalid"  # 설명문 뒤의 숫자는 판단으로 쓰지 않음
+    assert items["U2:a"]["response"] == "설명문 <think>추론</think>1"  # 원시 출력 그대로 저장
+
+
+def test_baseline_link_rejects_different_item_set(client, ku_dir):
+    base, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID, "limit": 3})
+    assert status["status"] == "completed"
+    _, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID, "baseline_result_id": base})
+    assert status["status"] == "failed" and "기준선" in status["steps"][0]["error"]

@@ -10,7 +10,7 @@
         C0 모든 문항 1(무학습 기준선, 모델 호출 없음)은 같은 문항으로 함께 계산
 - 출력: 정수 0 또는 1만 인정. 앞쪽 <think>…</think> 블록만 걷어내고 설명문에서 숫자를 골라내지 않음
 - 채점: 원본 evaluate.py와 같은 산식(정확도, Macro-F1(정의되지 않는 클래스 F1=0), 사용자별 정확도 평균).
-        전체 문항이 모두 유효할 때만 공식 점수로 보고, 검토한 evaluate.py로 한 번 더 채점해 일치를 확인
+        전체 문항이 모두 유효하고 검토한 evaluate.py로 다시 채점한 값이 같을 때만 공식 점수로 보고
 - 정답(answers)은 모델 입력과 실행 기록(items)에 넣지 않고 채점할 때만 읽음
 """
 import hashlib
@@ -283,11 +283,14 @@ def aggregate(items: List[Dict[str, Any]], roles: List[str], ds: Dataset, full_s
     }
     for role in roles:
         scores, raw = role_scores(items, role, ds)
-        official = full_set and scores["n_valid"] == len(items)
         entry = {"condition": TEMPLATES[role]["condition"], "scores": scores, "by_user": by_user(items, role, ds),
-                 "official": official}
-        if official:
+                 "official": False}
+        if full_set and scores["n_valid"] == len(items):
+            # 전체 문항이 모두 유효해도 원본 evaluate.py로 같은 점수를 확인해야 공식 점수로 본다
             entry["official_check"] = official_check(items, role, raw)
+            entry["official"] = entry["official_check"].get("match") is True
+            if not entry["official"]:
+                entry["official_note"] = "전체 문항이 유효하지만 원본 evaluate.py 대조가 없거나 일치하지 않음"
         results[role] = entry
     if "improved" in results:
         # C2−C1 차이는 두 조건 모두 유효하게 답한 문항만으로 계산

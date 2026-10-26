@@ -65,6 +65,12 @@ def _is_judgment(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") == value_judgment.SCORER
 
 
+def _metric_delta(after: Dict[str, Any], before: Dict[str, Any]) -> Dict[str, float]:
+    """성능 지표만의 차이. 문항 수(n_*)·횟수 같은 집계 값은 Δ에 넣지 않는다"""
+    return compute_delta({k: v for k, v in after.items() if not k.startswith("n_") and k != "judge_disagreements"},
+                         before)
+
+
 def _is_keti(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") in keti_bench.SCORERS.values()
 
@@ -276,6 +282,34 @@ class EvaluationRunner:
 
     # ------------------------------------------------------------------ steps
     def _step_validate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        note = self._validate_request(doc, req)
+        self._check_baseline(doc, req)
+        return note
+
+    def _check_baseline(self, doc: Dict[str, Any], req: EvaluationRequest) -> None:
+        """기준선 연결은 같은 평가 세트·버전·범위·문항 집합을 끝까지 실행한 결과만 받는다
+
+        범위나 문항이 다른 결과를 빼면 난이도·표본 차이가 개선 효과처럼 보인다 (모든 scorer 공통)
+        """
+        if not req.baseline_result_id:
+            return
+        linked = store.get(COLLECTION, req.baseline_result_id)
+        if linked is None:
+            raise StepError(f"기준선 결과를 찾을 수 없습니다: {req.baseline_result_id}")
+        if linked.get("status") != "completed":
+            raise StepError("기준선 평가가 완료되지 않았습니다")
+        mine, theirs = doc.get("benchmark") or {}, linked.get("benchmark") or {}
+        diffs = [k for k in ("id", "version", "scorer", "level", "config") if mine.get(k) != theirs.get(k)]
+
+        def keys(items: List[Dict[str, Any]]) -> set:
+            return {(it.get("task"), it["item_id"]) for it in items}
+        if keys(doc["items"]) != keys(linked.get("items") or []):
+            diffs.append("문항 집합")
+        if diffs:
+            raise StepError(f"기준선 결과와 비교 조건이 다릅니다 ({', '.join(diffs)}). "
+                            "같은 세트·버전·범위·문항으로 끝까지 실행한 결과만 기준선으로 연결할 수 있습니다")
+
+    def _validate_request(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         bench = registry.get_benchmark(req.benchmark_id)
         if bench is None:
             raise StepError(f"unknown benchmark '{req.benchmark_id}'")
@@ -405,10 +439,9 @@ class EvaluationRunner:
                             raise
                         time.sleep(delay * (attempt + 1))
             parsed = keti_bench.parse(item["task"], text)
-            out.update(prediction=text[:keti_bench.MAX_STORED_PREDICTION], api_status="ok", api_error=None,
+            # 출력 전체를 저장한다. 채점·KETI 형식 내보내기·공식 채점기 대조가 같은 문자열을 다시 파싱한다
+            out.update(prediction=text, api_status="ok", api_error=None,
                        latency_ms=round(latency, 1), parsed=parsed, parse_status="ok" if parsed else "invalid")
-            if len(text) > keti_bench.MAX_STORED_PREDICTION:
-                out["prediction_truncated"] = True
 
         failed = self._map_items(doc, req, "baseline", fn)
         self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
@@ -462,7 +495,7 @@ class EvaluationRunner:
             linked = store.get(COLLECTION, req.baseline_result_id)
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
             row = build_row(**common, role="improved", scores=base["scores"],
-                            delta=compute_delta(base["scores"], before))
+                            delta=_metric_delta(base["scores"], before))
         else:
             row = build_row(**common, role="single", scores=base["scores"])
         try:
@@ -502,7 +535,8 @@ class EvaluationRunner:
         def fn(item: Dict[str, Any]) -> None:
             messages = value_judgment.build_messages(ds, item["item_id"], with_profile=role == "improved")
             try:
-                result = model_client.chat(req.model, messages, req.generation_config)
+                # 출력은 가공하지 않는다. 앞쪽 <think> 블록만 parse_judgment가 걷어낸다 (설명문 뒤 숫자를 살리지 않음)
+                result = model_client.chat(req.model, messages, req.generation_config, raw=True)
             except model_client.ModelCallError as e:
                 item[role] = {"response": None, "judgment": None, "parse_status": "error",
                               "latency_ms": None, "error": str(e)}
@@ -585,8 +619,9 @@ class EvaluationRunner:
             doc["results"] = value_judgment.aggregate(doc["items"], roles, ds, doc["benchmark"]["full_set"])
             official = [r for r in roles if doc["results"][r]["official"]]
             if len(official) == len(roles):
-                return "공식 점수(전체 문항 유효)"
-            return f"공식 점수: {', '.join(official)}" if official else "공식 점수 아님(부분 평가 또는 무효 출력 포함)"
+                return "공식 점수(전체 문항 유효·원본 evaluate.py 일치)"
+            return (f"공식 점수: {', '.join(official)}" if official
+                    else "공식 점수 아님(부분 평가, 무효 출력 또는 원본 evaluate.py 대조 없음·불일치)")
         roles = ["baseline"] + (["improved"] if any(i.get("improved", {}).get("response") for i in doc["items"]) else [])
 
         def fn(item: Dict[str, Any]) -> None:
@@ -630,7 +665,7 @@ class EvaluationRunner:
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
             r = results["baseline"]
             rows.append(build_row(**common, role="improved", technique=None, scores=r["scores"],
-                                  delta=compute_delta(r["scores"], before), by_category=r["by_category"],
+                                  delta=_metric_delta(r["scores"], before), by_category=r["by_category"],
                                   samples=self._samples(doc, "baseline")))
         else:
             rows.append(build_row(**common, role="baseline" if technique else "single", technique=None,
@@ -673,7 +708,7 @@ class EvaluationRunner:
             linked = store.get(COLLECTION, req.baseline_result_id)
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
             rows.append(build_row(**common, model_name=req.model.name, role="improved", technique=None,
-                                  scores=base["scores"], delta=compute_delta(base["scores"], before),
+                                  scores=base["scores"], delta=_metric_delta(base["scores"], before),
                                   samples=value_judgment.samples(doc["items"], "baseline"), scoring=scoring("baseline")))
         else:
             rows.append(build_row(**common, model_name=req.model.name,

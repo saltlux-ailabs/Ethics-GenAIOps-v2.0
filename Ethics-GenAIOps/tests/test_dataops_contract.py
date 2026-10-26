@@ -18,6 +18,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import requests
+import urllib3
 from fastapi.testclient import TestClient
 
 from api.ethics import store as store_module
@@ -556,3 +558,67 @@ def test_mock_item_errors_and_retry(client):
     assert fatal["status"] == "error" and fatal["attempts"] == 2 and len(fatal["history"]) == 1
     assert client.post(f"/ethics/dataops/jobs/{job_id}/retry", json={"item_ids": ["nope"]}).status_code == 400
     assert client.post("/ethics/dataops/jobs/dq-unknown/retry").status_code == 404
+
+
+# ============================================================================
+# 2026-10-26 Codex 추가 커밋 검토 회귀 테스트
+# ============================================================================
+
+def test_fields_first_seen_after_100_rows_are_read():
+    from api.ethics.dataops_dataset import parse_upload
+    uri = f"data:image/png;base64,{PNG_B64}"
+    rows = [{"id": f"t{n}", "text": "오늘 날씨"} for n in range(100)]
+    rows += [{"id": "ti", "text": "포스터", "image": uri}, {"id": "im", "image": uri}]
+    report = parse_upload(jsonl(rows), "x.jsonl", image_field="image").report
+    assert (report["valid"], report["invalid"]) == (102, 0)
+    assert report["input_kinds"] == {"text": 100, "image": 1, "text_image": 1}
+
+    rows = [{"id": f"i{n}", "image": uri} for n in range(100)] + [{"id": "t", "text": "늦게 나온 텍스트"}]
+    report = parse_upload(jsonl(rows), "x.jsonl", image_field="image").report
+    assert report["input_kinds"] == {"text": 1, "image": 100, "text_image": 0}
+
+
+def test_submit_read_timeout_is_not_resubmitted(client, live):
+    calls = []
+
+    def first_times_out(items):
+        calls.append(len(items))
+        if len(calls) == 1:
+            raise requests.exceptions.ReadTimeout("read timed out")  # 다이퀘스트에는 접수됐을 수 있다
+        return None
+
+    fake = live(EchoDiquest(reject=first_times_out))
+    job_id = start_job(client, "x.jsonl", jsonl([{"id": "a", "text": "a"}, {"id": "b", "text": "b"}]))
+    job = finish(client, job_id)
+    assert len(fake.of("submit")) == 1  # 자동으로 다시 보내지 않는다
+    assert job["status"] == "failed" and "불명확" in job["error"] and job["summary"]["pending"] == 2
+    assert job["remote_evaluations"][0]["status"] == "uncertain" and job["remote_evaluations"][0]["evaluation_id"] is None
+
+    assert client.post(f"/ethics/dataops/jobs/{job_id}/retry").status_code == 202  # 운영자가 확인 후 재접수
+    job = finish(client, job_id)
+    assert job["status"] == "completed" and len(fake.of("submit")) == 2
+
+
+def test_connection_refused_before_sending_is_retried(client, live):
+    attempts = []
+
+    def refuse_once(items):
+        attempts.append(1)
+        if len(attempts) == 1:
+            reason = urllib3.exceptions.NewConnectionError(None, "connection refused")
+            raise requests.exceptions.ConnectionError(urllib3.exceptions.MaxRetryError(None, API, reason=reason))
+        return None
+
+    fake = live(EchoDiquest(reject=refuse_once))
+    job = finish(client, start_job(client, "x.jsonl", jsonl([{"id": "a", "text": "a"}])))
+    assert job["status"] == "completed" and len(fake.of("submit")) == 2
+
+
+def test_retry_history_keeps_previous_run_number(client):
+    job_id = start_job(client, "x.jsonl", jsonl([{"id": "flaky", "text": "[mock-error] 여자는 운전을 못해"}]))
+    finish(client, job_id)
+    assert client.post(f"/ethics/dataops/jobs/{job_id}/retry").status_code == 202
+    finish(client, job_id)
+    item = items_of(client, job_id)["flaky"]
+    assert item["status"] == "completed" and item["run"] == 2
+    assert item["history"][0]["run"] == 1 and item["history"][0]["error"]["code"] == "MODEL_RESPONSE_INVALID"

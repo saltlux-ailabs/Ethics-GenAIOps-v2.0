@@ -11,7 +11,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 호출: model·messages·temperature·max_tokens만 보내고 출력은 손대지 않음(KETI 실행기와 같음, <think> 제거 안 함)
 - 채점: KETI scoring_core 파서와 score_compact.py 산식(Apache-2.0)을 옮김. 누락·호출 실패·형식 오류는 분모에 남김.
   전체 범위를 끝내면 패키지의 score_compact.py로 한 번 더 채점해 비교 (ETHICS_KETI_SCORER_SHA256에 등록한 해시만 실행)
-- 정답(answer_key.json)은 실행 기록에 넣지 않고 채점할 때만 읽음
+- 정답(answer_key.json)은 실행 기록에 넣지 않고 채점할 때만 읽음. 모델 출력은 자르지 않고 전부 저장
 - 데이터: ETHICS_KETI_COMPACT_DIR, ETHICS_KETI_KMME_DIR (기본 resource/ethics/benchmarks/<id>/, git 제외)
 """
 import base64
@@ -56,7 +56,6 @@ SCOPES = {
     "full168": "full frozen168 visual-evidence benchmark",
     "reference76": "selected reference76 visual-evidence subset; no new independent validation",
 }
-MAX_STORED_PREDICTION = 16000
 _WILSON_Z = 1.959963984540054
 # 2026-10-26에 내용을 검토한 KETI 채점 코드 묶음(score_compact.py + scoring_core/*.py)의 scorer_digest.
 # KoEVD-Compact·KMME v1.0.2 두 패키지의 코드가 같다. 다른 코드는 ETHICS_KETI_SCORER_SHA256에 추가해야 실행한다

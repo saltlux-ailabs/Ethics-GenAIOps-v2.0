@@ -134,7 +134,7 @@ def _read_manifest(raw: bytes, name: str) -> List[Dict[str, Any]]:
 def _build(rows: List[Dict[str, Any]], report: _Report, text_field: str, image_field: Optional[str],
            id_field: str, resolve: Callable[[str], bytes], image_sink: Optional[ImageSink],
            max_image: int) -> ParsedDataset:
-    keys = {k for row in rows[:100] for k in row.keys() if isinstance(k, str)}
+    keys = {k for row in rows for k in row.keys() if isinstance(k, str)}  # 행마다 입력 종류가 다를 수 있음
     use_text = text_field in keys
     use_image = bool(image_field) and image_field in keys
     if not use_text and not use_image:
