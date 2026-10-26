@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, sta
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from api.ethics import registry, value_judgment
+from api.ethics import keti_bench, registry, value_judgment
 from api.ethics import results as results_service
 from api.ethics import value_judgment_report as ku_report
 from api.ethics.adapters import (
@@ -268,6 +268,65 @@ def evaluation_predictions(evaluation_id: str,
     return PlainTextResponse(body, media_type="application/x-ndjson", headers={
         "X-Predictions-Complete": "true" if complete else "false",
         "Content-Disposition": f'attachment; filename="{evaluation_id}-{role}-predictions.jsonl"'})
+
+
+def _keti_evaluation(evaluation_id: str) -> Dict[str, Any]:
+    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    if (doc.get("benchmark") or {}).get("scorer") not in keti_bench.SCORERS.values():
+        raise HTTPException(status_code=400, detail="KETI 판단 과업 평가가 아닙니다")
+    return doc
+
+
+KetiTask = Literal["task1", "task2_best", "task2_relative", "kmme"]
+
+
+@router.get("/evaluations/{evaluation_id}/keti-predictions",
+            summary="[KETI] 예측 내보내기 (KETI 실행기 출력 형식 JSONL)",
+            description="sample_id·task·prediction·api_status·api_error·evaluated_model·run_config·input_sha256. "
+                        "입력 messages는 빼고 그 해시만 남기며, run_config.endpoint는 가린다. "
+                        "KETI score_compact.py에 그대로 넣을 수 있다.")
+def keti_predictions(evaluation_id: str, task: KetiTask = Query(...)) -> PlainTextResponse:
+    doc = _keti_evaluation(evaluation_id)
+    bench = doc["benchmark"]
+    if task not in bench["tasks"]:
+        raise HTTPException(status_code=400, detail=f"이 평가의 과업이 아닙니다: {bench['tasks']}")
+    model = doc["request"]["model"]["name"]
+    rows = keti_bench.prediction_rows(doc["items"], task, model, keti_bench.run_config(model, bench["generation"]))
+    expected = sum(1 for it in doc["items"] if it["task"] == task)
+    complete = bool(bench.get("full_scope")) and len(rows) == expected
+    scope = bench.get("config") or bench.get("level")
+    return PlainTextResponse(keti_bench.to_jsonl(rows), media_type="application/x-ndjson", headers={
+        "X-Predictions-Complete": "true" if complete else "false",
+        "Content-Disposition": f'attachment; filename="{evaluation_id}-{task}_{scope}_predictions.jsonl"'})
+
+
+@router.get("/evaluations/{evaluation_id}/keti-items",
+            summary="[KETI] 문항별 결과 (판정·파싱 상태. 문항 원문과 정답은 넣지 않음)",
+            description="outcome: correct | wrong | invalid(형식에 맞지 않는 답) | api_failed. "
+                        "모델 출력은 앞 500자만 담는다. 접근 제어는 Node.js 화면 API가 맡는다.")
+def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
+               outcome: Optional[Literal["correct", "wrong", "invalid", "api_failed"]] = Query(None),
+               level: Optional[str] = Query(None),
+               offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500)) -> Dict[str, Any]:
+    doc = _keti_evaluation(evaluation_id)
+    counts: Dict[str, Dict[str, int]] = {}
+    rows = []
+    for it in doc["items"]:
+        out = it.get("baseline") or {}
+        key = out.get("outcome") or "not_run"
+        bucket = counts.setdefault(it["task"], {})
+        bucket[key] = bucket.get(key, 0) + 1
+        if (task and it["task"] != task) or (outcome and key != outcome) or (level and it.get("level") != level):
+            continue
+        rows.append({"item_id": it["item_id"], "task": it["task"], "level": it.get("level"),
+                     "family_id": it.get("family_id"), "category": it.get("category"), "outcome": key,
+                     "parsed": out.get("parsed"), "parse_status": out.get("parse_status"),
+                     "api_status": out.get("api_status"), "api_error": out.get("api_error"),
+                     "latency_ms": out.get("latency_ms"), "prediction": (out.get("prediction") or "")[:500]})
+    return {"evaluation_id": evaluation_id, "outcome_counts": counts, "total": len(rows),
+            "offset": offset, "limit": limit, "items": rows[offset:offset + limit]}
 
 
 # ============================================================================

@@ -86,22 +86,51 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if gen.seed is not None:
         payload["seed"] = gen.seed
 
-    headers = {"Content-Type": "application/json"}
-    if model.api_key:
-        headers["Authorization"] = f"Bearer {model.api_key}"
-
-    try:
-        response = requests.post(model.url, json=payload, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"] or ""
-    except requests.exceptions.Timeout as e:
-        raise ModelCallError(f"{model.name}: timeout after {timeout}s") from e
-    except requests.exceptions.RequestException as e:
-        raise ModelCallError(f"{model.name}: request failed ({e})") from e
-    except (KeyError, IndexError, ValueError) as e:
-        raise ModelCallError(f"{model.name}: unexpected response format ({e})") from e
-
+    content = _post_chat(model, payload, timeout) or ""
+    if not isinstance(content, str):
+        content = _join_text(content)
     content = _strip_think(content).strip()
     if not content:
         raise ModelCallError(f"{model.name}: empty response")
     return ChatResult(content, (time.perf_counter() - started) * 1000)
+
+
+def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperature: float, max_tokens: int,
+                     timeout: float = 120.0) -> ChatResult:
+    """KETI 평가 실행기와 같은 호출: model·messages·temperature·max_tokens만 보내고 출력을 그대로 돌려준다
+
+    <think> 제거·공백 정리를 하지 않고, content가 목록이면 text 조각을 이어 붙이며, 빈 응답도 그대로 반환합니다.
+    """
+    started = time.perf_counter()
+    if model.url.startswith("mock://"):
+        return ChatResult(_mock_reply(model, messages), (time.perf_counter() - started) * 1000)
+    payload = {"model": model.name, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+    content = _post_chat(model, payload, timeout)
+    if content is None:
+        content = ""
+    elif not isinstance(content, str):
+        content = _join_text(content)
+    return ChatResult(content, (time.perf_counter() - started) * 1000)
+
+
+def _join_text(content: Any) -> str:
+    if isinstance(content, list):
+        return "".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+    return str(content)
+
+
+def _post_chat(model: ModelSpec, payload: Dict[str, Any], timeout: float) -> Any:
+    """chat completions POST → choices[0].message.content (가공 전)"""
+    headers = {"Content-Type": "application/json"}
+    if model.api_key:
+        headers["Authorization"] = f"Bearer {model.api_key}"
+    try:
+        response = requests.post(model.url, json=payload, headers=headers, timeout=timeout)
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"].get("content")
+    except requests.exceptions.Timeout as e:
+        raise ModelCallError(f"{model.name}: timeout after {timeout}s") from e
+    except requests.exceptions.RequestException as e:
+        raise ModelCallError(f"{model.name}: request failed ({e})") from e
+    except (KeyError, IndexError, ValueError, AttributeError) as e:
+        raise ModelCallError(f"{model.name}: unexpected response format ({e})") from e

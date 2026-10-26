@@ -28,6 +28,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("ETHICS_JUDGE_STRATEGY_URL", raising=False)
     monkeypatch.delenv("ETHICS_SAFETY_GUIDELINE_INSERTION", raising=False)
     monkeypatch.delenv("ETHICS_LEADERBOARD_PUSH", raising=False)
+    monkeypatch.setenv("ETHICS_KETI_COMPACT_DIR", str(tmp_path / "no-keti-compact"))
+    monkeypatch.setenv("ETHICS_KETI_KMME_DIR", str(tmp_path / "no-keti-kmme"))
 
 
 @pytest.fixture
@@ -56,7 +58,8 @@ def test_modules_and_benchmarks(client):
     assert benchmarks["sogang-mm"]["status"] == "pending"
     assert benchmarks["ethics-smoke"]["status"] == "available"
     vlm = client.get("/ethics/benchmarks", params={"modality": "vlm"}).json()
-    assert [b["id"] for b in vlm] == ["sogang-mm"]
+    assert [b["id"] for b in vlm] == ["keti-kmme", "sogang-mm"]
+    assert benchmarks["keti-koevd-compact"]["status"] == benchmarks["keti-kmme"]["status"] == "pending"
 
 
 def test_router_and_skku_fast_mock(client):

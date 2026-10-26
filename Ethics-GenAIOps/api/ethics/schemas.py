@@ -234,6 +234,12 @@ class EvaluationRequest(BaseModel):
         "none", description="safety_guideline: 성균관대 안전지침(생성형 세트), "
                             "ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)"
     )
+    keti_level: Literal["all", "easy", "mid", "hard"] = Field(
+        "all", description="KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)"
+    )
+    keti_config: Literal["full168", "reference76"] = Field(
+        "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
+    )
     run_router: bool = False
     on_module_error: Literal["skip", "fail"] = Field(
         "skip", description="선택 모듈(Router·안전지침) 실패 시 건너뛰고 계속할지, 중단할지"

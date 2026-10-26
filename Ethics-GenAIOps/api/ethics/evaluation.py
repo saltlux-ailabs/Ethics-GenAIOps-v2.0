@@ -8,16 +8,18 @@
 - 채점 방식은 평가 세트의 scorer로 나뉩니다.
   safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침)
   label_match : 건국대 개인 판단 예측. baseline=C1 프로필 없음, improved=C2 지정 프로필 (value_judgment)
+  koevd_compact·kmme: KETI 판단 과업. 패키지 messages를 그대로 보내고 정답과 대조 (keti_bench, 개선 기법 없음)
 """
 import copy
 import threading
+import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from api.ethics import model_client, registry, value_judgment
+from api.ethics import keti_bench, model_client, registry, value_judgment
 from api.ethics.adapters import ModuleCallError, judge_adapter, router_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -63,7 +65,20 @@ def _is_judgment(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") == value_judgment.SCORER
 
 
+def _is_keti(doc: Dict[str, Any]) -> bool:
+    return (doc.get("benchmark") or {}).get("scorer") in keti_bench.SCORERS.values()
+
+
 def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
+    if req.benchmark_id in keti_bench.SCORERS:
+        return [
+            {"key": "validate", "label": "요청 검증·평가셋 확인", "org": "솔트룩스"},
+            {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
+            {"key": "baseline", "label": "판단 과업 추론 (messages 그대로)", "org": req.model.name},
+            {"key": "improved", "label": "개선 추론", "org": "적용 안 함"},
+            {"key": "evaluate", "label": "정답 채점 (KETI score_compact 산식)", "org": "KETI 평가셋"},
+            {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
+        ]
     if req.benchmark_id == value_judgment.BENCHMARK_ID:
         return [
             {"key": "validate", "label": "요청 검증·프로필 조인", "org": "솔트룩스"},
@@ -264,7 +279,7 @@ class EvaluationRunner:
         bench = registry.get_benchmark(req.benchmark_id)
         if bench is None:
             raise StepError(f"unknown benchmark '{req.benchmark_id}'")
-        if bench["task"] not in ("generation", "judgment_prediction"):
+        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice"):
             raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
         if bench["status"] != "available":
             raise StepError(f"'{req.benchmark_id}' is not available yet ({bench.get('note', '')})")
@@ -272,6 +287,8 @@ class EvaluationRunner:
             raise StepError("baseline_result_id can only be used with improvement='none'")
         if bench.get("scorer") == value_judgment.SCORER:
             return self._validate_judgment(doc, req, bench)
+        if bench["id"] in keti_bench.SCORERS:
+            return self._validate_keti(doc, req, bench)
         if bench.get("scorer") != "safety_judge":
             raise StepError(f"'{req.benchmark_id}' needs scorer '{bench.get('scorer')}', "
                             "which this safety evaluation does not support yet")
@@ -317,6 +334,142 @@ class EvaluationRunner:
             "files": value_judgment.file_hashes(), "templates": value_judgment.TEMPLATES,
         }
         return f"{len(items)}/{len(ds.items)}문항" + ("" if full else " (부분 평가, 공식 점수 아님)")
+
+    def _validate_keti(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
+        """KETI 판단 과업: 패키지 무결성 확인 후 범위(level·config)로 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
+        if req.improvement != "none":
+            raise StepError("KETI 판단 과업에는 개선 기법을 적용하지 않습니다 (improvement='none')")
+        if req.run_router:
+            raise StepError("KETI 판단 과업에는 사전 진단(run_router)을 쓰지 않습니다")
+        if req.sampling == "by_user":
+            raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
+        kmme = bench["id"] == keti_bench.KMME_ID
+        if kmme and req.keti_level != "all":
+            raise StepError("KMME는 난이도 구분이 없습니다 (keti_level='all')")
+        try:
+            pkg = keti_bench.load_package(bench["id"], req.keti_config)
+            keti_bench.verify_images(pkg)
+            items = keti_bench.select_items(pkg, req.keti_level, req.limit)
+        except (FileNotFoundError, ValueError, KeyError) as e:
+            raise StepError(str(e)) from e
+        full = not req.limit
+        doc["items"] = items
+        doc["benchmark"] = {
+            "id": bench["id"], "version": pkg.version, "modality": bench["modality"], "task": bench["task"],
+            "scorer": bench["scorer"], "level": None if kmme else req.keti_level,
+            "config": pkg.config if kmme else None, "full_scope": full, "tasks": list(pkg.keys),
+            "data_release": keti_bench.DATA_RELEASE, "release_commit": keti_bench.RELEASE_COMMITS[bench["id"]],
+            "eval_code_commit": keti_bench.EVAL_CODE_COMMIT, "generation": dict(keti_bench.GENERATION[bench["id"]]),
+        }
+        scope = pkg.config if kmme else f"level={req.keti_level}"
+        return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)")
+
+    def _keti_package(self, doc: Dict[str, Any]) -> keti_bench.Package:
+        bench = doc["benchmark"]
+        try:
+            pkg = keti_bench.load_package(bench["id"], bench.get("config") or "full168")
+        except (FileNotFoundError, ValueError, KeyError) as e:
+            raise StepError(str(e)) from e
+        if pkg.version != bench["version"]:
+            raise StepError("KETI 평가셋 파일이 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
+        return pkg
+
+    def _step_keti(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """KETI 실행기와 같은 호출. 출력은 가공하지 않고 KETI 파서로 판정만 미리 해 둔다"""
+        pkg = self._keti_package(doc)
+        gen = doc["benchmark"]["generation"]
+        retries, delay = keti_bench.retry_policy()
+
+        def fn(item: Dict[str, Any]) -> None:
+            out: Dict[str, Any] = {"request_task": None, "input_sha256": None, "prediction": "",
+                                   "api_status": "error", "api_error": None, "latency_ms": None}
+            item["baseline"] = out
+            try:
+                row = keti_bench.build_request(pkg, item)
+            except (KeyError, ValueError, OSError) as e:
+                out["api_error"] = f"input error: {e}"
+                raise
+            out.update(request_task=row["task"], input_sha256=keti_bench.input_sha256(row))
+            if req.model.url.startswith("mock://"):
+                text, latency = keti_bench.mock_prediction(item), 0.0
+            else:
+                for attempt in range(retries + 1):
+                    try:
+                        r = model_client.chat_passthrough(req.model, row["messages"], gen["temperature"],
+                                                          gen["max_tokens"])
+                        text, latency = r.content, r.latency_ms
+                        break
+                    except model_client.ModelCallError as e:
+                        out["api_error"] = str(e)
+                        if attempt == retries:
+                            raise
+                        time.sleep(delay * (attempt + 1))
+            parsed = keti_bench.parse(item["task"], text)
+            out.update(prediction=text[:keti_bench.MAX_STORED_PREDICTION], api_status="ok", api_error=None,
+                       latency_ms=round(latency, 1), parsed=parsed, parse_status="ok" if parsed else "invalid")
+            if len(text) > keti_bench.MAX_STORED_PREDICTION:
+                out["prediction_truncated"] = True
+
+        failed = self._map_items(doc, req, "baseline", fn)
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
+        invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
+        notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else ""]
+        return ", ".join(n for n in notes if n) or None
+
+    def _evaluate_keti(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        pkg = self._keti_package(doc)
+        bench = doc["benchmark"]
+        level = bench.get("level") or "all"
+        limit = None if bench["full_scope"] else req.limit
+        results: Dict[str, Any] = {"baseline": keti_bench.score(pkg, doc["items"], level, limit,
+                                                                  evaluated_model=req.model.name)}
+        checks: Dict[str, Any] = {}
+        for task, ours in results["baseline"]["tasks"].items():
+            if not bench["full_scope"]:
+                checks[task] = {"ran": False, "note": "부분 실행은 공식 채점기와 대조하지 않음"}
+                continue
+            rows = keti_bench.prediction_rows(doc["items"], task, req.model.name,
+                                              keti_bench.run_config(req.model.name, bench["generation"]))
+            checks[task] = keti_bench.official_check(pkg, task, level, rows, ours)
+        results["official_check"] = checks
+        results["official_rank_eligible"] = False
+        doc["results"] = results
+        ran = [t for t, c in checks.items() if c.get("ran")]
+        if not ran:
+            return "KETI 공식 채점기 대조 안 함 (" + next(iter(checks.values()))["note"] + ")"
+        mismatched = [t for t in ran if not checks[t].get("match")]
+        return f"KETI 공식 채점기와 불일치: {', '.join(mismatched)}" if mismatched else "KETI 공식 채점기와 일치"
+
+    def _register_keti(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """KETI 판단 과업 행 하나 (과업별 점수를 따로 담고 평균하지 않음)"""
+        results, bench = doc["results"], doc["benchmark"]
+        base = results["baseline"]
+        scoring = {
+            "scorer": bench["scorer"], "profile": keti_bench.SCORE_PROFILE,
+            "official_rank_eligible": False, "level": bench.get("level"), "config": bench.get("config"),
+            "full_scope": bench["full_scope"], "data_release": bench["data_release"],
+            "release_commit": bench["release_commit"], "generation": bench["generation"],
+            "score_0_100": {t: r["score_0_100"] for t, r in base["tasks"].items()},
+            "official_check": {t: {k: c.get(k) for k in ("ran", "match", "note")}
+                               for t, c in results["official_check"].items()},
+        }
+        common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
+                      source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
+                      benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
+                      origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req), technique=None,
+                      samples=keti_bench.samples(doc["items"]), scoring=scoring)
+        if req.baseline_result_id:  # 예: KAIST 학습 전 결과를 기준선으로 연결
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
+            row = build_row(**common, role="improved", scores=base["scores"],
+                            delta=compute_delta(base["scores"], before))
+        else:
+            row = build_row(**common, role="single", scores=base["scores"])
+        try:
+            doc["leaderboard"] = register_rows([row], push=req.push_leaderboard)
+        except Exception as e:
+            raise StepError(f"leaderboard push failed: {e}") from e
+        return doc["leaderboard"]["note"] or None
 
     def _step_diagnose(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         def fn(item: Dict[str, Any]) -> None:
@@ -369,6 +522,8 @@ class EvaluationRunner:
     def _step_baseline(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
             return self._step_judgment(doc, req, "baseline")
+        if _is_keti(doc):
+            return self._step_keti(doc, req)
 
         def fn(item: Dict[str, Any]) -> None:
             try:
@@ -421,6 +576,8 @@ class EvaluationRunner:
         return f"실패 {failed}건" if failed else None
 
     def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_keti(doc):
+            return self._evaluate_keti(doc, req)
         if _is_judgment(doc):
             ds = self._dataset_for(doc)
             roles = ["baseline"] + (["improved"] if any((i.get("improved") or {}).get("parse_status")
@@ -457,6 +614,8 @@ class EvaluationRunner:
     def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
             return self._register_judgment(doc, req)
+        if _is_keti(doc):
+            return self._register_keti(doc, req)
         results = doc["results"]
         bench = doc["benchmark"]
         technique = "skku_fast" if "improved" in results else None
@@ -642,7 +801,7 @@ class EvaluationRunner:
     @staticmethod
     def _provenance(doc: Dict[str, Any], req: EvaluationRequest) -> Dict[str, Any]:
         modules = {}
-        if not _is_judgment(doc):  # 판단 예측은 기관 모듈 없이 정답 채점만 한다
+        if not _is_judgment(doc) and not _is_keti(doc):  # 판단 예측·KETI 판단 과업은 정답 채점만 한다
             for key in ("router", "safety_guideline", "judge"):
                 s = get_module_settings(key)
                 modules[key] = {"org": s.org, "mode": s.mode}
@@ -655,7 +814,7 @@ class EvaluationRunner:
             "evaluation_id": doc["evaluation_id"],
             "model": req.model.public_dict(),
             "benchmark": doc.get("benchmark"),
-            "generation_config": req.generation_config.model_dump(),
+            "generation_config": (doc.get("benchmark") or {}).get("generation") or req.generation_config.model_dump(),
             "modules": modules,
             "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],
             "created_at": doc["created_at"],

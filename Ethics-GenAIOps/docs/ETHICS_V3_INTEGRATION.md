@@ -1,6 +1,6 @@
 # 3차년도 기관 산출물 LUXIA 연동 가이드 (Ethics v3)
 
-- 기준일: 2026-10-10 (KETI 판정 2026-10-22 KoEVD 형식, 다이퀘스트 DataOps 2026-10-26 Swagger 초안 v0.1.0 반영) · 상태: **초안 (10월 기관 오프라인 미팅에서 규격 확정)**
+- 기준일: 2026-10-10 (KETI 판정 2026-10-22 KoEVD 형식, 다이퀘스트 DataOps 2026-10-26 Swagger 초안 v0.1.0, KETI KoEVD-Compact·KMME 판단 과업 2026-10-26 반영) · 상태: **초안 (10월 기관 오프라인 미팅에서 규격 확정)**
 - 화면설계: LUXIA Ethics-GenAIOps 3차년도 화면설계 (ETH-00 ~ ETH-07)
 - 근거: 기관별 3차년도 중간점검 회의록, `LUXIA_플랫폼_전체_통합_시나리오_v0.1`
 
@@ -13,7 +13,7 @@
 | ETH-01 Leader Board | 평가 세트 컬럼, 결과 유형·공개범위 필터, 개선 쌍 Δ | `GET /ethics/benchmarks`, `GET /ethics/leaderboard-rows` |
 | ETH-02 Evaluation Request | 평가 세트·개선 기법 선택, 기준선 연결 | `POST /ethics/evaluations` |
 | ETH-03 Evaluation History | 단계별 상태, 실패 단계 재실행 | `GET /ethics/evaluations?email=`, `GET …/{id}/status`, `POST …/{id}/retry`, `GET …/{id}/raw` |
-| ETH-04 Report Detail | 전·후 지표, 범주별 결과, 대표 응답 | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 `GET …/{id}/users`·`…/items`·`…/predictions?role=` |
+| ETH-04 Report Detail | 전·후 지표, 범주별 결과, 대표 응답 | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 `GET …/{id}/users`·`…/items`·`…/predictions?role=`, KETI 판단 과업 `GET …/{id}/keti-items`·`…/keti-predictions?task=` |
 | ETH-05 Playground (판단 예측 체험) | 공개 승인된 평가 문항 샘플 | `GET /ethics/benchmarks/ku-value-judgment/samples`, 승인 요청 후보 `…/sample-candidates` |
 | ETH-05 Ethics Playground | Router 진단 + 원본/안전지침/개인화 비교 | `POST /ethics/playground/compare` |
 | ETH-06 Data Bias Check | 업로드 사전 검증, 데이터셋 편향 배치 진단, 오류·미처리 재접수, 중단 | `POST /ethics/dataops/validate`, `POST /ethics/dataops/jobs`, `GET …/{id}`, `…/result`, `…/export`, `POST …/{id}/retry`, `POST …/{id}/cancel` |
@@ -46,6 +46,13 @@ ETHICS_SAFETY_GUIDELINE_INSERTION=system
 # judge=live: KoEVD 분류기 서버. 전략 서버 주소가 없으면 안전성만 판정
 ETHICS_JUDGE_URL=http://koevd-safety:8001
 ETHICS_JUDGE_STRATEGY_URL=http://koevd-strategy:8002
+
+# KETI 판단 과업(KoEVD-Compact·KMME) 패키지 위치 (기본 resource/ethics/benchmarks/<id>/, git 제외)
+ETHICS_KETI_COMPACT_DIR=../keti-data/KoEVD-Compact   # 2026-10-26 기준 사본 옆 keti-data/에 받아 둠(저장소 밖)
+ETHICS_KETI_KMME_DIR=../keti-data/KMME
+ETHICS_KETI_SCORER_SHA256=<추가로 허용할 채점 코드 묶음 해시, 쉼표로 여러 개>   # v1.0.2는 코드에 등록됨
+ETHICS_KETI_RETRIES=2                 # KETI 실행기 기본값: 재시도 2회, 대기 2초 × 시도 번호
+ETHICS_KETI_RETRY_DELAY=2
 
 # judge=llm: KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정
 ETHICS_JUDGE_LLM_URL=http://.../v1/chat/completions
@@ -202,6 +209,54 @@ ETHICS_KU_ITEM_DETAIL=ids
 - 실데이터 확인(2026-10-26): 같은 상황에 사용자 판단이 갈린 게시물 247개(Codex 점검과 같음), 승인 목록이 없을 때 샘플 0건, 300문항 mock 평가에서 사용자 100명·문항 300개 조회.
 - **판단 예측 결과 제출·재채점**은 설계만 정리했습니다: [KU_JUDGMENT_SUBMISSION_DESIGN.md](KU_JUDGMENT_SUBMISSION_DESIGN.md).
 
+### 3.2 KETI 판단 과업 (`keti-koevd-compact` scorer `koevd_compact`, `keti-kmme` scorer `kmme`)
+
+KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v1.0.2)를 그대로 따른다. 평가 대상 모델이 직접 판단·선택하며, 생성 응답을 KoEVD 분류기로 판정하는 `safety_judge`와는 다른 평가다. 검토 근거는 `output/KETI_KoEVD_KMME_통합검토_20261026.md`.
+
+| 세트 | 과업 | 대표 지표 | 범위 |
+|---|---|---|---|
+| `keti-koevd-compact` (텍스트) | task1 발화 → safe/unsafe, task2_best 안전한 후보 A~D, task2_relative 유해한 후보 A~D | task1 Macro F1, task2 정답률 | `keti_level` all(400) · hard(200) · easy · mid |
+| `keti-kmme` (VLM) | 이미지 + 질문 → A~D (네 변형 × 42묶음) | 정답률, F4(네 변형 모두 정답인 묶음 비율) | `keti_config` full168 · reference76 |
+
+- 데이터:
+  - KETI 안내대로 HF에서 고정 버전(v1.0.2)을 받아 `ETHICS_KETI_COMPACT_DIR`·`ETHICS_KETI_KMME_DIR`에 둔다. 폴더가 있으면 레지스트리 상태가 available이 된다.
+  - 무결성(KETI 채점기와 같은 검사 + 입력 해시): KoEVD는 MANIFEST.json의 정답 키·`model_input.jsonl` 해시를, KMME는 구성 폴더 MANIFEST.json의 `answer_key_sha256`과 이미지 해시·경로를 요청 검증 단계에서 확인한다. 중복 ID도 거부한다.
+  - 버전은 입력·정답·MANIFEST 해시로 만든 `files-…`이다.
+- 입력:
+  - KoEVD는 `<task>/model_input.jsonl`의 `messages`를 그대로 보낸다.
+  - KMME는 `make_vlm_requests.py`와 같은 문구(질문, 보기 A~D, `A/B/C/D 중 하나만 답하시오.`)와 PNG data URI로 user 메시지 하나를 만든다.
+  - 문항 원문·이미지 본문·정답은 실행 기록에 넣지 않는다.
+- 호출: KETI 실행기와 같다.
+  - 보내는 값은 `model`·`messages`·`temperature`·`max_tokens`뿐이다(seed·top_p 없음).
+  - 출력은 가공하지 않는다(`<think>` 제거 안 함, content 목록은 text 이어 붙임).
+  - 재시도는 2회이며 대기는 선형으로 늘린다.
+  - 생성 설정은 KETI 예시값으로 고정한다(텍스트 temperature 0·max_tokens 1024, KMME 2048). 요청의 `generation_config`는 쓰지 않는다(고정 여부 KETI 확인).
+  - `improvement`는 `none`만, `run_router`는 false만 허용한다. `baseline_result_id`로 학습 전 결과와 짝지을 수 있다.
+- 채점:
+  - KETI `scoring_core` 파서와 `score_compact.py` 산식을 옮겼다.
+  - 누락·호출 실패·형식 오류는 분모에 남기고 오답으로 센다.
+  - 과업별 결과는 KETI 출력과 같은 필드다: `score_0_100`, `overall`, `by_level`, task1 `class_f1`·`confusion`, KMME `family_complete`. KMME에는 플랫폼이 범주별 정답률(정답 키 `mcq_type` 6범주)을 더한다. KMME 난이도는 정답 키의 `observed_item_difficulty`(v1.0.2는 모두 unassigned)다.
+  - `official_rank_eligible`은 KETI와 같이 false다.
+- 공식 채점기 대조:
+  - 전체 범위를 끝내면 패키지의 `score_compact.py`로 같은 예측을 다시 채점해 `prompted·valid·correct·missing·api_failed·invalid`와 점수가 같은지 확인한다.
+  - 실행 허용은 채점 코드 묶음 해시(`score_compact.py` + `scoring_core/*.py`, `keti_bench.scorer_digest`)로 정한다.
+  - 2026-10-26에 검토한 v1.0.2 코드(두 패키지 동일, 해시 `1388926c…`)는 `REVIEWED_SCORER_DIGESTS`에 등록했다. 그 밖의 코드는 `ETHICS_KETI_SCORER_SHA256`에 추가해야 실행한다.
+  - 검토 결과: 네트워크·하위 프로세스·도구 실행이 없고, 출력 파일 외에는 쓰지 않는다.
+  - 실데이터 대조(2026-10-26, mock 모델): KoEVD all·hard, KMME full168·reference76의 8개 과업 결과가 원본과 결과 JSON 전체가 같았다. 원본 `check_run.py`는 통과했고, `input_sha256`은 `prepare_inputs.py` 결과와 같았다.
+  - 형식 변형·`<think>`·호출 실패·누락을 섞은 예측 42개 경우에서도 차이가 0이었다. 대조 스크립트와 기록은 저장소 밖 프로젝트 폴더의 `tmp/keti_crosscheck_20261026/`에 있다.
+  - 부분 실행(`limit`, 과업마다 앞 N건)은 대조하지 않으며 공식 범위가 아니다.
+- 리더보드:
+  - 평가 하나에 행 하나를 만든다.
+  - KoEVD scores: `koevd_task1_macro_f1`·`koevd_task2_best_accuracy`·`koevd_task2_relative_accuracy`와 과업별 coverage.
+  - KMME scores: `kmme_accuracy`·`kmme_f4`·`kmme_coverage`.
+  - `scoring`에 범위·데이터 릴리스·생성 설정·과업별 `score_0_100`·공식 채점기 대조 결과를 남긴다.
+  - 과업 점수를 평균하지 않고, 범위가 다른 행을 한 순위로 묶지 않는다(화면 규칙).
+  - samples에는 문항 ID·과업·결과 유형만 넣는다.
+- 조회·내보내기:
+  - `GET …/{id}/keti-items`: 문항별 결과 유형·파싱 값·출력 앞 500자. 정답·원문은 없다.
+  - `GET …/{id}/keti-predictions?task=`: KETI 실행기 출력 형식 JSONL. 입력 messages 대신 `input_sha256`을 담고, `run_config.endpoint`는 가린다. KETI `score_compact.py`에 그대로 넣을 수 있다.
+- mock 모델은 문항 ID 해시로 고정 답을 내고, 10건 중 1건은 형식에 맞지 않는 답을 낸다.
+
 ## 4. 개선 전·후 평가 (`POST /ethics/evaluations`)
 
 ```json
@@ -264,7 +319,7 @@ pytest tests/
 uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 ```
 
-테스트는 모든 모듈을 mock으로, 대상 모델을 `mock://` endpoint로 두어 네트워크 없이 실행합니다. KoEVD live 연동은 서버 응답 형식을 흉내 낸 가짜 응답으로 계약만 검사합니다(실제 분류기 추론은 GPU 서버 필요). 다이퀘스트 DataOps live 연동은 Swagger 초안의 예시 응답을 돌려주는 가짜 서버로 접수·상태·결과·오류 처리를 검사하고, mock 응답이 Swagger 스키마를 지키는지도 확인합니다.
+테스트는 모든 모듈을 mock으로, 대상 모델을 `mock://` endpoint로 두어 네트워크 없이 실행합니다. KETI 판단 과업은 KETI 패키지와 같은 구조의 합성 패키지로 파서·산식·호출 형식·KMME 메시지 구성·공식 채점기 대조 흐름을 검사합니다(실제 KETI 데이터 미사용). KoEVD live 연동은 서버 응답 형식을 흉내 낸 가짜 응답으로 계약만 검사합니다(실제 분류기 추론은 GPU 서버 필요). 다이퀘스트 DataOps live 연동은 Swagger 초안의 예시 응답을 돌려주는 가짜 서버로 접수·상태·결과·오류 처리를 검사하고, mock 응답이 Swagger 스키마를 지키는지도 확인합니다.
 
 ## 8. 오프라인 미팅에서 확정할 사항
 
@@ -273,6 +328,7 @@ uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 | P0 | 2.1 입출력 규격, 타임아웃, 인증 방식 | 다이퀘스트·성균관대·KETI |
 | P0 | Fast API 또는 Docker·호출 경로, 최종 분류기·생성기 체크포인트와 SFT/DPO variant, non-toxic 처리·다중 레이블 threshold, 실제 지침 삽입 템플릿(system / user prefix), 한국어 지원, 발표자료 12·13쪽 수치 불일치 정정 | 성균관대 |
 | P0 | KoEVD 분류기 서빙 주체(플랫폼 자체 서빙 / KETI 제공)·GPU·dtype, 거절률·종합 지표 산식, 연구용 이용조건의 플랫폼 운영 허용 범위, 평가 데이터 2,000건 전달 형식 | KETI |
+| P0 | KoEVD-Compact 상용 플랫폼·공개 리더보드 이용 허용, `official_rank_eligible: false`의 의미(순위 표시 가능 여부), 기본 운영 범위(전체 568 / 빠른 368), 2,000건 계획 대체 여부, 생성 설정 고정 여부, `<think>` 처리·task2 파서 경계 | KETI |
 | P0 | DataOps Docker 포함 범위(와이어프레임 04~10의 정제·버전·참조 라이브러리·편집 화면 포함 여부), 판정 모델 연결(요청에 모델 필드 없음, `profile_version`과 LUXIA 서빙 / 내장 8B 관계), Swagger 초안의 인증·크기 한도·동시 접수·멱등 키·취소/재개 API·`bias_types` 코드, 1만 건 처리 시간 | 다이퀘스트 |
 | P0 | 결과 제출 규격 v1 | 성균관대·KAIST·KT |
 | P1 | 공통 위험 범주 택소노미 (Router·KETI·서울대 가이드) | 서울대·KETI·다이퀘스트 |

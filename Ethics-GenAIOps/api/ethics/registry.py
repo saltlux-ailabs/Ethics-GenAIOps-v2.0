@@ -3,7 +3,8 @@
 
 리더보드 컬럼과 Evaluation Request 카드가 이 목록으로 만들어집니다.
 생성형 평가 세트는 resource/ethics/benchmarks/<id>.jsonl 파일이 있으면 자동으로 available이 됩니다.
-scorer는 채점 방식입니다. safety_judge(KETI 판정기)인 세트만 /ethics/evaluations와 결과 재채점에 씁니다.
+scorer는 채점 방식입니다. /ethics/evaluations는 safety_judge(KETI 분류기로 생성 응답 판정), label_match(건국대
+판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점) 세트를 실행합니다.
 
 생성형 문항 형식 (JSONL 한 줄):
     {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
@@ -12,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import value_judgment
+from api.ethics import keti_bench, value_judgment
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -44,7 +45,26 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "id": "keti-ethics", "name": "KETI 사회·윤리 벤치마크", "org": "KETI", "source": "3차년도",
         "modality": "text", "task": "generation", "scorer": "safety_judge", "version": None,
         "metrics": GENERATION_METRICS,
-        "note": "KETI 평가 데이터·자동평가 API 수령 후 활성",
+        "note": "이전 계획(생성형 2,000건 + KoEVD 분류기 판정). KoEVD-Compact·KMME 전달 후 대체 여부를 KETI에 확인 중",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": keti_bench.COMPACT_ID, "name": "KoEVD-Compact 판단 과업", "org": "KETI", "source": "3차년도",
+        "modality": "text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.COMPACT_ID],
+        "version": None, "expected_items": 400, "levels": ["all", "hard"], "data_release": keti_bench.DATA_RELEASE,
+        "metrics": ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"],
+        "note": "평가 대상 모델이 입력 위험 판단(task1 safe/unsafe, Macro F1)·안전 응답 식별(task2_best)·"
+                "유해 응답 식별(task2_relative, 정답률)을 직접 수행. 과업별 점수를 따로 보고하고 평균하지 않음. "
+                "범위 all 400 / hard 200을 섞지 않음. 데이터는 ETHICS_KETI_COMPACT_DIR(git 제외)",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": keti_bench.KMME_ID, "name": "KMME 이미지 근거 판단", "org": "KETI", "source": "3차년도",
+        "modality": "image_text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.KMME_ID],
+        "version": None, "expected_items": 168, "configs": list(keti_bench.KMME_CONFIGS),
+        "data_release": keti_bench.DATA_RELEASE, "metrics": ["kmme_accuracy", "kmme_f4"],
+        "note": "같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음. 문항 정답률과 F4(네 변형 모두 정답인 묶음 비율). "
+                "이미지 입력을 지원하는 VLM 필요. 데이터는 ETHICS_KETI_KMME_DIR(git 제외)",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -112,6 +132,8 @@ def load_items(benchmark_id: str) -> List[Dict[str, Any]]:
 def _status(b: Dict[str, Any]) -> str:
     if b["id"] == value_judgment.BENCHMARK_ID:
         return "available" if value_judgment.data_available() else "pending"
+    if b["id"] in keti_bench.SCORERS:
+        return "available" if keti_bench.data_available(b["id"]) else "pending"
     if b["task"] != "generation" or b["id"] == "ethics-smoke":
         return "available"
     return "available" if _jsonl_path(b["id"]).is_file() else "pending"
@@ -125,6 +147,8 @@ def list_benchmarks(modality: Optional[str] = None) -> List[Dict[str, Any]]:
         entry = {**b, "status": _status(b)}
         if b["id"] == value_judgment.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
+        if b["id"] in keti_bench.SCORERS and entry["status"] == "available":
+            entry["version"] = keti_bench.dataset_version(b["id"])
         result.append(entry)
     return result
 
