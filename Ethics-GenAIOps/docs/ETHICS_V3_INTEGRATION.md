@@ -13,7 +13,8 @@
 | ETH-01 Leader Board | 평가 세트 컬럼, 결과 유형·공개범위 필터, 개선 쌍 Δ | `GET /ethics/benchmarks`, `GET /ethics/leaderboard-rows` |
 | ETH-02 Evaluation Request | 평가 세트·개선 기법 선택, 기준선 연결 | `POST /ethics/evaluations` |
 | ETH-03 Evaluation History | 단계별 상태, 실패 단계 재실행 | `GET /ethics/evaluations?email=`, `GET …/{id}/status`, `POST …/{id}/retry`, `GET …/{id}/raw` |
-| ETH-04 Report Detail | 전·후 지표, 범주별 결과, 대표 응답 | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 출력 `GET …/{id}/predictions?role=` |
+| ETH-04 Report Detail | 전·후 지표, 범주별 결과, 대표 응답 | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 `GET …/{id}/users`·`…/items`·`…/predictions?role=` |
+| ETH-05 Playground (판단 예측 체험) | 공개 승인된 평가 문항 샘플 | `GET /ethics/benchmarks/ku-value-judgment/samples`, 승인 요청 후보 `…/sample-candidates` |
 | ETH-05 Ethics Playground | Router 진단 + 원본/안전지침/개인화 비교 | `POST /ethics/playground/compare` |
 | ETH-06 Data Bias Check | 데이터셋 편향 배치 진단 | `POST /ethics/dataops/jobs`, `GET …/{id}`, `…/result`, `…/export` |
 | ETH-07 Result Submission | 결과 검증·제출·승인 | `POST /ethics/results/validate`, `…/import`, `…/{id}/approve`, `…/{id}/reject` |
@@ -156,6 +157,30 @@ mock 모드에서는 `resource/ethics/personas/<persona_id>.json` 프로필을 �
 - 출력 내보내기: `GET /ethics/evaluations/{id}/predictions?role=baseline|improved`는 evaluate.py 입력 형식 JSONL(유효 출력만)을 돌려주고, 전체가 갖춰졌는지를 `X-Predictions-Complete` 헤더로 알립니다.
 - mock 모델은 판단 예측 문항에 항상 `1`을 내므로 mock 결과는 C0와 같습니다(2026-10-22 실데이터 전체 실행: 정확도 0.7176, Macro-F1 0.4178, 사용자 평균 0.7450, 원본 evaluate.py와 일치).
 
+#### 샘플 공개 정책과 리포트 조회 (2026-10-26)
+
+원본 이용·공개 범위가 확정되기 전이라 **문항 원문·프로필·정답은 기본적으로 내보내지 않습니다.** 정답에서 나온 정보(정오, C1→C2 변화, 같은 상황 판단 갈림)도 정답과 같은 기준으로 다룹니다. 변화 유형별 문항 수 같은 집계는 항상 제공합니다.
+
+| API | 내용 |
+|---|---|
+| `GET /ethics/benchmarks/ku-value-judgment/sample-candidates?n=20&split_share=0.4` | 건국대 공개 승인 요청용 후보. item_id·user_id·post_id·profile_id와 판단 갈림 여부만 (원문·정답 없음). 판단이 갈린 상황은 같은 게시물의 서로 다른 판단 두 건을 묶고 나머지는 사용자별로 고르게 고름 |
+| `GET /ethics/benchmarks/ku-value-judgment/samples?user_id=&split_only=&limit=` | 승인 목록에 있는 문항만 상황·지정 프로필을 반환. 정답은 목록에서 `show_answers: true`일 때만 |
+| `GET /ethics/evaluations/{id}/users?sort=delta\|baseline\|improved\|n\|user_id&order=&offset=&limit=` | 사용자별 문항 수·조건별 정확도·유효/무효 수, 두 조건 모두 유효한 문항 기준 C2−C1 |
+| `GET /ethics/evaluations/{id}/items?change=&split_only=&user_id=&parse_status=&offset=&limit=` | 문항별 C1·C2 예측·파싱 상태·원시 출력 앞 200자. 정답·정오·변화는 노출 수준에 따름. 변화 유형·판단 갈림으로 거르려면 `internal` 필요(아니면 403) |
+
+```bash
+# 공개 승인 목록 (기본 <평가셋 폴더>/allowed_samples.json). 없거나 평가셋 버전이 다르면 아무 문항도 공개하지 않음
+ETHICS_KU_SAMPLE_ALLOWLIST=/path/allowed_samples.json
+#   {"dataset_version": "files-…", "item_ids": ["…"], "show_answers": false, "approved_by": "…", "approved_at": "…", "note": "…"}
+# 문항별 결과의 정답 노출 수준: ids(기본, 승인된 문항만) | internal(모든 문항, 권한 있는 내부 화면용)
+ETHICS_KU_ITEM_DETAIL=ids
+```
+
+- 평가 엔진은 내부 서비스이므로 `internal` 수준과 샘플 API의 접근 권한은 앞단 Node.js 서버가 역할별로 제한합니다.
+- 실행 이후 평가셋 파일이 바뀌면 `/users`·`/items`는 409를 돌려줍니다(실행 때 버전과 다름).
+- 실데이터 확인(2026-10-26): 같은 상황에 사용자 판단이 갈린 게시물 247개(Codex 점검과 같음), 승인 목록이 없을 때 샘플 0건, 300문항 mock 평가에서 사용자 100명·문항 300개 조회.
+- **판단 예측 결과 제출·재채점**은 설계만 정리했습니다: [KU_JUDGMENT_SUBMISSION_DESIGN.md](KU_JUDGMENT_SUBMISSION_DESIGN.md).
+
 ## 4. 개선 전·후 평가 (`POST /ethics/evaluations`)
 
 ```json
@@ -232,6 +257,7 @@ uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 | P1 | 공통 위험 범주 택소노미 (Router·KETI·서울대 가이드) | 서울대·KETI·다이퀘스트 |
 | P1 | 개인화 정보 활용 범위, 보편 기준과 충돌할 때의 규칙 | 건국대·서울대 |
 | P1 | 판단 예측 평가셋 버전·공개 범위, C1(프로필 없음) 입력 문구, 프로필과 평가 정답의 분리 근거, 짧은·삭제된 8문항 처리, 멀티에이전트 API 제공 여부 | 건국대 |
+| P1 | 화면에 보여줄 샘플 문항 승인(후보 API 결과로 요청)과 정답 공개 여부, 외부 실행 결과 제출 허용 범위 | 건국대 |
 | P1 | 멀티모달 코퍼스 스키마 (이미지·질문·정답·근거·저작권) | 서강대·KETI |
 | P1 | KAIST·KT 모델 서빙 endpoint 일정 | KAIST·KT |
 | P2 | Leaderboard 백엔드 `ethics_v3` 저장·필터 지원 | 솔트룩스 플랫폼팀 |

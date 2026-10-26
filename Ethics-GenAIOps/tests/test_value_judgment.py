@@ -72,7 +72,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(store_module.store, "base", tmp_path / "runtime")
     for key in ("ROUTER", "SAFETY_GUIDELINE", "PERSONA", "JUDGE", "DATAOPS"):
         monkeypatch.delenv(f"ETHICS_{key}_MODE", raising=False)
-    monkeypatch.delenv("ETHICS_LEADERBOARD_PUSH", raising=False)
+    for key in ("ETHICS_LEADERBOARD_PUSH", "ETHICS_KU_SAMPLE_ALLOWLIST", "ETHICS_KU_ITEM_DETAIL"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -223,3 +224,111 @@ def test_unreviewed_evaluate_script_is_not_run(ku_dir):
     items = [{**i, "baseline": {"judgment": 1, "parse_status": "ok"}} for i in ds.items]
     check = vj.official_check(items, "baseline", {"n": 6, **ALWAYS_1})
     assert check["ran"] is False and "해시" in check["note"]
+
+
+# ---------------------------------------------------------------- 샘플 공개 정책·리포트 조회
+SAMPLES_URL = f"/ethics/benchmarks/{vj.BENCHMARK_ID}/samples"
+
+
+def allow(ku_dir, ids, show_answers=False, version=None):
+    (ku_dir / "allowed_samples.json").write_text(json.dumps({
+        "dataset_version": version or vj.dataset_version(), "item_ids": ids, "show_answers": show_answers,
+        "approved_by": "건국대 (테스트)", "approved_at": "2026-10-26"}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_samples_are_denied_without_approval(client, ku_dir):
+    body = client.get(SAMPLES_URL).json()
+    assert body["items"] == [] and "승인 목록이 없어" in body["policy"]["reason"]
+    assert client.get("/ethics/benchmarks/ethics-smoke/samples").status_code == 400
+
+    allow(ku_dir, ["U1:a"], version="files-other")
+    body = client.get(SAMPLES_URL).json()
+    assert body["items"] == [] and "버전" in body["policy"]["reason"]
+
+
+def test_samples_follow_allowlist_and_answer_permission(client, ku_dir):
+    allow(ku_dir, ["U1:b", "U2:a", "NOPE:x"])
+    body = client.get(SAMPLES_URL).json()
+    assert [i["item_id"] for i in body["items"]] == ["U1:b", "U2:a"]
+    first = body["items"][0]
+    assert first["profile"] == "U1 values family." and first["situation"] == "situation U1:b"
+    assert "judgment" not in first and "split" not in first  # 정답·정답에서 나온 정보는 승인 전 비공개
+    assert body["policy"]["n_allowed"] == 2 and body["policy"]["n_unknown_ids"] == 1
+    assert client.get(SAMPLES_URL, params={"split_only": True}).json()["items"] == []
+
+    allow(ku_dir, ["U1:b", "U2:a"], show_answers=True)
+    items = client.get(SAMPLES_URL).json()["items"]
+    assert [(i["judgment"], i["split"]) for i in items] == [(0, False), (0, True)]
+    assert [i["item_id"] for i in client.get(SAMPLES_URL, params={"split_only": True}).json()["items"]] == ["U2:a"]
+
+
+def test_sample_candidates_have_ids_only(client, ku_dir):
+    body = client.get(f"/ethics/benchmarks/{vj.BENCHMARK_ID}/sample-candidates", params={"n": 4, "split_share": 0.5}).json()
+    assert body["n"] == 4 and body["n_split_posts_total"] == 1  # post 'a': U1=1, U2=0, U3=1
+    split = [i for i in body["items"] if i["split"]]
+    assert len(split) == 2 and {i["post_id"] for i in split} == {"a"}
+    ds = vj.load_dataset()
+    assert len({ds.answers[i["item_id"]] for i in split}) == 2  # 서로 다른 판단 두 건
+    assert all(set(i) == {"item_id", "user_id", "post_id", "profile_id", "split"} for i in body["items"])
+
+
+@pytest.fixture
+def ku_eval(client, ku_dir, monkeypatch):
+    """C1은 모두 1, C2는 일부 프로필에서 0 → 개선 3·악화 1·유지 2"""
+    original = model_client._mock_reply
+
+    def reply(model, messages):
+        text = messages[-1]["content"]
+        if text.startswith("[사용자 가치관 프로필]") and any(p in text for p in ("U1 values family", "U2 values rules", "U3 values freedom")):
+            return "0"
+        return original(model, messages)
+    monkeypatch.setattr(model_client, "_mock_reply", reply)
+    eid, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID, "improvement": "ku_profile"})
+    assert status["status"] == "completed", status
+    return eid
+
+
+def test_user_results(client, ku_eval):
+    body = client.get(f"/ethics/evaluations/{ku_eval}/users").json()
+    assert body["roles"] == ["baseline", "improved"] and body["total"] == 3
+    rows = {r["user_id"]: r for r in body["rows"]}
+    assert [r["user_id"] for r in body["rows"]] == ["U2", "U1", "U3"]  # 차이 큰 순
+    assert rows["U2"]["baseline"]["accuracy"] == 0.0 and rows["U2"]["improved"]["accuracy"] == 1.0 and rows["U2"]["delta"] == 1.0
+    assert rows["U3"]["delta"] == -1.0 and rows["U1"]["n_paired"] == 3
+    page = client.get(f"/ethics/evaluations/{ku_eval}/users", params={"sort": "user_id", "order": "asc", "limit": 2}).json()
+    assert [r["user_id"] for r in page["rows"]] == ["U1", "U2"] and page["total"] == 3
+
+
+def test_item_results_respect_detail_level(client, ku_eval, ku_dir, monkeypatch):
+    url = f"/ethics/evaluations/{ku_eval}/items"
+    body = client.get(url).json()
+    assert body["detail_level"] == "ids" and body["total"] == 6
+    assert body["summary"] == {"improved": 3, "worsened": 1, "kept_right": 2}  # 집계는 항상 제공
+    row = body["rows"][0]
+    assert row["baseline"]["judgment"] == 1 and row["improved"]["parse_status"] == "ok"
+    assert not {"gold", "change", "correct", "split", "situation"} & set(row)
+    assert client.get(url, params={"change": "improved"}).status_code == 403
+    assert client.get(url, params={"split_only": True}).status_code == 403
+    assert client.get(url, params={"user_id": "U2"}).json()["total"] == 2
+
+    # 승인 목록 + 정답 공개 허락 문항만 원문·정답이 붙는다
+    allow(ku_dir, ["U1:b"], show_answers=True)
+    rows = {r["item_id"]: r for r in client.get(url).json()["rows"]}
+    assert rows["U1:b"]["change"] == "improved" and rows["U1:b"]["profile"] == "U1 values family."
+    assert "gold" not in rows["U1:a"]
+
+    monkeypatch.setenv("ETHICS_KU_ITEM_DETAIL", "internal")
+    improved = client.get(url, params={"change": "improved"}).json()
+    assert sorted(r["item_id"] for r in improved["rows"]) == ["U1:b", "U2:a", "U2:d"]
+    assert all(r["correct"] == {"baseline": False, "improved": True} for r in improved["rows"])
+    assert sorted(r["item_id"] for r in client.get(url, params={"split_only": True}).json()["rows"]) == ["U1:a", "U2:a", "U3:a"]
+    assert [r["item_id"] for r in client.get(url, params={"change": "worsened"}).json()["rows"]] == ["U3:a"]
+    paged = client.get(url, params={"offset": 4, "limit": 10}).json()
+    assert paged["total"] == 6 and len(paged["rows"]) == 2
+
+
+def test_report_apis_reject_other_evaluations(client):
+    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 1}).json()["evaluation_id"]
+    for path in ("users", "items"):
+        assert client.get(f"/ethics/evaluations/{eid}/{path}").status_code == 400
+    assert client.get("/ethics/evaluations/nope/items").status_code == 404

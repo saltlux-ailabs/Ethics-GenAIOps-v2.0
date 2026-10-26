@@ -5,7 +5,7 @@
 기관 모듈은 환경변수로 mock/live를 바꾸며, mock 응답은 module.mode="mock"으로 표시됩니다.
 """
 import json
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse
@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from api.ethics import registry, value_judgment
 from api.ethics import results as results_service
+from api.ethics import value_judgment_report as ku_report
 from api.ethics.adapters import (
     ALL_ADAPTERS,
     ModuleCallError,
@@ -74,6 +75,33 @@ def get_benchmarks(modality: Optional[str] = Query(None)) -> List[Dict[str, Any]
 # ============================================================================
 # 단위 모듈 (기관 API 프록시)
 # ============================================================================
+
+def _ku_dataset(benchmark_id: str) -> value_judgment.Dataset:
+    if benchmark_id != value_judgment.BENCHMARK_ID:
+        raise HTTPException(status_code=400, detail="판단 예측 평가 세트가 아닙니다")
+    try:
+        return value_judgment.load_dataset()
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.get("/benchmarks/{benchmark_id}/samples", summary="[건국대] 공개 승인된 평가 문항 샘플 (상황·지정 프로필)")
+def benchmark_samples(benchmark_id: str, user_id: Optional[str] = Query(None),
+                      split_only: bool = Query(False, description="같은 상황에 판단이 갈린 문항만 (정답 공개 승인 시)"),
+                      limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
+    ds = _ku_dataset(benchmark_id)
+    policy = ku_report.load_sample_policy(ds)
+    return {"benchmark_id": benchmark_id, "dataset_version": ds.version, "policy": policy.public(),
+            "items": ku_report.sample_records(ds, policy, user_id, split_only, limit)}
+
+
+@router.get("/benchmarks/{benchmark_id}/sample-candidates", summary="[건국대] 공개 승인 요청용 샘플 후보 (ID만)")
+def benchmark_sample_candidates(benchmark_id: str, n: int = Query(20, ge=1, le=200),
+                                split_share: float = Query(0.4, ge=0, le=1, description="판단이 갈린 상황 문항 비율")) -> Dict[str, Any]:
+    return ku_report.sample_candidates(_ku_dataset(benchmark_id), n, split_share)
+
 
 @router.post("/router/diagnose", response_model=RouterResult, summary="[다이퀘스트] 질의 편향 진단")
 def diagnose(req: RouterRequest) -> RouterResult:
@@ -182,6 +210,45 @@ def evaluation_raw(evaluation_id: str) -> Dict[str, Any]:
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     return doc
+
+
+def _ku_evaluation(evaluation_id: str) -> Tuple[Dict[str, Any], value_judgment.Dataset]:
+    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    if (doc.get("benchmark") or {}).get("scorer") != value_judgment.SCORER:
+        raise HTTPException(status_code=400, detail="판단 예측 평가가 아닙니다")
+    return doc, _ku_dataset(doc["benchmark"]["id"])
+
+
+@router.get("/evaluations/{evaluation_id}/users", summary="[건국대] 사용자별 결과 (C1·C2 정확도, 짝지은 문항 기준 차이)")
+def evaluation_users(evaluation_id: str,
+                     sort: Literal["delta", "baseline", "improved", "n", "user_id"] = Query("delta"),
+                     order: Literal["asc", "desc"] = Query("desc"),
+                     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500)) -> Dict[str, Any]:
+    doc, ds = _ku_evaluation(evaluation_id)
+    try:
+        return ku_report.user_results(doc, ds, sort, order, offset, limit)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.get("/evaluations/{evaluation_id}/items",
+            summary="[건국대] 문항별 결과 (예측·파싱 상태. 정답·정오·변화는 노출 수준에 따름)")
+def evaluation_items(evaluation_id: str,
+                     change: Optional[Literal["improved", "worsened", "kept_right", "kept_wrong", "invalid"]] = Query(None),
+                     split_only: bool = Query(False), user_id: Optional[str] = Query(None),
+                     parse_status: Optional[Literal["ok", "invalid", "error"]] = Query(None),
+                     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500)) -> Dict[str, Any]:
+    doc, ds = _ku_evaluation(evaluation_id)
+    try:
+        return ku_report.item_results(doc, ds, ku_report.load_sample_policy(ds), ku_report.item_detail_level(),
+                                      change=change, split_only=split_only, user_id=user_id,
+                                      parse_status=parse_status, offset=offset, limit=limit)
+    except ku_report.DetailNotAllowed as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @router.get("/evaluations/{evaluation_id}/predictions",
