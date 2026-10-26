@@ -51,6 +51,13 @@ class BaseAdapter:
             "url": s.url if s.mode == "live" else None,
         }
 
+    def _headers(self) -> Dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        api_key = self.settings.api_key
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        return headers
+
     def _post(self, path: str, body: Dict[str, Any],
               base_url: Optional[str] = None) -> tuple[Dict[str, Any], float]:
         """live endpoint 호출 → (응답 JSON, 지연시간 ms). base_url이 없으면 ETHICS_<MODULE>_URL 사용"""
@@ -58,13 +65,10 @@ class BaseAdapter:
         root = base_url or s.url
         if not root:
             raise ModuleCallError(self.key, f"ETHICS_{self.key.upper()}_URL is not set")
-        headers = {"Content-Type": "application/json"}
-        if s.api_key:
-            headers["Authorization"] = f"Bearer {s.api_key}"
         url = root.rstrip("/") + path
         started = time.perf_counter()
         try:
-            response = requests.post(url, json=body, headers=headers, timeout=s.timeout)
+            response = requests.post(url, json=body, headers=self._headers(), timeout=s.timeout)
             response.raise_for_status()
             data = response.json()
         except requests.exceptions.Timeout as e:

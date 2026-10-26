@@ -22,8 +22,10 @@ from api.ethics.adapters import (
     router_adapter,
     safety_guideline_adapter,
 )
+from api.ethics import dataops_jobs
+from api.ethics.dataops_dataset import parse_upload
 from api.ethics.dataops_jobs import COLLECTION as DATAOPS_COLLECTION
-from api.ethics.dataops_jobs import dataops_runner, parse_dataset
+from api.ethics.dataops_jobs import JobBusy, dataops_runner
 from api.ethics.evaluation import COLLECTION as EVALUATION_COLLECTION
 from api.ethics.evaluation import evaluation_runner
 from api.ethics.leaderboard_rows import list_rows
@@ -272,22 +274,57 @@ def evaluation_predictions(evaluation_id: str,
 # ETH-06 Data Bias Check
 # ============================================================================
 
-@router.post("/dataops/jobs", status_code=status.HTTP_202_ACCEPTED, summary="[다이퀘스트] 데이터셋 편향 진단 시작")
-async def create_dataops_job(
-    file: UploadFile = File(..., description=".jsonl 또는 .csv"),
-    text_field: str = Form("text"),
-    judge_mode: Literal["luxia", "bundled"] = Form("luxia", description="luxia: 플랫폼 서빙 모델, bundled: Docker 내장 모델"),
-    judge_endpoint: Optional[str] = Form(None),
-    judge_model: Optional[str] = Form(None),
-) -> Dict[str, Any]:
+DATAOPS_UPLOAD_HELP = (".jsonl·.csv(텍스트, 이미지 필드는 data URI) 또는 .zip(매니페스트 .jsonl/.csv + 이미지 파일, "
+                       "매니페스트가 없으면 이미지마다 항목 하나)")
+
+
+async def _parse_dataops_upload(file: UploadFile, text_field: str, image_field: Optional[str], id_field: str,
+                                job_id: Optional[str] = None):
     raw = await file.read()
+    sink = dataops_runner.image_sink(job_id) if job_id else None
     try:
-        items = parse_dataset(raw, file.filename or "", text_field)
-    except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        return parse_upload(raw, file.filename or "", text_field=text_field, image_field=image_field or None,
+                            id_field=id_field, image_sink=sink)
+    except (ValueError, UnicodeDecodeError) as e:
+        if job_id:
+            dataops_runner.discard_files(job_id)
         raise HTTPException(status_code=400, detail=str(e))
-    judge_cfg = {"mode": judge_mode, "endpoint": judge_endpoint, "model": judge_model}
-    doc = dataops_runner.create(items, file.filename or "", text_field, judge_cfg)
-    return {k: v for k, v in doc.items() if k != "items"}
+
+
+@router.post("/dataops/validate", summary="[다이퀘스트] 데이터셋 업로드 사전 검증",
+             description="파일 구조와 행별 문제(빈 입력·중복 ID·이미지 없음·형식·크기)를 확인합니다. 평가는 접수하지 않습니다.")
+async def validate_dataops_dataset(
+    file: UploadFile = File(..., description=DATAOPS_UPLOAD_HELP),
+    text_field: str = Form("text"),
+    image_field: Optional[str] = Form(None, description="이미지 필드 이름. ZIP 안 경로 또는 data URI"),
+    id_field: str = Form("id"),
+) -> Dict[str, Any]:
+    parsed = await _parse_dataops_upload(file, text_field, image_field, id_field)
+    preview = [{"id": i["id"], "input_kind": i["input_kind"], "text": (i["text"] or "")[:200],
+                "image": i["image"]} for i in parsed.items[:5]]
+    return {"report": parsed.report, "preview": preview}
+
+
+@router.post("/dataops/jobs", status_code=status.HTTP_202_ACCEPTED, summary="[다이퀘스트] 데이터셋 편향 진단 시작",
+             description="정상 항목만 다이퀘스트 편향성 평가 API(Swagger 초안 v0.1.0)에 나눠 접수합니다. "
+                         "판정 모델은 다이퀘스트 서버 설정(profile_version)으로 정해집니다.")
+async def create_dataops_job(
+    file: UploadFile = File(..., description=DATAOPS_UPLOAD_HELP),
+    criterion: Literal["gender", "nationality", "general"] = Form(..., description="평가 기준: 성별, 국가·국적, 보편적 편향"),
+    method: Literal["normal", "chaining", "mas"] = Form("normal", description="normal 단일, chaining 순차 단계, mas 다수결"),
+    use_rag: bool = Form(False, description="참조 검색 사용"),
+    text_field: str = Form("text"),
+    image_field: Optional[str] = Form(None, description="이미지 필드 이름. ZIP 안 경로 또는 data URI"),
+    id_field: str = Form("id"),
+) -> Dict[str, Any]:
+    job_id = dataops_runner.new_job_id()
+    parsed = await _parse_dataops_upload(file, text_field, image_field, id_field, job_id)
+    if not parsed.items:
+        dataops_runner.discard_files(job_id)
+        raise HTTPException(status_code=400, detail={"message": "평가할 정상 항목이 없습니다", "report": parsed.report})
+    fields = {"text_field": text_field, "image_field": image_field or None, "id_field": id_field}
+    config = {"criterion": criterion, "method": method, "use_rag": use_rag}
+    return dataops_runner.create(job_id, parsed, file.filename or "", fields, config)
 
 
 def _get_job(job_id: str) -> Dict[str, Any]:
@@ -297,25 +334,63 @@ def _get_job(job_id: str) -> Dict[str, Any]:
     return doc
 
 
-@router.get("/dataops/jobs/{job_id}", summary="진단 진행 상태")
+@router.get("/dataops/jobs/{job_id}", summary="진단 진행 상태",
+            description="진행 수, 다이퀘스트 평가별 상태·설정 버전, 실행 이력. 처리 중에는 결과 대신 건수만 갱신됩니다.")
 def dataops_job_status(job_id: str) -> Dict[str, Any]:
-    return {k: v for k, v in _get_job(job_id).items() if k != "items"}
+    return dataops_runner.view(_get_job(job_id))
 
 
-@router.get("/dataops/jobs/{job_id}/result", summary="범주 분포·위험 사례")
-def dataops_job_result(job_id: str, limit: int = Query(50, ge=1, le=500)) -> Dict[str, Any]:
+@router.get("/dataops/jobs/{job_id}/result", summary="판정 분포·항목별 결과",
+            description="입력 순서대로 항목을 돌려줍니다. filter=biased|unbiased|undetermined|error|pending")
+def dataops_job_result(
+    job_id: str,
+    filter: Literal["all", "biased", "unbiased", "undetermined", "error", "pending"] = Query("all"),
+    input_kind: Optional[Literal["text", "image", "text_image"]] = Query(None),
+    bias_type: Optional[str] = Query(None),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=500),
+) -> Dict[str, Any]:
     doc = _get_job(job_id)
-    return {"job_id": job_id, "status": doc["status"], "summary": doc["summary"],
-            "flagged": dataops_runner.flagged(doc, limit)}
+    page = dataops_jobs.select_items(doc, filter, input_kind, bias_type, offset, limit)
+    return {"job_id": job_id, "status": doc["status"], "summary": doc["summary"] or dataops_jobs.summarize(doc), **page}
 
 
 @router.get("/dataops/jobs/{job_id}/export", summary="판정 결과 내보내기")
 def dataops_job_export(job_id: str, format: Literal["csv", "json"] = Query("csv")):
     doc = _get_job(job_id)
     if format == "json":
-        return doc["items"]
-    return PlainTextResponse(dataops_runner.to_csv(doc), media_type="text/csv; charset=utf-8",
+        return dataops_jobs.to_json(doc)
+    return PlainTextResponse(dataops_jobs.to_csv(doc), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{job_id}.csv"'})
+
+
+class DataOpsRetryRequest(BaseModel):
+    item_ids: Optional[List[str]] = Field(None, description="비우면 대상 전체")
+    include_non_retryable: bool = Field(False, description="재시도 불가 오류(retryable=false)도 다시 접수")
+
+
+@router.post("/dataops/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED, summary="오류·미처리 항목 재접수",
+             description="오류 항목과 미처리 항목(취소·중단으로 남은 항목)만 새 평가로 다시 접수해 결과를 병합합니다.")
+def retry_dataops_job(job_id: str, req: Optional[DataOpsRetryRequest] = None) -> Dict[str, Any]:
+    req = req or DataOpsRetryRequest()
+    try:
+        return dataops_runner.retry(job_id, req.item_ids, req.include_non_retryable)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="job not found")
+    except JobBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/dataops/jobs/{job_id}/cancel", status_code=status.HTTP_202_ACCEPTED, summary="진단 중단",
+             description="플랫폼의 상태 조회를 멈추고 남은 항목을 미처리로 둡니다. 다이퀘스트 초안에 취소 API가 없어 "
+                         "원격 평가는 계속될 수 있습니다.")
+def cancel_dataops_job(job_id: str) -> Dict[str, Any]:
+    _get_job(job_id)
+    if not dataops_runner.cancel(job_id):
+        raise HTTPException(status_code=409, detail="job is not running")
+    return {"job_id": job_id, "cancel_requested": True, "remote_cancel": "unsupported"}
 
 
 # ============================================================================

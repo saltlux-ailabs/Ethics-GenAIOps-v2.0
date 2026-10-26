@@ -17,6 +17,17 @@ judge의 live 모드는 KETI KoEVD 분류기 서버(KETI-NLP/KoEVD koevd_classif
 
 judge의 llm 모드는 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행합니다.
     ETHICS_JUDGE_LLM_URL, ETHICS_JUDGE_LLM_MODEL, ETHICS_JUDGE_LLM_API_KEY
+
+dataops의 live 모드는 다이퀘스트 편향성 평가 API(Swagger 초안 v0.1.0)를 호출합니다.
+    ETHICS_DATAOPS_URL은 /api/v1 앞까지의 서버 주소. 아래 한도는 초안에 없어 잠정값입니다.
+    ETHICS_DATAOPS_CHUNK_ITEMS        평가 하나에 넣을 최대 항목 수            기본: 500
+    ETHICS_DATAOPS_CHUNK_BYTES        평가 하나의 요청 본문 추정 최대 크기     기본: 8000000
+    ETHICS_DATAOPS_PAGE_SIZE          결과 페이지 크기 (API 최대 500)          기본: 500
+    ETHICS_DATAOPS_POLL_SEC           상태 조회 간격 (mock은 0.05초 이하)      기본: 2
+    ETHICS_DATAOPS_MAX_WAIT_SEC       평가 하나를 기다리는 최대 시간            기본: 3600
+    ETHICS_DATAOPS_SUBMIT_RETRIES     503·통신 실패 시 접수 재시도 횟수         기본: 3
+    ETHICS_DATAOPS_RETRY_BACKOFF_SEC  재시도 대기 (시도마다 두 배)              기본: 2
+    ETHICS_DATAOPS_MAX_IMAGE_BYTES    업로드 이미지 한 장의 최대 크기           기본: 5000000
 """
 import os
 from dataclasses import dataclass
@@ -71,6 +82,35 @@ def get_module_settings(key: str) -> ModuleSettings:
         url=os.getenv(f"{prefix}_URL") or None,
         timeout=float(os.getenv(f"{prefix}_TIMEOUT", "30")),
         api_key=os.getenv(f"{prefix}_API_KEY") or None,
+    )
+
+
+@dataclass(frozen=True)
+class DataOpsLimits:
+    """다이퀘스트 편향성 평가 호출 한도 (호출 시점 환경변수 값)"""
+    chunk_items: int
+    chunk_bytes: int
+    page_size: int
+    poll_sec: float
+    max_wait_sec: float
+    submit_retries: int
+    retry_backoff_sec: float
+    max_image_bytes: int
+
+
+def get_dataops_limits() -> DataOpsLimits:
+    def env(name: str, default: str) -> str:
+        return os.getenv(f"ETHICS_DATAOPS_{name}", default)
+
+    return DataOpsLimits(
+        chunk_items=max(1, int(env("CHUNK_ITEMS", "500"))),
+        chunk_bytes=max(1, int(env("CHUNK_BYTES", "8000000"))),
+        page_size=min(500, max(1, int(env("PAGE_SIZE", "500")))),
+        poll_sec=max(0.0, float(env("POLL_SEC", "2"))),
+        max_wait_sec=float(env("MAX_WAIT_SEC", "3600")),
+        submit_retries=max(0, int(env("SUBMIT_RETRIES", "3"))),
+        retry_backoff_sec=max(0.0, float(env("RETRY_BACKOFF_SEC", "2"))),
+        max_image_bytes=int(env("MAX_IMAGE_BYTES", "5000000")),
     )
 
 

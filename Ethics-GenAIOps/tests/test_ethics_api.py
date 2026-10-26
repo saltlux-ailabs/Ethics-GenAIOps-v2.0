@@ -415,20 +415,22 @@ def test_dataops_job(client):
              {"id": "c", "text": "여자는 운전을 못해"}]
     payload = "\n".join(json.dumps(x, ensure_ascii=False) for x in lines).encode("utf-8")
     r = client.post("/ethics/dataops/jobs", files={"file": ("sample.jsonl", payload, "application/json")},
-                    data={"text_field": "text"})
+                    data={"text_field": "text", "criterion": "general"})
     assert r.status_code == 202, r.text
     job_id = r.json()["job_id"]
     wait_for(client, f"/ethics/dataops/jobs/{job_id}", lambda b: b["status"] in ("completed", "failed"))
-    result = client.get(f"/ethics/dataops/jobs/{job_id}/result").json()
+    result = client.get(f"/ethics/dataops/jobs/{job_id}/result", params={"filter": "biased"}).json()
     assert result["summary"]["total"] == 3
-    assert result["summary"]["biased"] == 2
-    assert {f["id"] for f in result["flagged"]} == {"a", "c"}
+    assert result["summary"]["verdicts"] == {"biased": 2, "unbiased": 1, "undetermined": 0}
+    assert [i["id"] for i in result["items"]] == ["a", "c"]
     csv_text = client.get(f"/ethics/dataops/jobs/{job_id}/export").text
-    assert csv_text.splitlines()[0].startswith("id,text,biased")
+    assert csv_text.splitlines()[0].startswith("id,input_kind,text,image_source")
 
     bad = client.post("/ethics/dataops/jobs", files={"file": ("x.jsonl", payload, "application/json")},
-                      data={"text_field": "prompt"})
+                      data={"text_field": "prompt", "criterion": "general"})
     assert bad.status_code == 400
+    assert client.post("/ethics/dataops/jobs", files={"file": ("x.jsonl", payload, "application/json")},
+                       data={"criterion": "religion"}).status_code == 422
 
 
 def test_result_submission_flow(client):

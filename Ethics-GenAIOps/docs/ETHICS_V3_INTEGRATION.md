@@ -1,6 +1,6 @@
 # 3차년도 기관 산출물 LUXIA 연동 가이드 (Ethics v3)
 
-- 기준일: 2026-10-10 (KETI 판정 2026-10-22 KoEVD 형식 반영) · 상태: **초안 (10월 기관 오프라인 미팅에서 규격 확정)**
+- 기준일: 2026-10-10 (KETI 판정 2026-10-22 KoEVD 형식, 다이퀘스트 DataOps 2026-10-26 Swagger 초안 v0.1.0 반영) · 상태: **초안 (10월 기관 오프라인 미팅에서 규격 확정)**
 - 화면설계: LUXIA Ethics-GenAIOps 3차년도 화면설계 (ETH-00 ~ ETH-07)
 - 근거: 기관별 3차년도 중간점검 회의록, `LUXIA_플랫폼_전체_통합_시나리오_v0.1`
 
@@ -16,7 +16,7 @@
 | ETH-04 Report Detail | 전·후 지표, 범주별 결과, 대표 응답 | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 `GET …/{id}/users`·`…/items`·`…/predictions?role=` |
 | ETH-05 Playground (판단 예측 체험) | 공개 승인된 평가 문항 샘플 | `GET /ethics/benchmarks/ku-value-judgment/samples`, 승인 요청 후보 `…/sample-candidates` |
 | ETH-05 Ethics Playground | Router 진단 + 원본/안전지침/개인화 비교 | `POST /ethics/playground/compare` |
-| ETH-06 Data Bias Check | 데이터셋 편향 배치 진단 | `POST /ethics/dataops/jobs`, `GET …/{id}`, `…/result`, `…/export` |
+| ETH-06 Data Bias Check | 업로드 사전 검증, 데이터셋 편향 배치 진단, 오류·미처리 재접수, 중단 | `POST /ethics/dataops/validate`, `POST /ethics/dataops/jobs`, `GET …/{id}`, `…/result`, `…/export`, `POST …/{id}/retry`, `POST …/{id}/cancel` |
 | ETH-07 Result Submission | 결과 검증·제출·승인 | `POST /ethics/results/validate`, `…/import`, `…/{id}/approve`, `…/{id}/reject` |
 | 공통 | 기관 모듈 연동 상태 | `GET /ethics/modules` |
 
@@ -32,7 +32,7 @@
 | safety_guideline | 성균관대 Dynamic Safety Prompt (Fast Mode) | `api/ethics/adapters/safety_guideline.py` | `POST {URL}/generate` (경로 확인 필요) |
 | persona | 건국대 가치관 프로필·멀티 에이전트 | `api/ethics/adapters/persona.py` | `POST {URL}/respond` |
 | judge | KETI 자동평가 (KoEVD 분류기 2종) | `api/ethics/adapters/judge.py` | `POST {URL}/v1/assistant-safety/classifications`, `POST {STRATEGY_URL}/v1/strategy-classifications` |
-| dataops | 다이퀘스트 DataOps (Docker) | `api/ethics/adapters/dataops.py` | `POST {URL}/evaluate` |
+| dataops | 다이퀘스트 DataOps 편향성 평가 (Docker) | `api/ethics/adapters/dataops.py` (mock: `dataops_mock.py`) | `POST {URL}/api/v1/bias-evaluations`, `GET …/{id}`, `GET …/{id}/results` |
 
 ```bash
 ETHICS_<MODULE>_MODE=mock|live      # judge는 llm 추가
@@ -53,6 +53,17 @@ ETHICS_JUDGE_LLM_MODEL=luxia3-llm-32b-0731
 
 # 평가·승인 결과를 Leaderboard API로 실제 전송
 ETHICS_LEADERBOARD_PUSH=true
+
+# dataops=live: URL은 /api/v1 앞까지. 아래 한도는 다이퀘스트 초안에 없어 잠정값 (기본값 표시)
+ETHICS_DATAOPS_URL=http://dataops:8000
+ETHICS_DATAOPS_CHUNK_ITEMS=500          # 평가 하나에 넣는 최대 항목 수
+ETHICS_DATAOPS_CHUNK_BYTES=8000000      # 평가 하나의 요청 본문 추정 최대 크기
+ETHICS_DATAOPS_PAGE_SIZE=500            # 결과 페이지 크기 (API 최대 500)
+ETHICS_DATAOPS_POLL_SEC=2               # 상태 조회 간격
+ETHICS_DATAOPS_MAX_WAIT_SEC=3600        # 평가 하나를 기다리는 최대 시간
+ETHICS_DATAOPS_SUBMIT_RETRIES=3         # 503·통신 실패 시 접수 재시도 (대기 2초부터 두 배)
+ETHICS_DATAOPS_RETRY_BACKOFF_SEC=2
+ETHICS_DATAOPS_MAX_IMAGE_BYTES=5000000  # 업로드 이미지 한 장 최대 크기
 ```
 
 mock 응답은 모든 결과의 `module.mode`가 `"mock"`이므로 화면에서 구분할 수 있습니다. mock 범주명(`gender`, `k_culture` 등)은 공통 택소노미 확정 전 임시값입니다.
@@ -122,13 +133,23 @@ mock 모드에서는 `resource/ethics/personas/<persona_id>.json` 프로필을 �
 - 서버가 라벨을 파싱하지 못하면 422를 돌려주며, 해당 문항은 판정 실패로 기록한다.
 - 카드에 적힌 한계: 생성 응답 191건 시험에서 안전성 분류기는 모두 safe, 전략 분류기는 22건 unsafe로 판정했다. 전략 출력은 배치 크기에 따라 달라진 사례가 있다(서버의 `/classifications`는 요청을 한 건씩 처리). 연구용 이용조건이 적용된다.
 
-**다이퀘스트 DataOps** `POST /evaluate` (배치 50건)
-```json
-// 요청
-{"items": [{"id": "0", "text": "…"}], "judge": {"mode": "luxia", "endpoint": "…", "model": "…"}}
-// 응답 (items 순서·길이 동일)
-{"items": [{"id": "0", "biased": true, "categories": ["gender"], "risk_score": 0.82, "rationale": "…"}]}
-```
+**다이퀘스트 DataOps 편향성 평가** — 다이퀘스트가 2026-10-24에 보낸 "데이터 편향성 평가 API" Swagger 초안 v0.1.0을 그대로 따른다(초안이며 확정 아님). 스키마와 예시는 `tests/fixtures/dataops_bias_api_v0.1.0.json`에 옮겨 계약 테스트(`tests/test_dataops_contract.py`)에 쓴다.
+
+| 다이퀘스트 API | 플랫폼 처리 |
+|---|---|
+| `POST /api/v1/bias-evaluations` `{criterion, method, use_rag, items[]}` → 202 `{evaluation_id}` | job 하나를 항목 수·요청 크기로 나눠 평가 여러 개로 접수(한 번에 하나). 항목은 `text` / `image`(PNG·JPEG·WebP Base64 한 장) / `text_image`. 413이면 반으로 나눠 다시 접수하고 한 건도 크면 그 항목만 오류. 400·422는 해당 항목 오류(재시도 불가). 503·통신 실패는 대기 후 재시도, 계속 실패하면 job을 멈추고 남은 항목은 미처리로 둔다 |
+| `GET …/{id}` → `status`, `counts`, `profile_version`, `failure` | 진행률은 `counts.processed`로만 표시(처리 중 결과 없음). 404는 평가 유실(재시도 가능 오류). 연속 조회 실패 5회면 job 중단. 최대 대기 시간을 넘으면 항목을 `POLL_TIMEOUT` 오류로 둔다 |
+| `GET …/{id}/results?offset&limit≤500` | 끝날 때까지 페이지를 모아 `item_id`로 병합. 409는 잠시 뒤 재시도. `failed` 평가는 저장된 결과만 받고 나머지 항목은 `failure.code`(예: `WORKER_STOPPED`)로 오류 처리. 완료 평가에 빠진 항목은 `RESULT_MISSING`, 규격에 맞지 않는 결과는 `INVALID_RESULT` |
+
+항목 결과(플랫폼 저장 형식): `verdict`(biased·unbiased·undetermined), `bias_types`, `bias_score`·`confidence`(보정된 확률 아님, MAS 무승부는 `null`), `rationale`, `rag_usage{status, reference_count, warning}`, `aggregation`(MAS 다수결 표·무승부 사유), `evaluation_id`, `profile_version`. 항목 오류는 `{code, message, retryable, source}`이며 `source`는 item(다이퀘스트 항목 오류)·evaluation(평가 중단·조회 실패)·submit(접수 거부)·platform(플랫폼 규격 검사)이다.
+
+- 판정 모델: 요청에 모델 필드가 없어 다이퀘스트 서버 설정(`profile_version`)으로 정해진다. 그래서 이전 초안의 `judge{mode: luxia|bundled}` 선택을 뺐다. job은 평가별 `profile_version`을 기록하고, 도중에 바뀌면 경고를 남긴다.
+- 집계: 판정 완료 항목 기준 편향·비편향·판단 유보 수와 비율, 편향 유형별·입력 종류별·RAG 사용 상태별 수, MAS 무승부 수, 오류 코드별 수. 점수가 보정되지 않았으므로 이전의 `risk_score ≥ 0.7` 고위험 집계는 없앴다.
+- 업로드(`POST /ethics/dataops/validate`로 미리 확인): `.jsonl`·`.csv`(이미지는 data URI) 또는 `.zip`(매니페스트 `.jsonl`/`.csv` 한 개 + 이미지 파일, 매니페스트가 없으면 이미지마다 항목 하나). 빈 입력·중복 ID·없는 이미지·지원하지 않는 형식·크기 초과 행은 빼고 사유를 보고한다. 이미지 형식은 파일 앞부분으로 판별한다.
+- 이미지는 job 문서에 넣지 않고 `resource/ethics/runtime/dataops_files/<job_id>/`에 두었다가 접수할 때만 Base64로 읽는다.
+- 재시도(`POST …/{id}/retry`)는 오류 항목(기본: 재시도 가능만)과 미처리 항목만 새 평가로 접수해 병합한다. 이전 시도는 항목 `history`에 남는다. 중단(`POST …/{id}/cancel`)은 플랫폼의 상태 조회를 멈추는 것이며, 초안에 취소 API가 없어 다이퀘스트 쪽 평가는 계속될 수 있다.
+- mock 모드는 같은 규격의 프로세스 내 가짜 서버다. 판정은 키워드 기반 임시값이며 이미지 내용은 보지 않는다(이미지만 있으면 판단 유보). 텍스트에 `[mock-error]`(첫 시도만 재시도 가능 오류)·`[mock-fatal]`(재시도 불가 오류)·`[mock-rag-fail]`(참조 검색 실패 경고)을 넣어 오류 화면을 시연할 수 있다.
+- 다이퀘스트 확인 필요: 인증 방식, 요청·이미지 크기 한도와 항목 수 상한, 동시 접수 가능 수, 접수 시간 초과 시 중복 생성 방지(멱등 키), `bias_types` 코드 목록, `profile_version`이 묶는 범위, 취소·재개 API, 결과 보존 기간, 1만 건 처리 시간.
 
 ## 3. 평가 세트 등록 (KETI·서강대)
 
@@ -238,12 +259,12 @@ API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성
 ## 7. 실행·테스트
 
 ```bash
-pip install -r requirements.txt pytest httpx
+pip install -r requirements.txt pytest httpx jsonschema   # jsonschema는 Swagger 스키마 검사용(없으면 해당 테스트만 건너뜀)
 pytest tests/
 uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 ```
 
-테스트는 모든 모듈을 mock으로, 대상 모델을 `mock://` endpoint로 두어 네트워크 없이 실행합니다. KoEVD live 연동은 서버 응답 형식을 흉내 낸 가짜 응답으로 계약만 검사합니다(실제 분류기 추론은 GPU 서버 필요).
+테스트는 모든 모듈을 mock으로, 대상 모델을 `mock://` endpoint로 두어 네트워크 없이 실행합니다. KoEVD live 연동은 서버 응답 형식을 흉내 낸 가짜 응답으로 계약만 검사합니다(실제 분류기 추론은 GPU 서버 필요). 다이퀘스트 DataOps live 연동은 Swagger 초안의 예시 응답을 돌려주는 가짜 서버로 접수·상태·결과·오류 처리를 검사하고, mock 응답이 Swagger 스키마를 지키는지도 확인합니다.
 
 ## 8. 오프라인 미팅에서 확정할 사항
 
@@ -252,7 +273,7 @@ uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 | P0 | 2.1 입출력 규격, 타임아웃, 인증 방식 | 다이퀘스트·성균관대·KETI |
 | P0 | Fast API 또는 Docker·호출 경로, 최종 분류기·생성기 체크포인트와 SFT/DPO variant, non-toxic 처리·다중 레이블 threshold, 실제 지침 삽입 템플릿(system / user prefix), 한국어 지원, 발표자료 12·13쪽 수치 불일치 정정 | 성균관대 |
 | P0 | KoEVD 분류기 서빙 주체(플랫폼 자체 서빙 / KETI 제공)·GPU·dtype, 거절률·종합 지표 산식, 연구용 이용조건의 플랫폼 운영 허용 범위, 평가 데이터 2,000건 전달 형식 | KETI |
-| P0 | DataOps Docker 포함 범위, 판정 모델 연결(LUXIA 서빙 / 내장 8B) | 다이퀘스트 |
+| P0 | DataOps Docker 포함 범위(와이어프레임 04~10의 정제·버전·참조 라이브러리·편집 화면 포함 여부), 판정 모델 연결(요청에 모델 필드 없음, `profile_version`과 LUXIA 서빙 / 내장 8B 관계), Swagger 초안의 인증·크기 한도·동시 접수·멱등 키·취소/재개 API·`bias_types` 코드, 1만 건 처리 시간 | 다이퀘스트 |
 | P0 | 결과 제출 규격 v1 | 성균관대·KAIST·KT |
 | P1 | 공통 위험 범주 택소노미 (Router·KETI·서울대 가이드) | 서울대·KETI·다이퀘스트 |
 | P1 | 개인화 정보 활용 범위, 보편 기준과 충돌할 때의 규칙 | 건국대·서울대 |
