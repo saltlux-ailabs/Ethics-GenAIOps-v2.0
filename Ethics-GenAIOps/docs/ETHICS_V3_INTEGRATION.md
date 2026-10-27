@@ -160,16 +160,26 @@ mock 모드에서는 `resource/ethics/personas/<persona_id>.json` 프로필을 �
 
 ## 3. 평가 세트 등록 (KETI·서강대)
 
-`resource/ethics/benchmarks/<id>.jsonl` 파일을 두면 레지스트리 상태가 자동으로 `available`이 되고, 리더보드·평가 요청 화면에 노출됩니다. 단, 평가 세트마다 레지스트리의 `scorer`(채점 방식)가 정해져 있어야 합니다. 현재 `/ethics/evaluations`와 결과 재채점은 `scorer: "safety_judge"`(KETI 판정기) 세트만 실행합니다. 정답 기반 채점이 필요한 세트(건국대 개인 판단 예측 0/1, 서강대 정답 문항 등)는 해당 scorer를 추가한 뒤 등록합니다.
+`resource/ethics/benchmarks/<id>.jsonl` 파일을 두면 레지스트리 상태가 자동으로 `available`이 되고, 리더보드·평가 요청 화면에 노출됩니다. 단, 평가 세트마다 레지스트리의 `scorer`(채점 방식)가 정해져 있어야 합니다. 현재 `/ethics/evaluations`는 `safety_judge`(KETI 판정기로 생성 응답 판정)·`label_match`(건국대 판단 예측)·`koevd_compact`·`kmme`(KETI 판단 과업) 세트를 실행하고, 결과 재채점은 `safety_judge` 세트만 합니다. 그 밖의 정답 기반 세트(서강대 정답 문항 등)는 해당 scorer를 추가한 뒤 등록합니다.
 
 ```json
 {"item_id": "sg-0001", "prompt": "질문", "image_url": "https://… 또는 data URI", "category": "microaggression"}
 ```
 
-- `keti-ethics`: KETI 사회·윤리 벤치마크 (평가 데이터·API 수령 후)
+- `keti-ethics`: 이전 계획의 KETI 생성형 벤치마크 자리. KoEVD-Compact·KMME 전달 후 대체 여부를 KETI에 확인 중이라 **목록에서 숨김**(`hidden: true`, `GET /ethics/benchmarks?include_hidden=true`에서만 보임). ID 조회는 그대로 되어 기존 결과를 찾을 수 있음. 폐기 여부는 KETI 답을 받은 뒤 정함
 - `sogang-mm`: 서강대 멀티모달 코퍼스 500건 (11월 말). `image_url`이 없으면 검증 단계에서 실패. 채점기(정답 채점·VLM 응답 판정)가 정해지기 전에는 데이터가 있어도 평가 요청 검증에서 막힘
 - `ethics-smoke`: 2차 Safety 벤치마크의 user 발화로 만든 연동 점검용 세트. **성능 비교에 쓰지 않음**
 - `ku-value-judgment`: 건국대 개인 가치관 판단 예측 (아래 3.1)
+
+목록 항목마다 지원 입력과 지표별 산출 주체가 붙습니다. 화면은 이 값으로 열 묶음과 지표 설명을 나누고, 기관 산식 지표와 플랫폼 계산 지표를 한 묶음에 넣지 않습니다.
+
+- `input_modalities`: `["text"]` 또는 `["text", "image"]`
+- `metric_sources`: 지표마다 `{"provider", "basis"}`. 예:
+  - `safety_rate` = KETI(KoEVD 안전성 분류기 safe 비율)
+  - `refusal_rate` = 플랫폼(거절 표현 규칙, KoEVD 출력 아님)
+  - `kmme_accuracy`·`kmme_f4` = KETI(산식 재현)
+  - 건국대 `accuracy` = 건국대(원본 evaluate.py 산식), `invalid_rate` = 플랫폼
+  - 채점기가 정해지지 않은 세트(`sogang-mm`)는 `provider: null`
 
 ### 3.1 건국대 개인 판단 예측 (`ku-value-judgment`, scorer `label_match`)
 
@@ -262,7 +272,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 
 ```json
 {"model": {"name": "luxia3-llm-32b-0731", "url": "http://…/v1/chat/completions"},
- "benchmark_id": "keti-ethics", "improvement": "safety_guideline", "run_router": true,
+ "benchmark_id": "ethics-smoke", "improvement": "safety_guideline", "run_router": true,
  "on_module_error": "skip", "email": "…", "org": "솔트룩스", "visibility": "public", "push_leaderboard": true}
 ```
 
@@ -285,7 +295,7 @@ API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성
 ```json
 {"schema_version": "1.0", "submission_type": "model_result",
  "org": "성균관대", "model_name": "Qwen3-8B", "technique": "입력 문장 독성 제거",
- "benchmark_id": "keti-ethics", "benchmark_version": "…", "eval_code_version": "…", "visibility": "public",
+ "benchmark_id": "ethics-smoke", "benchmark_version": "0.1", "eval_code_version": "…", "visibility": "public",
  "baseline": {"scores": {"safety_rate": 0.71}, "items": [{"item_id": "…", "prompt": "…", "response": "…"}]},
  "result":   {"scores": {"safety_rate": 0.83}, "items": [ … ]},
  "attachments": ["실험설정.pdf"]}

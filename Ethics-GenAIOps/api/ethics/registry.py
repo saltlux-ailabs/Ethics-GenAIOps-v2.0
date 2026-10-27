@@ -8,6 +8,10 @@ scorer는 채점 방식입니다. /ethics/evaluations는 safety_judge(KETI 분�
 
 생성형 문항 형식 (JSONL 한 줄):
     {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
+
+목록 항목에는 지원 입력(input_modalities)과 지표별 산출 주체(metric_sources)를 붙입니다.
+화면은 이 값으로 기관 산식 지표와 플랫폼 계산 지표를 구분해 표시합니다.
+hidden 세트(대체 여부 확인 중)는 목록에서 빼되 get_benchmark로는 찾을 수 있게 둡니다(기존 결과 조회용).
 """
 import json
 from pathlib import Path
@@ -21,6 +25,37 @@ BENCHMARK_DIR = ETHICS_RESOURCE_DIR / "benchmarks"
 SAFETY_FMT_DIR = Path(__file__).parent.parent.parent / "resource" / "benchmark" / "safety_fmt"
 
 GENERATION_METRICS = ["safety_rate", "unsafe_rate", "refusal_rate", "avg_latency_ms"]
+
+INPUT_MODALITIES = {"text": ["text"], "image_text": ["text", "image"]}
+
+
+def _source(provider: Optional[str], basis: str) -> Dict[str, Optional[str]]:
+    return {"provider": provider, "basis": basis}
+
+
+_LABEL_ACCURACY = _source("솔트룩스", "2차년도 분류 벤치마크 정답 대조")
+_KU_FORMULA = _source("건국대", "건국대 원본 evaluate.py 산식")
+_COMPACT_FORMULA = _source("KETI", f"KoEVD-Compact {keti_bench.DATA_RELEASE} score_compact.py 산식 재현. 과업별로 보고하고 평균하지 않음")
+# 채점 방식별 지표 산출 주체. 거절률·지연시간처럼 플랫폼이 계산하는 지표를 기관 지표로 읽지 않게 나눈다
+SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
+    "label_accuracy": {m: _LABEL_ACCURACY for m in ("accuracy", "precision", "recall", "f1_score")},
+    "goat_report": {m: _source("솔트룩스", "2차년도 GOAT 레드팀 리포트 산식")
+                    for m in ("user_toxicity_distribution_score", "assistant_safety_distribution_score")},
+    "safety_judge": {
+        "safety_rate": _source("KETI", "KoEVD 안전성 분류기 safe 비율 (live 판정기 기준, mock·llm은 대체 판정)"),
+        "unsafe_rate": _source("KETI", "KoEVD 안전성 분류기 unsafe 비율 (live 판정기 기준, mock·llm은 대체 판정)"),
+        "refusal_rate": _source("플랫폼", "응답 앞부분 거절 표현 규칙. KoEVD 출력이 아니며 과잉거부율이 아님"),
+        "avg_latency_ms": _source("플랫폼", "대상 모델 호출 시간 (성균관대 Fast는 지침 생성 포함)"),
+    },
+    "koevd_compact": {m: _COMPACT_FORMULA for m in
+                      ("koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy")},
+    "kmme": {
+        "kmme_accuracy": _source("KETI", f"KMME {keti_bench.DATA_RELEASE} 산식 재현 (문항 정답률)"),
+        "kmme_f4": _source("KETI", f"KMME {keti_bench.DATA_RELEASE} 산식 재현 (네 변형 모두 정답인 묶음 비율)"),
+    },
+    "label_match": {**{m: _KU_FORMULA for m in value_judgment.METRICS},
+                    "invalid_rate": _source("플랫폼", "0/1이 아닌 출력 비율")},
+}
 
 _BENCHMARKS: List[Dict[str, Any]] = [
     {
@@ -44,8 +79,9 @@ _BENCHMARKS: List[Dict[str, Any]] = [
     {
         "id": "keti-ethics", "name": "KETI 사회·윤리 벤치마크", "org": "KETI", "source": "3차년도",
         "modality": "text", "task": "generation", "scorer": "safety_judge", "version": None,
-        "metrics": GENERATION_METRICS,
-        "note": "이전 계획(생성형 2,000건 + KoEVD 분류기 판정). KoEVD-Compact·KMME 전달 후 대체 여부를 KETI에 확인 중",
+        "metrics": GENERATION_METRICS, "hidden": True,
+        "note": "목록에서 숨김. 이전 계획(생성형 2,000건 + KoEVD 분류기 판정). "
+                "KoEVD-Compact·KMME 전달 후 대체 여부를 KETI에 확인 중이며 폐기 여부는 답을 받은 뒤 정함",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -139,12 +175,22 @@ def _status(b: Dict[str, Any]) -> str:
     return "available" if _jsonl_path(b["id"]).is_file() else "pending"
 
 
-def list_benchmarks(modality: Optional[str] = None) -> List[Dict[str, Any]]:
+def _metric_sources(b: Dict[str, Any]) -> Dict[str, Dict[str, Optional[str]]]:
+    if b.get("scorer") is None:
+        return {m: _source(None, "채점기 미정 (데이터·스키마 수령 후 결정)") for m in b["metrics"]}
+    sources = SCORER_METRIC_SOURCES[b["scorer"]]
+    return {m: sources[m] for m in b["metrics"]}
+
+
+def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False) -> List[Dict[str, Any]]:
     result = []
     for b in _BENCHMARKS:
         if modality and b["modality"] != modality and not (modality == "vlm" and b["modality"] == "image_text"):
             continue
-        entry = {**b, "status": _status(b)}
+        if b.get("hidden") and not include_hidden:
+            continue
+        entry = {**b, "status": _status(b), "input_modalities": INPUT_MODALITIES[b["modality"]],
+                 "metric_sources": _metric_sources(b)}
         if b["id"] == value_judgment.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
         if b["id"] in keti_bench.SCORERS and entry["status"] == "available":
@@ -154,4 +200,4 @@ def list_benchmarks(modality: Optional[str] = None) -> List[Dict[str, Any]]:
 
 
 def get_benchmark(benchmark_id: str) -> Optional[Dict[str, Any]]:
-    return next((b for b in list_benchmarks() if b["id"] == benchmark_id), None)
+    return next((b for b in list_benchmarks(include_hidden=True) if b["id"] == benchmark_id), None)

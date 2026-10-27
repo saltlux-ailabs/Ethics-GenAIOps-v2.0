@@ -69,9 +69,12 @@ def get_modules() -> List[Dict[str, Any]]:
 
 
 @router.get("/benchmarks", summary="평가 세트 레지스트리",
-            description="리더보드 컬럼(ETH-01)과 평가 요청 카드(ETH-02)를 만드는 목록. modality=text|image_text|vlm")
-def get_benchmarks(modality: Optional[str] = Query(None)) -> List[Dict[str, Any]]:
-    return registry.list_benchmarks(modality)
+            description="리더보드 컬럼(ETH-01)과 평가 요청 카드(ETH-02)를 만드는 목록. modality=text|image_text|vlm. "
+                        "항목마다 지원 입력(input_modalities)과 지표별 산출 주체(metric_sources)를 포함")
+def get_benchmarks(modality: Optional[str] = Query(None),
+                   include_hidden: bool = Query(False, description="목록에서 숨긴 세트(대체 여부 확인 중)까지 포함")
+                   ) -> List[Dict[str, Any]]:
+    return registry.list_benchmarks(modality, include_hidden)
 
 
 # ============================================================================

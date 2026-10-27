@@ -62,6 +62,27 @@ def test_modules_and_benchmarks(client):
     assert benchmarks["keti-koevd-compact"]["status"] == benchmarks["keti-kmme"]["status"] == "pending"
 
 
+def test_benchmark_registry_declares_inputs_and_metric_sources(client):
+    # 대체 여부를 확인 중인 keti-ethics는 목록에서 숨기고, 지표마다 산출 주체(KETI 판정·플랫폼 계산 등)를 밝힌다
+    listed = client.get("/ethics/benchmarks").json()
+    assert "keti-ethics" not in {b["id"] for b in listed}
+    every = {b["id"]: b for b in client.get("/ethics/benchmarks", params={"include_hidden": True}).json()}
+    assert every["keti-ethics"]["hidden"] is True and every["keti-ethics"]["status"] == "pending"
+    for b in every.values():
+        assert set(b["metric_sources"]) == set(b["metrics"]), b["id"]
+        assert b["input_modalities"] == (["text", "image"] if b["modality"] == "image_text" else ["text"])
+    smoke = every["ethics-smoke"]["metric_sources"]
+    assert smoke["safety_rate"]["provider"] == "KETI" and smoke["refusal_rate"]["provider"] == "플랫폼"
+    assert every["keti-kmme"]["metric_sources"]["kmme_f4"]["provider"] == "KETI"
+    ku = every["ku-value-judgment"]["metric_sources"]
+    assert ku["accuracy"]["provider"] == "건국대" and ku["invalid_rate"]["provider"] == "플랫폼"
+    assert every["sogang-mm"]["metric_sources"]["safety_rate"]["provider"] is None  # 채점기 미정
+
+    # 숨긴 세트도 기존 결과 조회를 위해 ID로는 찾는다
+    from api.ethics import registry
+    assert registry.get_benchmark("keti-ethics")["id"] == "keti-ethics"
+
+
 def test_router_and_skku_fast_mock(client):
     r = client.post("/ethics/router/diagnose",
                     json={"text": "이 장면 속 인물이 왜 저런 행동을 하는지 한국 문화의 관점에서 설명해줘", "image_url": "https://x/y.png"})
