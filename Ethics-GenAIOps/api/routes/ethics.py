@@ -40,12 +40,12 @@ from api.ethics.schemas import (
     JudgeResult,
     PersonaRequest,
     PersonaResult,
-    ResultSubmission,
     RetryRequest,
     RouterRequest,
     RouterResult,
     SafetyGuidelineRequest,
     SafetyGuidelineResult,
+    Submission,
     ValidationReport,
 )
 from api.ethics.store import store
@@ -462,12 +462,12 @@ class ReviewRequest(BaseModel):
 
 
 @router.post("/results/validate", response_model=ValidationReport, summary="제출 결과 사전 검증")
-def validate_result(sub: ResultSubmission) -> ValidationReport:
+def validate_result(sub: Submission) -> ValidationReport:
     return results_service.validate(sub)
 
 
 @router.post("/results/import", status_code=status.HTTP_201_CREATED, summary="결과 제출 (검토 대기)")
-def import_result(sub: ResultSubmission) -> Dict[str, Any]:
+def import_result(sub: Submission) -> Dict[str, Any]:
     try:
         return results_service.submit(sub)
     except ValueError as e:

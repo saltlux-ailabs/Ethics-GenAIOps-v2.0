@@ -6,7 +6,7 @@
 """
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -306,7 +306,7 @@ class ResultPayload(BaseModel):
 class ResultSubmission(BaseModel):
     """제출 규격 v1 (초안)"""
     schema_version: Literal["1.0"] = "1.0"
-    submission_type: SubmissionType
+    submission_type: Literal[SubmissionType.MODEL_RESULT, SubmissionType.CHECKPOINT_EVAL, SubmissionType.PRIVATE_MODEL]
     org: str
     model_name: str
     technique: Optional[str] = None
@@ -319,6 +319,28 @@ class ResultSubmission(BaseModel):
     result: ResultPayload
     attachments: List[str] = Field(default_factory=list, description="증빙 파일명·URL")
     notes: Optional[str] = None
+
+
+class DatasetCard(BaseModel):
+    """평가 데이터 카드 v1 (초안). 데이터셋 구성·파일 해시·이용 조건만 등록하고 점수·리더보드 행은 만들지 않는다"""
+    schema_version: Literal["1.0"] = "1.0"
+    submission_type: Literal[SubmissionType.DATASET_CARD]
+    org: str
+    dataset_name: str
+    dataset_version: str
+    linked_benchmark: Optional[str] = Field(None, description="승인 후 연결할 평가 세트 ID")
+    purpose: Optional[str] = None
+    counts: Dict[str, Any] = Field(..., description="구성 (사용자·프로필·문항 수, 라벨 분포 등)")
+    files: Dict[str, str] = Field(..., description="파일명 → SHA-256 (앞부분만 적어도 됨)")
+    terms: Optional[str] = Field(None, description="이용·공개 조건")
+    visibility: Visibility = Visibility.INTERNAL
+    email: Optional[str] = None
+    attachments: List[str] = Field(default_factory=list, description="증빙 파일명·URL")
+    notes: Optional[str] = None
+
+
+# submission_type으로 모델 결과와 데이터 카드 규격을 나눈다
+Submission = Annotated[Union[ResultSubmission, DatasetCard], Field(discriminator="submission_type")]
 
 
 class ValidationCheck(BaseModel):

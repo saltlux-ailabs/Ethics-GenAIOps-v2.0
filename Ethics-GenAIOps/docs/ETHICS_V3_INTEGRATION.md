@@ -280,7 +280,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 
 ## 5. 결과 등록형 제출 규격 v1 (ETH-07)
 
-API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성균관대 입력 문장 독성 제거, KAIST 체크포인트 사전 평가, KT 비공개 모델, 데이터셋 카드입니다.
+API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성균관대 입력 문장 독성 제거, KAIST 체크포인트 사전 평가, KT 비공개 모델(`model_result`·`checkpoint_eval`·`private_model`)과 평가 데이터 카드(`dataset_card`)입니다. `submission_type`에 따라 두 규격으로 나눠 검증합니다.
 
 ```json
 {"schema_version": "1.0", "submission_type": "model_result",
@@ -291,9 +291,27 @@ API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성
  "attachments": ["실험설정.pdf"]}
 ```
 
-- 자동 검증 항목: 벤치마크 존재·버전, 지표명, 문항 수, 점수 유무, 중복 제출
+- 자동 검증 항목: 벤치마크 존재·버전, 지표명, 문항 수, 문항 ID 중복, 기준선·결과 문항 집합, 점수 유무, 중복 제출
 - 판정기로 채점하는 세트(`scorer: "safety_judge"`)에 문항별 prompt·response가 있으면 승인 시 플랫폼 판정기로 재채점하고 `verification: "rescored"`로 표시합니다. 점수만 있거나 다른 채점 방식의 세트면 `"self_reported"`로 표시합니다. 성균관대 독성 지표(Avg/Max toxic, P(toxic))처럼 기관 평가기로 낸 점수는 KETI 판정 지표 이름으로 바꿔 저장하지 않습니다.
-- `baseline`을 함께 내면 `pair_id`로 묶여 리더보드에 Δ가 표시됩니다.
+- `baseline`을 함께 내면 `pair_id`로 묶여 리더보드에 Δ가 표시됩니다. 평가 실행의 기준선 연결과 같은 규칙을 씁니다.
+  - 양쪽에 문항별 응답이 있으면 문항 집합(`item_id`)이 같아야 합니다. 다르면 검증·제출·승인 모두 거부합니다(규칙 이전에 저장된 제출 포함). 한쪽만 응답이 있으면 경고 후 자가보고 점수끼리만 비교합니다.
+  - 재채점 집계는 평가 실행과 같은 함수(`api/ethics/safety_scores.py`)를 씁니다. 같은 문항·응답이면 점수·분모·실패 수가 같습니다.
+  - 재채점 Δ(`platform_*`)는 양쪽 모두 판정된 문항만으로 계산합니다(`rescored.paired`). 자가보고 Δ는 제출 점수끼리 계산합니다. 문항 수(`n_*`) 같은 개수 값은 Δ에 넣지 않습니다.
+  - 판정기 실패는 `platform_n_errors`로 남깁니다. 실패 비율이 평가 실행과 같은 기준(50%)을 넘으면 승인을 막습니다(409, 검토 대기 유지).
+  - 세트 전체보다 문항이 적으면 경고하고 행의 `provenance.coverage`에 `full_set: false`로 표시합니다.
+
+평가 데이터 카드는 데이터셋의 구성·파일 해시·이용 조건만 등록합니다. 점수 검증을 하지 않고 리더보드 행도 만들지 않습니다.
+
+```json
+{"schema_version": "1.0", "submission_type": "dataset_card", "org": "건국대",
+ "dataset_name": "개인 가치관 프로필·판단 평가셋", "dataset_version": "files-…", "linked_benchmark": "ku-value-judgment",
+ "purpose": "…", "counts": {"users": 100, "profiles": 3220, "items": 11473},
+ "files": {"questions.jsonl": "09665d06…"}, "terms": "…", "visibility": "internal"}
+```
+
+- 필수: 기관·데이터셋명·버전, 구성(`counts`), 파일 해시(`files`). 비어 있으면 검증 실패입니다.
+- 경고: 레지스트리에 없는 `linked_benchmark`, 이용 조건 미기재·"확인 필요".
+- 중복: 같은 데이터셋명·버전 카드가 검토 대기·승인 상태로 있으면 거부합니다.
 
 ## 6. 리더보드 확장 (ethics_v3 블록)
 

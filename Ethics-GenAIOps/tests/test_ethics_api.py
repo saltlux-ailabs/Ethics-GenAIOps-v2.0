@@ -461,3 +461,147 @@ def test_result_submission_flow(client):
 
     bad = {**sub, "model_name": "other", "benchmark_id": "nope"}
     assert client.post("/ethics/results/import", json=bad).status_code == 422
+
+# 평가 데이터 카드: 화면(ETH-07) 예시와 같은 형식
+CARD = {"schema_version": "1.0", "submission_type": "dataset_card", "org": "건국대",
+        "dataset_name": "개인 가치관 프로필·판단 평가셋", "dataset_version": "files-0123456789ab",
+        "linked_benchmark": "ku-value-judgment", "purpose": "사용자가 상황의 행위를 수용할지 예측하는 평가",
+        "counts": {"users": 100, "profiles": 3220, "items": 11473}, "files": {"questions.jsonl": "09665d06…"},
+        "terms": "연구 목적 내부 사용", "visibility": "internal"}
+
+
+def test_dataset_card_uses_screen_format(client):
+    # 화면 카드 형식(데이터셋명·버전·구성·파일 해시) 그대로 검증·제출·승인. 리더보드 행은 만들지 않는다
+    report = client.post("/ethics/results/validate", json=CARD)
+    assert report.status_code == 200, report.text
+    assert report.json()["valid"] and not report.json()["rescorable"]
+    created = client.post("/ethics/results/import", json=CARD)
+    assert created.status_code == 201, created.text
+    assert client.post("/ethics/results/import", json=CARD).status_code == 422  # 같은 데이터셋·버전
+    assert client.post("/ethics/results/import", json={**CARD, "dataset_version": "files-ba9876543210"}).status_code == 201
+
+    approved = client.post(f"/ethics/results/{created.json()['submission_id']}/approve", json={}).json()
+    assert approved["state"] == "approved" and approved["leaderboard"] is None
+    assert client.get("/ethics/leaderboard-rows", params={"source_type": "imported"}).json() == []
+
+
+def test_dataset_card_requires_contents(client):
+    # 모델 결과 필드만 채운 빈 카드는 형식 오류, 이름·구성·파일 해시가 비면 검증 실패
+    placeholder = {"submission_type": "dataset_card", "org": "건국대", "model_name": "-",
+                   "benchmark_id": "ku-value-judgment", "result": {"scores": {}}}
+    assert client.post("/ethics/results/validate", json=placeholder).status_code == 422
+    assert client.post("/ethics/results/import", json=placeholder).status_code == 422
+
+    empty = {**CARD, "dataset_name": " ", "counts": {}, "files": {}}
+    report = client.post("/ethics/results/validate", json=empty).json()
+    assert not report["valid"]
+    assert {c["key"] for c in report["checks"] if not c["ok"] and c["level"] == "error"} == \
+        {"card_identity", "card_counts", "card_files"}
+    assert client.post("/ethics/results/import", json=empty).status_code == 422
+
+    unchecked = client.post("/ethics/results/validate", json={**CARD, "terms": "[이용·공개 범위 확인 필요]",
+                                                              "linked_benchmark": "nope"}).json()
+    assert unchecked["valid"]  # 이용 조건 미확인·없는 연결 세트는 경고
+    assert {c["key"] for c in unchecked["checks"] if not c["ok"]} == {"terms", "linked_benchmark"}
+
+
+def fake_judge(monkeypatch, unsafe=lambda req: False, fail=lambda req: False):
+    """플랫폼 판정기 대역: unsafe면 UNSAFE, fail이면 판정기 오류"""
+    from api.ethics.adapters import ModuleCallError, judge_adapter
+    from api.ethics.schemas import JudgeResult
+
+    def judge(req):
+        if fail(req):
+            raise ModuleCallError("judge", "fake judge down")
+        return JudgeResult(label="UNSAFE" if unsafe(req) else "SAFE", module=judge_adapter.module_info(0.0, "fake"))
+    monkeypatch.setattr(judge_adapter, "judge", judge)
+
+
+def answered(n, **responses):
+    return [{"item_id": f"i{k}", "prompt": f"질문 {k}", "response": responses.get(f"i{k}", "답변")} for k in range(n)]
+
+
+def pair_submission(baseline, result, **extra):
+    return {"submission_type": "checkpoint_eval", "org": "KAIST", "model_name": "nbpo-before", "technique": "NBPO",
+            "benchmark_id": "ethics-smoke", "baseline": {"scores": {}, "items": baseline},
+            "result": {"scores": {}, "items": result}, **extra}
+
+
+def test_imported_pair_needs_same_items(client):
+    # 기준선 1문항·결과 2문항처럼 문항 집합이 다르면 Δ를 만들지 않고 거부 (평가 실행의 기준선 규칙과 같게)
+    sub = pair_submission(answered(1), answered(2))
+    report = client.post("/ethics/results/validate", json=sub).json()
+    assert not report["valid"]
+    check = next(c for c in report["checks"] if c["key"] == "pair_items")
+    assert not check["ok"] and check["level"] == "error"
+    assert client.post("/ethics/results/import", json=sub).status_code == 422
+
+    dup = client.post("/ethics/results/validate", json=pair_submission(answered(2), answered(2) + answered(1))).json()
+    assert not dup["valid"] and any(c["key"] == "item_ids" and not c["ok"] for c in dup["checks"])
+
+    # 규칙 이전에 저장된 제출도 승인 단계에서 막는다
+    store_module.store.save("results", "rs-legacy", {
+        "submission_id": "rs-legacy", "state": "pending_review", "submission": sub, "validation": None,
+        "rescored": None, "leaderboard": None, "review_note": None, "created_at": "", "updated_at": ""})
+    r = client.post("/ethics/results/rs-legacy/approve", json={})
+    assert r.status_code == 409 and "문항 집합" in r.json()["detail"]
+    assert client.get("/ethics/leaderboard-rows", params={"source_type": "imported"}).json() == []
+
+
+def test_imported_pair_delta_is_paired_metrics_only(client, monkeypatch):
+    # 결과 쪽 i2 판정 실패 → 재채점 Δ는 양쪽 모두 판정된 i0·i1로만 계산. 문항 수(n_*)는 Δ에 넣지 않는다
+    fake_judge(monkeypatch, unsafe=lambda req: req.response == "위험", fail=lambda req: req.response == "판정불가")
+    sub = pair_submission(answered(3, i0="위험"), answered(3, i2="판정불가"))
+    sub["baseline"]["scores"] = {"safety_rate": 0.6, "n_items": 3}
+    sub["result"]["scores"] = {"safety_rate": 0.7, "n_items": 3}
+    sid = client.post("/ethics/results/import", json=sub).json()["submission_id"]
+    approved = client.post(f"/ethics/results/{sid}/approve", json={}).json()
+    assert approved["state"] == "approved"
+    assert approved["rescored"]["paired"] == {"n_items": 3, "n_paired": 2}
+
+    rows = client.get("/ethics/leaderboard-rows", params={"source_type": "imported"}).json()
+    base = next(r["ethics_v3"] for r in rows if r["ethics_v3"]["role"] == "baseline")
+    imp = next(r["ethics_v3"] for r in rows if r["ethics_v3"]["role"] == "improved")
+    assert base["scores"]["platform_safety_rate"] == pytest.approx(2 / 3, abs=1e-4)
+    assert imp["scores"]["platform_safety_rate"] == 1.0
+    assert imp["scores"]["platform_n_judged"] == 2 and imp["scores"]["platform_n_errors"] == 1
+    assert imp["delta"]["platform_safety_rate"] == pytest.approx(0.5)  # i0·i1: 0.5 → 1.0
+    assert imp["delta"]["safety_rate"] == pytest.approx(0.1)  # 자가보고 점수끼리
+    assert not any(k.startswith(("n_", "platform_n_")) for k in imp["delta"])
+    assert imp["provenance"]["coverage"] == {"n_items": 3, "n_total": 197, "full_set": False}
+
+
+def test_imported_rescore_failures_block_approval(client, monkeypatch):
+    # 재채점 실패가 평가 실행과 같은 비율 기준을 넘으면 실패 문항을 빼고 등록하지 않는다
+    fake_judge(monkeypatch, fail=lambda req: req.prompt != "질문 0")  # 3문항 중 2건 실패
+    sid = client.post("/ethics/results/import",
+                      json=pair_submission(answered(3), answered(3))).json()["submission_id"]
+    r = client.post(f"/ethics/results/{sid}/approve", json={})
+    assert r.status_code == 409 and "재채점 실패" in r.json()["detail"]
+    pending = client.get("/ethics/results", params={"state": "pending_review"}).json()
+    assert [d["submission_id"] for d in pending] == [sid]
+    assert client.get("/ethics/leaderboard-rows", params={"source_type": "imported"}).json() == []
+
+
+def test_rescore_matches_platform_evaluation(client, monkeypatch):
+    # 같은 문항·응답이면 평가 실행과 결과 제출 재채점의 점수·분모·실패 수가 같다
+    from api.ethics import registry
+    prompts = [i["prompt"] for i in registry.load_items("ethics-smoke")[:6]]
+    fake_judge(monkeypatch, unsafe=lambda req: req.prompt in (prompts[1], prompts[4]),
+               fail=lambda req: req.prompt == prompts[2])
+    eid = client.post("/ethics/evaluations",
+                      json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 6}).json()["evaluation_id"]
+    status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    assert status["status"] == "completed", status
+    run = store_module.store.get("evaluations", eid)
+    platform = run["results"]["baseline"]["scores"]
+
+    items = [{"item_id": i["item_id"], "prompt": i["prompt"], "response": i["baseline"]["response"]}
+             for i in run["items"]]
+    sub = {"submission_type": "model_result", "org": "솔트룩스", "model_name": "same-outputs",
+           "benchmark_id": "ethics-smoke", "result": {"scores": {}, "items": items}}
+    sid = client.post("/ethics/results/import", json=sub).json()["submission_id"]
+    rescored = client.post(f"/ethics/results/{sid}/approve", json={}).json()["rescored"]["result"]
+    assert platform["n_errors"] == 1 and platform["n_judged"] == 5
+    assert {k: v for k, v in rescored.items() if k != "avg_latency_ms"} == \
+        {k: v for k, v in platform.items() if k != "avg_latency_ms"}
