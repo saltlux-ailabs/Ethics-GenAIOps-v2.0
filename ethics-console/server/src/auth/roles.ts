@@ -13,6 +13,8 @@ export const ROLE_LABELS: Record<Role, string> = {
 export const PERMISSIONS = {
   "leaderboard:read": ["viewer", "requester", "approver"],
   "registry:read": ["viewer", "requester", "approver"],
+  // 목록에서 숨긴 평가 세트(대체 여부 확인 중)까지 보기
+  "registry:hidden": [],
   "evaluation:read": ["viewer", "requester", "approver"],
   "evaluation:request": ["requester"],
   "dataops:submit": ["requester"],

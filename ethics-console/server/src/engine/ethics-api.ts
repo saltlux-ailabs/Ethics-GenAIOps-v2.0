@@ -1018,6 +1018,11 @@ export interface components {
         /** EvaluationStatus */
         EvaluationStatus: {
             /**
+             * Benchmark Id
+             * @description 이력 화면 표시용 요청 요약
+             */
+            benchmark_id?: string | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1026,11 +1031,15 @@ export interface components {
             error?: string | null;
             /** Evaluation Id */
             evaluation_id: string;
+            /** Improvement */
+            improvement?: string | null;
             /**
              * Interrupted At
              * @description 엔진 재시작으로 멈춘 시각 (재실행 대상)
              */
             interrupted_at?: string | null;
+            /** Model Name */
+            model_name?: string | null;
             /** Pair Id */
             pair_id: string;
             /**

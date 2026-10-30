@@ -12,6 +12,9 @@ try {
   if (!config.engine.serviceToken) {
     app.log.warn("ETHICS_SERVICE_TOKEN is not set: engine calls carry no service token (development only)");
   }
+  if (config.modelUrlAllowlist.length === 0) {
+    app.log.warn("MODEL_URL_ALLOWLIST is not set: evaluations may target any model URL (development only)");
+  }
   if (config.auth.sessionSecretGenerated) {
     app.log.warn("SESSION_SECRET is not set: using a temporary secret, logins end when the server restarts");
   }

@@ -8,7 +8,7 @@ React 화면(web/, 단계 3)  ──HTTP──▶  Node.js 서버(server/)  ─�
 
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
-| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할 완료. 화면용 API는 `/api/modules`만 |
+| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가) 완료 |
 | `web/` | 아직 없음 (단계 3) |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
@@ -37,6 +37,14 @@ npm run check             # 타입 검사 + 엔진 타입 최신 여부 + 테스
 | `POST /api/auth/dev-login` | 불필요 | `{ "userId" }` → `{ token, expiresAt, user }`. 이후 `Authorization: Bearer <token>` |
 | `GET /api/me` | 필요 | 사용자·역할·권한 목록 |
 | `GET /api/modules` | `registry:read` | 엔진 모듈 연동 상태를 그대로 전달 |
+| `GET /api/benchmarks?modality=&include_hidden=` | `registry:read` (숨긴 세트는 `registry:hidden`) | 평가 세트 레지스트리 |
+| `GET /api/leaderboard?modality=&source_type=` | `leaderboard:read` | `{ rows, sources }`. ethics_v3 행(엔진). `internal:read`가 없으면 공개 행만, 요청자 이메일·모델 주소를 지운다. 2차년도 지표 행은 `sources.legacy.status = not_connected` |
+| `GET /api/evaluations?mine=true` | `evaluation:read` | 평가 이력. internal은 요청자 본인과 `internal:read`만 |
+| `POST /api/evaluations` | `evaluation:request` | 엔진 `EvaluationRequest` 그대로. 요청자는 로그인 사용자로 기록. `push_leaderboard`는 `result:review` 필요, 모델 주소는 `MODEL_URL_ALLOWLIST` 확인 |
+| `GET /api/evaluations/:id` | `evaluation:read` | 단계별 상태(세트·모델·개선 기법 요약 포함). 볼 수 없는 평가는 404 |
+| `POST /api/evaluations/:id/retry` | `evaluation:request` | 요청자 본인 또는 관리자. `{ skip_module, api_key }` |
+| `GET /api/evaluations/:id/report` · `/raw` | `evaluation:read` | 리포트·원시 결과 |
+| `GET /api/evaluations/:id/items` · `/users` · `/keti-items` | `evaluation:read` | 건국대 문항·사용자별, KETI 문항별. 엔진이 받는 질의 키만 전달 |
 
 오류는 모두 `{ "error": { "code", "message", "requestId", "details?" } }` 형식이고, 응답 헤더 `x-request-id`가 `requestId`와 같다.
 
@@ -53,6 +61,6 @@ npm run check             # 타입 검사 + 엔진 타입 최신 여부 + 테스
 
 ## 다음 작업 (단계 2 나머지)
 
-- N-4 화면용 API: 리더보드(2차 지표 + `ethics_v3` 행), 평가 요청·이력·상태·재시도, 리포트, 문항·사용자별 결과, 레지스트리
+- N-4 남은 것: 2차년도 지표 행 병합(Leaderboard API 목록 조회 규격 필요), 예측 내려받기(`predictions`·`keti-predictions` 파일 응답 전달)
 - N-5 업로드: DataOps 데이터셋·결과 JSON·증빙 (`@fastify/multipart`, 엔진 `validate` 먼저)
 - N-6 승인 흐름, N-7 감사 로그(MongoDB)

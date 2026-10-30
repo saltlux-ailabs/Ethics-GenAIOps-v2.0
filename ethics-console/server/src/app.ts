@@ -8,7 +8,9 @@ import { createDatabase, type Database } from "./db.ts";
 import { EngineClient } from "./engine/client.ts";
 import { registerErrorHandling } from "./errors.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerEvaluationRoutes } from "./routes/evaluations.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
+import { registerLeaderboardRoutes } from "./routes/leaderboard.ts";
 import { registerRegistryRoutes } from "./routes/registry.ts";
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -51,5 +53,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerHealthRoutes(app, { engine, db, healthTimeoutMs: config.engine.healthTimeoutMs, version: VERSION });
   registerAuthRoutes(app, { users: deps.users, secret: config.auth.sessionSecret, ttlMinutes: config.auth.sessionTtlMinutes });
   registerRegistryRoutes(app, { engine });
+  registerLeaderboardRoutes(app, { engine });
+  registerEvaluationRoutes(app, { engine, config });
   return app;
 }

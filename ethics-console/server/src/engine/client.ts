@@ -26,6 +26,10 @@ type JsonOf<R> = R extends { content: { "application/json": infer J } } ? J : un
 export type EngineResult<O> = O extends { responses: infer R }
   ? { [S in keyof R]: S extends 200 | 201 | 202 | 204 ? JsonOf<R[S]> : never }[keyof R]
   : unknown;
+/** 화면용 API가 엔진 입력·응답 타입을 그대로 쓰도록 꺼내 둔 별칭 */
+export type EngineGetQuery<P extends EnginePath<"get">> = QueryParams<Operation<P, "get">>;
+export type EngineGetResult<P extends EnginePath<"get">> = EngineResult<Operation<P, "get">>;
+export type EnginePostBody<P extends EnginePath<"post">> = JsonBody<Operation<P, "post">>;
 
 interface CallOptions {
   /** Node.js가 확인한 사용자 ID. 엔진이 요청자·제출자·검토자로 기록한다 */

@@ -28,6 +28,8 @@ export interface Config {
     uri: string | undefined;
     db: string;
   };
+  /** 평가 대상 모델 주소 허용 목록(URL 접두). 비우면 제한 없음(개발용). mock://은 항상 허용 */
+  modelUrlAllowlist: URL[];
 }
 
 export class ConfigError extends Error {
@@ -81,6 +83,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const devUsersFile = text("DEV_USERS_FILE");
 
+  const modelUrlAllowlist: URL[] = [];
+  for (const entry of (text("MODEL_URL_ALLOWLIST") ?? "").split(",").map((v) => v.trim()).filter(Boolean)) {
+    if (URL.canParse(entry)) modelUrlAllowlist.push(new URL(entry));
+    else problems.push(`MODEL_URL_ALLOWLIST entry "${entry}" is not an absolute URL`);
+  }
+
   const config: Config = {
     host: text("HOST") ?? "127.0.0.1",
     port: int("PORT", 4000, 0),
@@ -104,6 +112,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       uri: text("MONGODB_URI"),
       db: text("MONGODB_DB") ?? "ethics_console",
     },
+    modelUrlAllowlist,
   };
 
   if (problems.length > 0) throw new ConfigError(problems);
