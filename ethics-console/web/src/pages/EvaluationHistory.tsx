@@ -56,7 +56,7 @@ export function EvaluationHistoryPage() {
 
 export function EvaluationDetailPage() {
   const { id = "" } = useParams();
-  const { me } = useSession();
+  const { me, can } = useSession();
   const ev = useEvaluation(id);
   const retry = useRetryEvaluation(id);
   const [showRaw, setShowRaw] = useState(false);
@@ -68,6 +68,8 @@ export function EvaluationDetailPage() {
   const status = ev.data;
   const failed = status.steps.find((s) => s.state === "failed");
   const canRetry = Boolean(me && (status.requested_by === me.id || me.roles.includes("admin")));
+  // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
+  const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
   const run = (skip: boolean) => retry.mutate({ skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}) });
 
   return (
@@ -96,7 +98,7 @@ export function EvaluationDetailPage() {
         {failed && !canRetry && <p className="note">재실행은 요청자 본인 또는 관리자만 할 수 있습니다.</p>}
         <div className="row">
           {status.status === "completed" && <Link className="btn" to={`/report/${encodeURIComponent(status.evaluation_id)}`}>리포트 보기</Link>}
-          <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>
+          {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
         </div>
         {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
       </div>

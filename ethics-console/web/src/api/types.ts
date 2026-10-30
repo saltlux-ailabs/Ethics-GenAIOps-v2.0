@@ -11,6 +11,8 @@ export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
 export type LeaderboardRow = Schemas["LeaderboardRow"];
+export type SubmissionRecord = Schemas["SubmissionRecord"];
+export type ValidationReport = Schemas["ValidationReport"];
 
 export type Role = "viewer" | "requester" | "approver" | "admin";
 

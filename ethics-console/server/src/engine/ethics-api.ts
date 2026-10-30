@@ -534,6 +534,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/results/{submission_id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 승인된 제출을 외부 리더보드로 재전송
+         * @description 승인 때 전송이 실패했을 때 쓴다. 이미 보낸 행은 건너뛴다. 실패는 leaderboard.push_error에 남는다
+         */
+        post: operations["push_result_ethics_results__submission_id__push_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/results/{submission_id}/reject": {
         parameters: {
             query?: never;
@@ -2810,6 +2830,40 @@ export interface operations {
                 "application/json": components["schemas"]["ReviewRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    push_result_ethics_results__submission_id__push_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

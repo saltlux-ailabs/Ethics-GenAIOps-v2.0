@@ -1,8 +1,9 @@
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { useRaw, useReport } from "../api/hooks.ts";
+import { useEvaluation, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
+import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
 
@@ -67,15 +68,22 @@ function ByCategory({ results }: { results: Dict }) {
   );
 }
 
+/** 엔진 응답: strategy_distribution = { n: 전략 판정 문항 수, rates: { 전략 코드: 비율 } }. 한 응답에 여러 전략이 가능해 합이 100%가 아닐 수 있다 */
 function StrategyDistribution({ results }: { results: Dict }) {
-  const dist = asDict(asDict(results.baseline).strategy_distribution);
-  const entries = Object.entries(dist).filter(([, v]) => typeof v === "number") as [string, number][];
-  if (!entries.length) return null;
+  const sides = ([["baseline", "기준선"], ["improved", "개선 후"]] as const)
+    .map(([role, label]) => ({ role, label, dist: asDict(asDict(results[role]).strategy_distribution) }))
+    .filter(({ dist }) => typeof dist.n === "number");
+  if (!sides.length) return null;
   return (
     <section className="col">
-      <h2 className="h2">KoEVD 응답 전략 분포 <span className="small muted" style={{ fontWeight: 400 }}>기준선</span></h2>
-      {entries.map(([k, v]) => (
-        <div key={k} className="vc-bar"><span className="small muted">{k}</span><div className="bar"><i style={{ width: `${Math.min(100, v * 100)}%` }} /></div><span className="num small">{pct(v)}</span></div>
+      <h2 className="h2">KoEVD 응답 전략 분포 <span className="small muted" style={{ fontWeight: 400 }}>전략 판정 문항 기준 · 한 응답에 여러 전략 가능</span></h2>
+      {sides.map(({ role, label, dist }) => (
+        <div key={role} className="col">
+          <b className="small">{label} · {count(dist.n)}문항</b>
+          {(Object.entries(asDict(dist.rates)) as [string, number][]).map(([code, rate]) => (
+            <div key={code} className="vc-bar"><span className="small muted">{code}</span><div className="bar"><i style={{ width: `${Math.min(100, rate * 100)}%` }} /></div><span className="num small">{pct(rate)}</span></div>
+          ))}
+        </div>
       ))}
     </section>
   );
@@ -193,8 +201,12 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
 export function ReportPage() {
   const { id = "" } = useParams();
   const report = useReport(id);
+  const status = useEvaluation(id);
+  const { me, can } = useSession();
   const [showRaw, setShowRaw] = useState(false);
   const raw = useRaw(id, showRaw);
+  // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
+  const canSeeRaw = can("internal:read") || (status.data?.requested_by != null && status.data.requested_by === me?.id);
 
   if (report.isPending) return <Loading />;
   if (report.error) return <><PageHead title="Report Detail" /><ErrorBox error={report.error} title="리포트를 불러오지 못했습니다" /></>;
@@ -226,7 +238,7 @@ export function ReportPage() {
       <Samples rows={rows} />
       <Provenance row={rows[0]} />
 
-      <div className="row"><button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button></div>
+      {canSeeRaw && <div className="row"><button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button></div>}
       {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
     </>
   );

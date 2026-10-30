@@ -2,6 +2,9 @@
 //
 // 평가 규칙(세트·범위·개선 기법 검증, 채점)은 엔진이 판단하고, 여기서는 권한·공개범위·요청자만 정한다.
 // - 공개범위(COM-04): internal 평가는 요청자 본인과 internal:read 권한자만 본다. 볼 수 없으면 404
+// - 리포트의 같은 pair 행도 행마다 공개범위를 적용한다. 다른 사람에게는 요청자·이메일·내부 모델 주소를 지운다(리더보드와 같은 규칙)
+// - 원시 실행 기록(raw)은 요청자 본인과 internal:read 권한자만
+// - 기준선 참조(baseline_result_id)는 볼 수 있는 평가만. internal 기준선은 internal 평가에만 연결한다(Δ로 값이 드러남)
 // - 재시도는 요청자 본인 또는 관리자
 // - 리더보드 전송(push_leaderboard)은 result:review 권한자만
 // - MODEL_URL_ALLOWLIST가 있으면 그 주소의 모델만 평가한다(엔진이 임의 주소를 호출하지 않게)
@@ -11,9 +14,12 @@ import { can, canSee, type AuthUser } from "../auth/roles.ts";
 import type { Config } from "../config.ts";
 import type { EngineClient, EngineGetQuery, EngineGetResult, EnginePostBody } from "../engine/client.ts";
 import { AppError } from "../errors.ts";
+import { redactModel, redactRow } from "./leaderboard.ts";
 import { flag, pickQuery } from "./query.ts";
 
 type Status = EngineGetResult<"/ethics/evaluations/{evaluation_id}/status">;
+type Report = EngineGetResult<"/ethics/evaluations/{evaluation_id}/report">;
+type ReportRow = Report["leaderboard_rows"][number];
 
 const ITEMS_QUERY = ["change", "split_only", "user_id", "parse_status", "offset", "limit"] as const satisfies
   readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/items">)[];
@@ -24,6 +30,29 @@ const KETI_ITEMS_QUERY = ["task", "outcome", "level", "offset", "limit"] as cons
 
 function visible(user: AuthUser, status: Status): boolean {
   return canSee(user, { visibility: status.visibility, owner: status.requested_by });
+}
+
+/** 요청자·실행 정보까지 볼 수 있는지 (요청자 본인, internal:read) */
+function canSeeDetails(user: AuthUser, status: Status): boolean {
+  return status.requested_by === user.id || can(user, "internal:read");
+}
+
+function statusFor(user: AuthUser, status: Status): Status {
+  return canSeeDetails(user, status) ? status : { ...status, requested_by: null };
+}
+
+/** 리포트 응답 정리. 같은 pair 행은 평가 권한과 별개로 행마다 판단한다 */
+export function reportFor(user: AuthUser, status: Status, report: Report): Report {
+  const internal = can(user, "internal:read");
+  const details = canSeeDetails(user, status);
+  const rows: ReportRow[] = [];
+  for (const row of report.leaderboard_rows) {
+    const v3 = row.ethics_v3 as { visibility?: unknown; origin_id?: unknown };
+    const own = v3.origin_id === status.evaluation_id;
+    if (!(own || internal || v3.visibility === "public")) continue;
+    rows.push(internal || (own && details) ? row : redactRow(row) as ReportRow);
+  }
+  return { ...report, model: details ? report.model : redactModel(report.model), leaderboard_rows: rows };
 }
 
 export function allowedModelUrl(allowlist: readonly URL[], url: unknown): boolean {
@@ -51,7 +80,7 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
     const user = currentUser(request);
     const mine = flag((request.query as Record<string, unknown>).mine);
     const list = await engine.get("/ethics/evaluations", mine ? { query: { requested_by: user.id } } : {});
-    return list.filter((status) => visible(user, status));
+    return list.filter((status) => visible(user, status)).map((status) => statusFor(user, status));
   });
 
   app.post("/api/evaluations", { ...write, schema: { body: { type: "object" } } }, async (request, reply) => {
@@ -63,12 +92,21 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
     if (!allowedModelUrl(deps.config.modelUrlAllowlist, (body.model as { url?: unknown } | undefined)?.url)) {
       throw new AppError(400, "bad_request", "허용 목록에 없는 모델 주소 (MODEL_URL_ALLOWLIST)");
     }
+    if (body.baseline_result_id) {
+      const baseline = await engine.get("/ethics/evaluations/{evaluation_id}/status",
+        { path: { evaluation_id: body.baseline_result_id } });
+      if (!visible(user, baseline)) throw new AppError(404, "not_found", "evaluation not found");
+      if (baseline.visibility === "internal" && body.visibility !== "internal") {
+        throw new AppError(400, "bad_request", "내부 평가를 기준선으로 쓰면 이 평가도 공개범위를 내부로 해야 함");
+      }
+    }
     const status = await engine.post("/ethics/evaluations", { body, actor: user.id });
     reply.status(202);
     return status;
   });
 
-  app.get<{ Params: { id: string } }>("/api/evaluations/:id", read, load);
+  app.get<{ Params: { id: string } }>("/api/evaluations/:id", read,
+    async (request) => statusFor(currentUser(request), await load(request)));
 
   app.post<{ Params: { id: string }; Body: EnginePostBody<"/ethics/evaluations/{evaluation_id}/retry"> }>(
     "/api/evaluations/:id/retry", { ...write, schema: { body: { type: "object" } } }, async (request) => {
@@ -82,13 +120,17 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
     });
 
   app.get<{ Params: { id: string } }>("/api/evaluations/:id/report", read, async (request) => {
-    const { evaluation_id } = await load(request);
-    return engine.get("/ethics/evaluations/{evaluation_id}/report", { path: { evaluation_id } });
+    const status = await load(request);
+    const report = await engine.get("/ethics/evaluations/{evaluation_id}/report", { path: { evaluation_id: status.evaluation_id } });
+    return reportFor(currentUser(request), status, report);
   });
 
   app.get<{ Params: { id: string } }>("/api/evaluations/:id/raw", read, async (request) => {
-    const { evaluation_id } = await load(request);
-    return engine.get("/ethics/evaluations/{evaluation_id}/raw", { path: { evaluation_id } });
+    const status = await load(request);
+    if (!canSeeDetails(currentUser(request), status)) {
+      throw new AppError(403, "forbidden", "원시 실행 기록은 요청자 본인과 권한 사용자만 볼 수 있음");
+    }
+    return engine.get("/ethics/evaluations/{evaluation_id}/raw", { path: { evaluation_id: status.evaluation_id } });
   });
 
   // 건국대 판단 예측: 문항별·사용자별

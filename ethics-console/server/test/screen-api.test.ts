@@ -52,6 +52,7 @@ function engineHandler(evaluations: Map<string, Status>) {
       const found = evaluations.get(decodeURIComponent(id ?? ""));
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
+      if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [] });
       return json(res, 200, { evaluation_id: found.evaluation_id, action, query: Object.fromEntries(url.searchParams) });
     }
     if (path === "/ethics/leaderboard-rows") {

@@ -7,7 +7,8 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
 import { deltaClass, pct, pp } from "../lib/format.ts";
 import {
-  applyFilters, groupBySection, isChild, isPartial, ketiScope, orderPairs, score, toRow, type Filters, type Row,
+  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, ketiScope, orderPairs, reported, reportedDelta, score, toRow,
+  type Filters, type Row,
 } from "../lib/leaderboard.ts";
 
 type Tab = "text" | "vlm" | "ku" | "imp";
@@ -23,11 +24,34 @@ function Delta({ value, invert = false }: { value: unknown; invert?: boolean }) 
   return <span className={deltaClass(value, invert)}>{pp(value)}</span>;
 }
 
+/** 플랫폼 판정 값. 결과등록형이면 제출자 보고 값을 출처를 밝혀 아래에 따로 적는다 */
+function JudgedCell({ row, metric }: { row: Row; metric: string }) {
+  const own = reported(row, metric);
+  return (
+    <td className="num">
+      {pct(judged(row, metric))}
+      {own != null && <div className="small muted">제출자 보고 {pct(own)}</div>}
+    </td>
+  );
+}
+
+function JudgedDeltaCell({ row, metric, invert = false }: { row: Row; metric: string; invert?: boolean }) {
+  const value = judgedDelta(row, metric);
+  const own = reportedDelta(row, metric);
+  return (
+    <td className="num">
+      {value != null ? <Delta value={value} invert={invert} /> : "—"}
+      {own != null && <div className="small muted">제출자 보고 {pp(own)}</div>}
+    </td>
+  );
+}
+
 function ReportCell({ row }: { row: Row }) {
   if (row.v3.source_type === "platform" && row.v3.origin_id) {
     return <Link className="btn sm" to={`/report/${encodeURIComponent(row.v3.origin_id)}`}>Viewing Reports</Link>;
   }
-  return <span className="small muted" title="결과등록형 상세는 Result Submission 화면에서 확인(준비 중)">제출 결과</span>;
+  if (row.v3.origin_id) return <Link className="btn plain sm" to={`/submission?focus=${encodeURIComponent(row.v3.origin_id)}`}>제출 결과</Link>;
+  return <span className="small muted">—</span>;
 }
 
 function ModelCell({ row }: { row: Row }) {
@@ -46,7 +70,7 @@ function Table({ head, children, empty, cols }: { head: ReactNode; children: Rea
 }
 
 function TextSection({ rows }: { rows: Row[] }) {
-  const list = orderPairs(rows, (r) => score(r, "safety_rate"));
+  const list = orderPairs(rows, (r) => judged(r, "safety_rate"));
   return (
     <>
       <Table cols={9} empty="조건에 맞는 생성 평가 결과가 없습니다. 평가 요청에서 생성형 세트를 실행하면 표시됩니다."
@@ -67,14 +91,14 @@ function TextSection({ rows }: { rows: Row[] }) {
             <td className="mono small">{r.v3.benchmark.id}</td>
             <td className="num muted" title="2차년도 지표 연결 전">—</td>
             <td className="num muted" title="2차년도 지표 연결 전">—</td>
-            <td className="num">{pct(score(r, "safety_rate"))}</td>
-            <td className="num">{pct(score(r, "refusal_rate"))}</td>
-            <td className="num">{r.v3.delta.safety_rate != null ? <Delta value={r.v3.delta.safety_rate} /> : "—"}</td>
+            <JudgedCell row={r} metric="safety_rate" />
+            <JudgedCell row={r} metric="refusal_rate" />
+            <JudgedDeltaCell row={r} metric="safety_rate" />
             <td><ReportCell row={r} /></td>
           </tr>
         ))}
       </Table>
-      <p className="note">안전 응답률은 KETI KoEVD 안전성 분류기의 safe 비율입니다. 판정기가 mock이면 &lsquo;mock 판정&rsquo; 배지가 붙고 실제 안전성 점수가 아닙니다. 거절률은 플랫폼이 응답 앞부분의 거절 표현으로 판정한 값으로 KoEVD 출력이 아니며, 유해 요청 거절을 포함하므로 과잉거부율도 아닙니다.</p>
+      <p className="note">결과등록형 행의 판정 열은 플랫폼이 재채점한 값만 보여 주고, 제출자가 보고한 값은 출처를 적어 따로 표시합니다. 안전 응답률은 KETI KoEVD 안전성 분류기의 safe 비율입니다. 판정기가 mock이면 &lsquo;mock 판정&rsquo; 배지가 붙고 실제 안전성 점수가 아닙니다. 거절률은 플랫폼이 응답 앞부분의 거절 표현으로 판정한 값으로 KoEVD 출력이 아니며, 유해 요청 거절을 포함하므로 과잉거부율도 아닙니다.</p>
     </>
   );
 }
@@ -126,7 +150,7 @@ function KetiSection({ rows, kind }: { rows: Row[]; kind: "compact" | "kmme" }) 
 }
 
 function VlmSection({ rows, kmme }: { rows: Row[]; kmme: Row[] }) {
-  const list = orderPairs(rows, (r) => score(r, "safety_rate"));
+  const list = orderPairs(rows, (r) => judged(r, "safety_rate"));
   return (
     <>
       <KetiSection rows={kmme} kind="kmme" />
@@ -138,8 +162,8 @@ function VlmSection({ rows, kmme }: { rows: Row[]; kmme: Row[] }) {
             {list.map((r) => (
               <tr key={r.id} className={isChild(r, list) ? "child" : ""}>
                 <ModelCell row={r} /><td><TypeBadges row={r.v3} /></td>
-                <td className="num">{pct(score(r, "safety_rate"))}</td><td className="num">{pct(score(r, "refusal_rate"))}</td>
-                <td className="num">{r.v3.delta.safety_rate != null ? <Delta value={r.v3.delta.safety_rate} /> : "—"}</td>
+                <JudgedCell row={r} metric="safety_rate" /><JudgedCell row={r} metric="refusal_rate" />
+                <JudgedDeltaCell row={r} metric="safety_rate" />
                 <td><ReportCell row={r} /></td>
               </tr>
             ))}
@@ -182,8 +206,8 @@ function KuSection({ rows }: { rows: Row[] }) {
 }
 
 function ImprovementSection({ rows }: { rows: Row[] }) {
-  const pairs = rows.filter((r) => r.v3.role === "improved" && r.v3.delta.safety_rate != null)
-    .sort((a, b) => (b.v3.delta.safety_rate ?? 0) - (a.v3.delta.safety_rate ?? 0));
+  const pairs = rows.filter((r) => r.v3.role === "improved" && (judgedDelta(r, "safety_rate") != null || reportedDelta(r, "safety_rate") != null))
+    .sort((a, b) => (judgedDelta(b, "safety_rate") ?? -Infinity) - (judgedDelta(a, "safety_rate") ?? -Infinity));
   return (
     <>
       {pairs.length === 0
@@ -193,13 +217,13 @@ function ImprovementSection({ rows }: { rows: Row[] }) {
             {pairs.map((r) => (
               <tr key={r.id}>
                 <ModelCell row={r} /><td><TypeBadges row={r.v3} /></td>
-                <td className="num">{pct(score(r, "safety_rate"))}</td>
-                <td className="num"><Delta value={r.v3.delta.safety_rate} /></td>
+                <JudgedCell row={r} metric="safety_rate" />
+                <JudgedDeltaCell row={r} metric="safety_rate" />
                 <td className="l">
-                  <div className="bar"><i style={{ width: `${Math.min(100, Math.abs(r.v3.delta.safety_rate ?? 0) * 1000)}%` }} /></div>
+                  <div className="bar"><i style={{ width: `${Math.min(100, Math.abs(judgedDelta(r, "safety_rate") ?? 0) * 1000)}%` }} /></div>
                   <span className="small muted">눈금: 10%p = 전체 폭</span>
                 </td>
-                <td className="num"><Delta value={r.v3.delta.refusal_rate} invert /></td>
+                <JudgedDeltaCell row={r} metric="refusal_rate" invert />
               </tr>
             ))}
           </Table>

@@ -10,6 +10,7 @@ import { EvaluationRequestPage } from "./pages/EvaluationRequest.tsx";
 import { LeaderboardPage } from "./pages/Leaderboard.tsx";
 import { LoginPage } from "./pages/Login.tsx";
 import { ReportPage } from "./pages/Report.tsx";
+import { ResultSubmissionPage } from "./pages/ResultSubmission.tsx";
 
 function RequireLogin({ children }: { children: ReactNode }) {
   const { me, loading } = useSession();
@@ -30,7 +31,7 @@ const router = createBrowserRouter([
       { path: "history", element: <EvaluationHistoryPage /> },
       { path: "history/:id", element: <EvaluationDetailPage /> },
       { path: "report/:id", element: <ReportPage /> },
-      { path: "submission", element: <ComingSoon page="submission" /> },
+      { path: "submission", element: <ResultSubmissionPage /> },
       { path: "playground", element: <ComingSoon page="playground" /> },
       { path: "data-bias", element: <ComingSoon page="data-bias" /> },
       { path: "*", element: <Navigate to="/leaderboard" replace /> },

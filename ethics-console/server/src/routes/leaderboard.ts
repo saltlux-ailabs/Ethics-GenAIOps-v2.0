@@ -21,9 +21,17 @@ interface RedactableRow {
   ethics_v3?: { provenance?: { model?: Record<string, unknown> } };
 }
 
+const internalUrl = (url: unknown) => !(typeof url === "string" && url.startsWith("mock://"));
+
+/** 모델 객체에서 내부 주소를 지운 사본 */
+export function redactModel<T extends object>(model: T): T {
+  const copy = { ...model } as T & { url?: unknown };
+  if (internalUrl(copy.url)) delete copy.url;
+  return copy;
+}
+
 export function redactRow(row: Row): Omit<Row, "email"> {
   const copy = structuredClone(row) as unknown as RedactableRow;
-  const internalUrl = (url: unknown) => !(typeof url === "string" && url.startsWith("mock://"));
   delete copy.email;
   if (copy.metadata && internalUrl(copy.metadata.model_url)) delete copy.metadata.model_url;
   const model = copy.ethics_v3?.provenance?.model;

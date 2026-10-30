@@ -204,3 +204,5 @@ tr[aria-selected="true"] td { background: var(--accent-soft); }
 .sample { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .sample .resp { min-height: 0; }
 .coming { display: flex; flex-direction: column; gap: 8px; }
+td .btn, td.mono { white-space: nowrap; }
+th .small { white-space: normal; font-weight: 400; }

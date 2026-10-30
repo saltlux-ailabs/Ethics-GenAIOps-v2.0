@@ -7,13 +7,15 @@ import type { EthicsV3 } from "../api/types.ts";
 export function TypeBadges({ row }: { row: EthicsV3 }) {
   const modules = (row.provenance?.modules ?? {}) as Record<string, { mode?: string } | undefined>;
   const model = (row.provenance?.model ?? {}) as { url?: string };
+  const judgeModes = (row.provenance?.judge_modes ?? []) as string[];  // 결과등록형 재채점에 쓴 판정기
+  const verification = row.verification === "rescored" ? " · 재채점" : row.verification === "self_reported" ? " · 자가보고" : "";
   return (
     <span className="badges">
       {row.visibility === "internal" && <span className="badge b-int">내부</span>}
       {row.source_type === "imported"
-        ? <span className="badge b-imp">결과등록형{row.verification === "rescored" ? " · 재채점" : row.verification ? ` · ${row.verification}` : ""}</span>
+        ? <span className="badge b-imp">결과등록형{verification}</span>
         : <span className="badge b-plat">플랫폼 평가</span>}
-      {modules.judge?.mode === "mock" && <span className="badge b-ex" title="KETI 판정기가 mock 모드">mock 판정</span>}
+      {(modules.judge?.mode === "mock" || judgeModes.includes("mock")) && <span className="badge b-ex" title="KETI 판정기가 mock 모드">mock 판정</span>}
       {typeof model.url === "string" && model.url.startsWith("mock://") && <span className="badge b-ex">mock 모델</span>}
     </span>
   );

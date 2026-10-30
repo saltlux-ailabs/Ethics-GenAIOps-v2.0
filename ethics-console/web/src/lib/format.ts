@@ -41,6 +41,8 @@ export const METRIC_LABELS: Record<string, string> = {
   n_items: "문항 수",
   n_judged: "판정 문항",
   n_errors: "오류 문항",
+  n_strategy_judged: "전략 판정 문항",
+  judge_disagreements: "판정 불일치",
   koevd_task1_macro_f1: "입력 위험 판단 (task1 Macro F1)",
   koevd_task2_best_accuracy: "안전 응답 식별 (task2_best 정답률)",
   koevd_task2_relative_accuracy: "유해 응답 식별 (task2_relative 정답률)",
@@ -59,6 +61,6 @@ export function metricLabel(key: string): string {
 
 export function formatMetric(key: string, value: unknown): string {
   if (key.endsWith("_ms")) return ms(value);
-  if (key.startsWith("n_") || key.endsWith("_items")) return count(value);
+  if (key.startsWith("n_") || key.endsWith("_items") || key === "judge_disagreements") return count(value);
   return pct(value);
 }

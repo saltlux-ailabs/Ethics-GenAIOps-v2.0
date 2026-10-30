@@ -203,7 +203,7 @@ export function EvaluationRequestPage() {
               </select>
             </Field>
             {kind === "generation" && draft.improvement === "none" && (
-              <Field label="기준선으로 연결할 평가 ID (선택)">
+              <Field label="기준선으로 연결할 평가 ID (선택)" hint="볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다">
                 <input value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)} placeholder="ev-…" />
               </Field>
             )}

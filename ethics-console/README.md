@@ -9,7 +9,7 @@ React 화면(web/)  ──HTTP──▶  Node.js 서버(server/)  ──서비�
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
 | `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가), N-5 업로드(DataOps·결과 JSON), N-6 승인 흐름 완료 |
-| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트. ETH-05~07은 "준비 중" 화면 |
+| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트, ETH-07 결과 제출·검토. ETH-05·06은 "준비 중" 화면 |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
 
@@ -56,10 +56,11 @@ npm run build     # dist/ (git 제외)
 | `GET /api/benchmarks?modality=&include_hidden=` | `registry:read` (숨긴 세트는 `registry:hidden`) | 평가 세트 레지스트리 |
 | `GET /api/leaderboard?modality=&source_type=` | `leaderboard:read` | `{ rows, sources }`. ethics_v3 행(엔진). `internal:read`가 없으면 공개 행만, 요청자 이메일·모델 주소를 지운다. 2차년도 지표 행은 `sources.legacy.status = not_connected` |
 | `GET /api/evaluations?mine=true` | `evaluation:read` | 평가 이력. internal은 요청자 본인과 `internal:read`만 |
-| `POST /api/evaluations` | `evaluation:request` | 엔진 `EvaluationRequest` 그대로. 요청자는 로그인 사용자로 기록. `push_leaderboard`는 `result:review` 필요, 모델 주소는 `MODEL_URL_ALLOWLIST` 확인 |
-| `GET /api/evaluations/:id` | `evaluation:read` | 단계별 상태(세트·모델·개선 기법 요약 포함). 볼 수 없는 평가는 404 |
+| `POST /api/evaluations` | `evaluation:request` | 엔진 `EvaluationRequest` 그대로. 요청자는 로그인 사용자로 기록. `push_leaderboard`는 `result:review` 필요, 모델 주소는 `MODEL_URL_ALLOWLIST` 확인. `baseline_result_id`는 볼 수 있는 평가만(아니면 404), 내부 기준선은 내부 평가에만(아니면 400) |
+| `GET /api/evaluations/:id` | `evaluation:read` | 단계별 상태(세트·모델·개선 기법 요약 포함). 볼 수 없는 평가는 404. 요청자 본인·`internal:read`가 아니면 `requested_by`를 지움 |
 | `POST /api/evaluations/:id/retry` | `evaluation:request` | 요청자 본인 또는 관리자. `{ skip_module, api_key }` |
-| `GET /api/evaluations/:id/report` · `/raw` | `evaluation:read` | 리포트·원시 결과 |
+| `GET /api/evaluations/:id/report` | `evaluation:read` | 리포트. 같은 pair 행도 행마다 공개범위 적용, 다른 사람에게는 이메일·내부 모델 주소를 지움 |
+| `GET /api/evaluations/:id/raw` | `evaluation:read` | 원시 실행 기록. 요청자 본인과 `internal:read`만(아니면 403) |
 | `GET /api/evaluations/:id/items` · `/users` · `/keti-items` | `evaluation:read` | 건국대 문항·사용자별, KETI 문항별. 엔진이 받는 질의 키만 전달 |
 | `POST /api/dataops/validate` | `dataops:submit` | multipart `file`(JSONL·CSV·ZIP, `UPLOAD_MAX_MB`) + `text_field`·`image_field`·`id_field`. 엔진 사전 검증 결과 그대로 |
 | `POST /api/dataops/jobs` | `dataops:submit` | 위 필드 + `criterion`·`method`·`use_rag`. 요청자 기록, 202 |
@@ -67,7 +68,8 @@ npm run build     # dist/ (git 제외)
 | `POST /api/dataops/jobs/:id/cancel` · `/retry` | `dataops:submit` | 요청자 본인 또는 관리자 |
 | `POST /api/results/validate` · `POST /api/results` | `result:submit` | 제출 JSON(`RESULT_MAX_MB`). 제출자 기록, 201. 검증 실패는 엔진 422 그대로 |
 | `GET /api/results?state=&mine=true` · `/api/results/:id` | `result:read` | 제출자 본인, `result:review`·`internal:read`는 모두, 그 밖에는 승인된 public만 |
-| `POST /api/results/:id/approve` · `/reject` | `result:review` | `{ note, push }`. 반려는 사유 필수, 본인 제출은 검토 불가. 승인은 게시 승인(WP1 전문가 검증 아님) |
+| `POST /api/results/:id/approve` · `/reject` | `result:review` | `{ note, push }`. 반려는 사유 필수, 본인 제출은 검토 불가. 승인은 게시 승인(WP1 전문가 검증 아님). 진행 중 다른 검토는 엔진 409, 시간 제한은 `ENGINE_REVIEW_TIMEOUT_MS` |
+| `POST /api/results/:id/push` | `result:review` | 승인 때 외부 리더보드 전송이 실패한 제출을 재전송. 이미 보낸 행은 건너뜀 |
 
 오류는 모두 `{ "error": { "code", "message", "requestId", "details?" } }` 형식이고, 응답 헤더 `x-request-id`가 `requestId`와 같다.
 
