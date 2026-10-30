@@ -16,6 +16,14 @@ export interface Config {
     timeoutMs: number;
     getRetries: number;
     healthTimeoutMs: number;
+    /** 파일 업로드 전달(DataOps)처럼 오래 걸리는 호출의 시간 제한 */
+    uploadTimeoutMs: number;
+  };
+  uploads: {
+    /** DataOps 데이터셋 파일 1개 상한 */
+    fileMaxBytes: number;
+    /** 결과 제출 JSON 본문 상한 */
+    resultMaxBytes: number;
   };
   auth: {
     mode: AuthMode;
@@ -100,6 +108,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeoutMs: int("ENGINE_TIMEOUT_MS", 15_000, 1),
       getRetries: int("ENGINE_GET_RETRIES", 2, 0),
       healthTimeoutMs: int("ENGINE_HEALTH_TIMEOUT_MS", 3_000, 1),
+      uploadTimeoutMs: int("ENGINE_UPLOAD_TIMEOUT_MS", 300_000, 1),
+    },
+    uploads: {
+      fileMaxBytes: int("UPLOAD_MAX_MB", 100, 1) * 1024 * 1024,
+      resultMaxBytes: int("RESULT_MAX_MB", 20, 1) * 1024 * 1024,
     },
     auth: {
       mode: "dev",

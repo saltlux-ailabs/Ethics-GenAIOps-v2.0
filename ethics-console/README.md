@@ -8,7 +8,7 @@ React 화면(web/, 단계 3)  ──HTTP──▶  Node.js 서버(server/)  ─�
 
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
-| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가) 완료 |
+| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가), N-5 업로드(DataOps·결과 JSON), N-6 승인 흐름 완료 |
 | `web/` | 아직 없음 (단계 3) |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
@@ -45,6 +45,13 @@ npm run check             # 타입 검사 + 엔진 타입 최신 여부 + 테스
 | `POST /api/evaluations/:id/retry` | `evaluation:request` | 요청자 본인 또는 관리자. `{ skip_module, api_key }` |
 | `GET /api/evaluations/:id/report` · `/raw` | `evaluation:read` | 리포트·원시 결과 |
 | `GET /api/evaluations/:id/items` · `/users` · `/keti-items` | `evaluation:read` | 건국대 문항·사용자별, KETI 문항별. 엔진이 받는 질의 키만 전달 |
+| `POST /api/dataops/validate` | `dataops:submit` | multipart `file`(JSONL·CSV·ZIP, `UPLOAD_MAX_MB`) + `text_field`·`image_field`·`id_field`. 엔진 사전 검증 결과 그대로 |
+| `POST /api/dataops/jobs` | `dataops:submit` | 위 필드 + `criterion`·`method`·`use_rag`. 요청자 기록, 202 |
+| `GET /api/dataops/jobs/:id` · `/result` | `dataops:read` | 요청자 본인과 `internal:read`만(아니면 404) |
+| `POST /api/dataops/jobs/:id/cancel` · `/retry` | `dataops:submit` | 요청자 본인 또는 관리자 |
+| `POST /api/results/validate` · `POST /api/results` | `result:submit` | 제출 JSON(`RESULT_MAX_MB`). 제출자 기록, 201. 검증 실패는 엔진 422 그대로 |
+| `GET /api/results?state=&mine=true` · `/api/results/:id` | `result:read` | 제출자 본인, `result:review`·`internal:read`는 모두, 그 밖에는 승인된 public만 |
+| `POST /api/results/:id/approve` · `/reject` | `result:review` | `{ note, push }`. 반려는 사유 필수, 본인 제출은 검토 불가. 승인은 게시 승인(WP1 전문가 검증 아님) |
 
 오류는 모두 `{ "error": { "code", "message", "requestId", "details?" } }` 형식이고, 응답 헤더 `x-request-id`가 `requestId`와 같다.
 
@@ -61,6 +68,7 @@ npm run check             # 타입 검사 + 엔진 타입 최신 여부 + 테스
 
 ## 다음 작업 (단계 2 나머지)
 
-- N-4 남은 것: 2차년도 지표 행 병합(Leaderboard API 목록 조회 규격 필요), 예측 내려받기(`predictions`·`keti-predictions` 파일 응답 전달)
-- N-5 업로드: DataOps 데이터셋·결과 JSON·증빙 (`@fastify/multipart`, 엔진 `validate` 먼저)
-- N-6 승인 흐름, N-7 감사 로그(MongoDB)
+- N-4 남은 것: 2차년도 지표 행 병합(Leaderboard API 목록 조회 규격 필요), 내려받기(`predictions`·`keti-predictions`·DataOps `export` 파일 응답 전달)
+- N-5 남은 것: 증빙 파일 보관(RS-06, P1). 엔진 `attachments`는 파일명·URL만 받으므로 파일 저장소를 콘솔에 둘지 정해야 함
+- N-6 남은 것: 반려 사유 알림(RS-04), 승인·반려 이력은 N-7 감사 로그로
+- N-7 감사 로그(MongoDB), N-8 계약 테스트 확대

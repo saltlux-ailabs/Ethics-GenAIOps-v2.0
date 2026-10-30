@@ -17,7 +17,9 @@ export const PERMISSIONS = {
   "registry:hidden": [],
   "evaluation:read": ["viewer", "requester", "approver"],
   "evaluation:request": ["requester"],
+  "dataops:read": ["viewer", "requester", "approver"],
   "dataops:submit": ["requester"],
+  "result:read": ["viewer", "requester", "approver"],
   "result:submit": ["requester"],
   "result:review": ["approver"],
   // 공개범위 internal 결과를 남의 것까지 보기 (COM-04)

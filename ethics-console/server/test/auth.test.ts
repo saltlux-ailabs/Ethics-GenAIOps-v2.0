@@ -33,7 +33,7 @@ describe("roles", () => {
     assert.equal(can(requester, "result:review"), false);
     assert.equal(can(approver, "result:review"), true);
     assert.equal(can(admin, "audit:read"), true);
-    assert.deepEqual(permissionsOf(viewer), ["leaderboard:read", "registry:read", "evaluation:read"]);
+    assert.deepEqual(permissionsOf(viewer), ["leaderboard:read", "registry:read", "evaluation:read", "dataops:read", "result:read"]);
   });
 
   test("internal results are visible to their owner and internal:read holders only", () => {

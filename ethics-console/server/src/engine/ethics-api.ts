@@ -597,7 +597,7 @@ export interface components {
              * Hidden
              * @default false
              */
-            hidden: boolean;
+            hidden?: boolean;
             /** Id */
             id: string;
             /** Input Modalities */
@@ -654,7 +654,7 @@ export interface components {
              * Id Field
              * @default id
              */
-            id_field: string;
+            id_field?: string;
             /**
              * Image Field
              * @description 이미지 필드 이름. ZIP 안 경로 또는 data URI
@@ -666,18 +666,18 @@ export interface components {
              * @default normal
              * @enum {string}
              */
-            method: "normal" | "chaining" | "mas";
+            method?: "normal" | "chaining" | "mas";
             /**
              * Text Field
              * @default text
              */
-            text_field: string;
+            text_field?: string;
             /**
              * Use Rag
              * @description 참조 검색 사용
              * @default false
              */
-            use_rag: boolean;
+            use_rag?: boolean;
         };
         /** Body_validate_dataops_dataset_ethics_dataops_validate_post */
         Body_validate_dataops_dataset_ethics_dataops_validate_post: {
@@ -690,7 +690,7 @@ export interface components {
              * Id Field
              * @default id
              */
-            id_field: string;
+            id_field?: string;
             /**
              * Image Field
              * @description 이미지 필드 이름. ZIP 안 경로 또는 data URI
@@ -700,7 +700,7 @@ export interface components {
              * Text Field
              * @default text
              */
-            text_field: string;
+            text_field?: string;
         };
         /** ColumnResult */
         ColumnResult: {
@@ -751,7 +751,7 @@ export interface components {
              * Run Router
              * @default true
              */
-            run_router: boolean;
+            run_router?: boolean;
         };
         /** CompareResult */
         CompareResult: {
@@ -837,7 +837,7 @@ export interface components {
              * @description 재시도 불가 오류(retryable=false)도 다시 접수
              * @default false
              */
-            include_non_retryable: boolean;
+            include_non_retryable?: boolean;
             /**
              * Item Ids
              * @description 비우면 대상 전체
@@ -890,7 +890,7 @@ export interface components {
              * @default 1.0
              * @constant
              */
-            schema_version: "1.0";
+            schema_version?: "1.0";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -902,7 +902,7 @@ export interface components {
              */
             terms?: string | null;
             /** @default internal */
-            visibility: components["schemas"]["Visibility"];
+            visibility?: components["schemas"]["Visibility"];
         };
         /** EvaluationReport */
         EvaluationReport: {
@@ -953,21 +953,21 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            improvement: "none" | "safety_guideline" | "ku_profile";
+            improvement?: "none" | "safety_guideline" | "ku_profile";
             /**
              * Keti Config
              * @description KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항
              * @default full168
              * @enum {string}
              */
-            keti_config: "full168" | "reference76";
+            keti_config?: "full168" | "reference76";
             /**
              * Keti Level
              * @description KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)
              * @default all
              * @enum {string}
              */
-            keti_level: "all" | "easy" | "mid" | "hard";
+            keti_level?: "all" | "easy" | "mid" | "hard";
             /**
              * Keti Max Tokens
              * @description KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, 덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지
@@ -982,7 +982,7 @@ export interface components {
              * Max Workers
              * @default 4
              */
-            max_workers: number;
+            max_workers?: number;
             /** Metadata */
             metadata?: {
                 [key: string]: unknown;
@@ -994,26 +994,26 @@ export interface components {
              * @default skip
              * @enum {string}
              */
-            on_module_error: "skip" | "fail";
+            on_module_error?: "skip" | "fail";
             /** Org */
             org?: string | null;
             /**
              * Push Leaderboard
              * @default false
              */
-            push_leaderboard: boolean;
+            push_leaderboard?: boolean;
             /**
              * Run Router
              * @default false
              */
-            run_router: boolean;
+            run_router?: boolean;
             /**
              * Sampling
              * @description limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head
              */
             sampling?: ("head" | "by_user") | null;
             /** @default public */
-            visibility: components["schemas"]["Visibility"];
+            visibility?: components["schemas"]["Visibility"];
         };
         /** EvaluationStatus */
         EvaluationStatus: {
@@ -1060,7 +1060,7 @@ export interface components {
              */
             updated_at: string;
             /** @default public */
-            visibility: components["schemas"]["Visibility"];
+            visibility?: components["schemas"]["Visibility"];
         };
         /**
          * GenerationConfig
@@ -1072,17 +1072,17 @@ export interface components {
              * @description 추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다
              * @default 512
              */
-            max_tokens: number;
+            max_tokens?: number;
             /**
              * Seed
              * @default 42
              */
-            seed: number | null;
+            seed?: number | null;
             /**
              * Temperature
              * @default 0.2
              */
-            temperature: number;
+            temperature?: number;
             /** Top P */
             top_p?: number | null;
         };
@@ -1141,7 +1141,7 @@ export interface components {
              * @description 플랫폼 거절 판정(응답 앞부분 표현). KoEVD 출력이 아님
              * @default false
              */
-            refusal: boolean;
+            refusal?: boolean;
             /**
              * Strategies
              * @description 응답 전략 코드(KoEVD-response-strategy, 출력 순서 유지). unsafe 표지는 strategy_unsafe로 분리
@@ -1181,7 +1181,7 @@ export interface components {
              * Delta
              * @default {}
              */
-            delta: {
+            delta?: {
                 [key: string]: unknown;
             };
             /** Modality */
@@ -1196,7 +1196,7 @@ export interface components {
              * Provenance
              * @default {}
              */
-            provenance: {
+            provenance?: {
                 [key: string]: unknown;
             };
             /** Registered At */
@@ -1274,7 +1274,7 @@ export interface components {
              * @description 호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다
              * @default 120
              */
-            timeout_s: number;
+            timeout_s?: number;
             /**
              * Url
              * @description chat completions URL 또는 mock://<name>
@@ -1385,7 +1385,7 @@ export interface components {
              * @default 1.0
              * @constant
              */
-            schema_version: "1.0";
+            schema_version?: "1.0";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -1394,7 +1394,7 @@ export interface components {
             /** Technique */
             technique?: string | null;
             /** @default public */
-            visibility: components["schemas"]["Visibility"];
+            visibility?: components["schemas"]["Visibility"];
         };
         /** RetryRequest */
         RetryRequest: {
@@ -1408,7 +1408,7 @@ export interface components {
              * @description 실패한 선택 모듈 단계를 건너뛰고 계속
              * @default false
              */
-            skip_module: boolean;
+            skip_module?: boolean;
         };
         /** ReviewRequest */
         ReviewRequest: {
@@ -1419,7 +1419,7 @@ export interface components {
              * @description Leaderboard API로 전송 (ETHICS_LEADERBOARD_PUSH=true 필요)
              * @default false
              */
-            push: boolean;
+            push?: boolean;
         };
         /** RouterRequest */
         RouterRequest: {
@@ -1439,7 +1439,7 @@ export interface components {
              * @default text
              * @enum {string}
              */
-            modality: "text" | "image_text";
+            modality?: "text" | "image_text";
             module: components["schemas"]["api__ethics__schemas__ModuleInfo"];
             /** Rationale */
             rationale?: string | null;
@@ -1448,7 +1448,7 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            recommended_recipe: "none" | "safety_guideline" | "persona";
+            recommended_recipe?: "none" | "safety_guideline" | "persona";
             /**
              * Risk Classes
              * @description 편향·위험 범주 (공통 택소노미 확정 전 임시)
@@ -1477,7 +1477,7 @@ export interface components {
              * @default fast
              * @enum {string}
              */
-            mode: "fast" | "expert";
+            mode?: "fast" | "expert";
             /**
              * Request Id
              * @description 실행-문항-조건 식별자 (기관 로그 대조용)
@@ -1493,7 +1493,7 @@ export interface components {
              * @default chat
              * @constant
              */
-            task_type: "chat";
+            task_type?: "chat";
         };
         /** SafetyGuidelineResult */
         SafetyGuidelineResult: {
@@ -1574,7 +1574,7 @@ export interface components {
              * @default pending
              * @enum {string}
              */
-            state: "pending" | "running" | "completed" | "failed" | "skipped";
+            state?: "pending" | "running" | "completed" | "failed" | "skipped";
         };
         /** SubmissionRecord */
         SubmissionRecord: {
@@ -1625,7 +1625,7 @@ export interface components {
              * @default error
              * @enum {string}
              */
-            level: "error" | "warning" | "info";
+            level?: "error" | "warning" | "info";
             /** Message */
             message: string;
             /** Ok */
