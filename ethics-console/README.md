@@ -3,13 +3,13 @@
 LUXIA Ethics 콘솔(3차년도 Ethics-GenAIOps 통합)의 Node.js 서버와 React 화면. 평가 규칙·채점·공개 정책은 평가 엔진(`../Ethics-GenAIOps`, FastAPI `/ethics`)에만 두고, 이 저장소는 로그인·권한·업로드·승인 흐름과 화면을 맡는다.
 
 ```
-React 화면(web/, 단계 3)  ──HTTP──▶  Node.js 서버(server/)  ──서비스 토큰──▶  평가 엔진 /ethics  ──▶  MongoDB
+React 화면(web/)  ──HTTP──▶  Node.js 서버(server/)  ──서비스 토큰──▶  평가 엔진 /ethics  ──▶  MongoDB
 ```
 
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
 | `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가), N-5 업로드(DataOps·결과 JSON), N-6 승인 흐름 완료 |
-| `web/` | 아직 없음 (단계 3) |
+| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트. ETH-05~07은 "준비 중" 화면 |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
 
@@ -26,6 +26,22 @@ npm run check             # 타입 검사 + 엔진 타입 최신 여부 + 테스
 ```
 
 엔진은 `../Ethics-GenAIOps`에서 `ETHICS_SERVICE_TOKEN`을 같게 두고 `uvicorn main_api:app --port 8000`으로 띄운다.
+
+## web 실행
+
+React 18 + Vite + TypeScript, React Router, TanStack Query. UI 라이브러리 없이 프로토타입 Version 6의 색 토큰·클래스(`web/src/styles.css`)를 쓴다. LUXIA 디자인 시스템을 받으면 이 파일을 바꾼다.
+
+```bash
+cd web
+npm ci
+npm run dev       # http://127.0.0.1:5173, /api는 콘솔 서버(CONSOLE_SERVER_URL, 기본 http://127.0.0.1:4000)로
+npm run check     # 타입 검사 + 화면 테스트(vitest, jsdom)
+npm run build     # dist/ (git 제외)
+```
+
+- 엔진 타입은 `server/src/engine/ethics-api.ts`를 타입으로만 가져온다(번들에 들어가지 않음).
+- 화면은 서버 응답을 그대로 표시하고 점수·규칙을 다시 계산하지 않는다. 행을 어느 구역·순서로 보일지만 `web/src/lib/leaderboard.ts`에서 정한다.
+- 개발용 로그인 토큰은 sessionStorage(탭을 닫으면 사라짐), 저장소를 못 쓰면 메모리에 둔다.
 
 ## server API (현재)
 

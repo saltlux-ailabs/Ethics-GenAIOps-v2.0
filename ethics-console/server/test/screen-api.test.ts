@@ -26,6 +26,8 @@ const ROWS = [
     ethics_v3: { visibility: "public", provenance: { model: { name: "m1", url: "http://10.0.0.1/v1" } } } },
   { row_id: "lb-2", email: "b@example.com", metadata: { model: "m2", model_url: "http://10.0.0.2/v1" },
     ethics_v3: { visibility: "internal", provenance: { model: { name: "m2", url: "http://10.0.0.2/v1" } } } },
+  { row_id: "lb-3", email: "c@example.com", metadata: { model: "m3", model_url: "mock://m3" },
+    ethics_v3: { visibility: "public", provenance: { model: { name: "m3", url: "mock://m3" } } } },
 ];
 
 /** 평가 목록을 메모리에 두는 가짜 엔진 */
@@ -161,14 +163,17 @@ describe("screen API", () => {
   test("leaderboard hides internal rows and contact details without internal:read", async () => {
     const viewer = (await as("dev-viewer", "GET", "/api/leaderboard?visibility=internal")).json();
     assert.equal(engine.requests.at(-1)?.url, "/ethics/leaderboard-rows?visibility=public");
-    assert.deepEqual(viewer.rows.map((r: { row_id: string }) => r.row_id), ["lb-1"]);
+    assert.deepEqual(viewer.rows.map((r: { row_id: string }) => r.row_id), ["lb-1", "lb-3"]);
     assert.equal(viewer.rows[0].email, undefined);
     assert.equal(viewer.rows[0].metadata.model_url, undefined);
     assert.deepEqual(viewer.rows[0].ethics_v3.provenance.model, { name: "m1" });
+    // mock:// 주소는 연동 점검 표시에 쓰므로 남긴다
+    assert.equal(viewer.rows[1].metadata.model_url, "mock://m3");
+    assert.equal(viewer.rows[1].email, undefined);
     assert.equal(viewer.sources.legacy.status, "not_connected");
 
     const approver = (await as("dev-approver", "GET", "/api/leaderboard")).json();
-    assert.equal(approver.rows.length, 2);
+    assert.equal(approver.rows.length, 3);
     assert.equal(approver.rows[1].email, "b@example.com");
   });
 
