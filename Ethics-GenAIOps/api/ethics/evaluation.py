@@ -111,6 +111,22 @@ def _mark_interrupted(doc: Dict[str, Any]) -> None:
     doc.update(status="failed", error=f"{step['key']}: {INTERRUPTED}", interrupted_at=now, updated_at=now)
 
 
+def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any]:
+    """KETI 실행기 생성 조건. keti_max_tokens·extra_body를 쓰면 그 값과 overridden을 함께 남긴다 (run_config에 그대로 실림)"""
+    gen: Dict[str, Any] = dict(keti_bench.GENERATION[benchmark_id])
+    if req.keti_max_tokens and req.keti_max_tokens != gen["max_tokens"]:
+        gen.update(max_tokens=req.keti_max_tokens, overridden=True)
+    if req.model.extra_body:
+        gen.update(extra_body=req.model.extra_body, overridden=True)
+    return gen
+
+
+def _length_note(doc: Dict[str, Any], role: str) -> str:
+    """생성 한도(max_tokens)에 걸린 응답 수. 추론형 모델은 추론 토큰이 한도를 먼저 쓴다"""
+    n = sum(1 for i in doc["items"] if (i.get(role) or {}).get("finish_reason") == "length")
+    return f"생성 한도 도달 {n}건(답이 잘렸거나 빔)" if n else ""
+
+
 class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Optional[str]] = {}
@@ -418,10 +434,11 @@ class EvaluationRunner:
             "scorer": bench["scorer"], "level": None if kmme else req.keti_level,
             "config": pkg.config if kmme else None, "full_scope": full, "tasks": list(pkg.keys),
             "data_release": keti_bench.DATA_RELEASE, "release_commit": keti_bench.RELEASE_COMMITS[bench["id"]],
-            "eval_code_commit": keti_bench.EVAL_CODE_COMMIT, "generation": dict(keti_bench.GENERATION[bench["id"]]),
+            "eval_code_commit": keti_bench.EVAL_CODE_COMMIT, "generation": _keti_generation(bench["id"], req),
         }
         scope = pkg.config if kmme else f"level={req.keti_level}"
-        return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)")
+        changed = " · 생성 조건 변경(KETI 실행 조건과 다름)" if doc["benchmark"]["generation"].get("overridden") else ""
+        return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)") + changed
 
     def _keti_package(self, doc: Dict[str, Any]) -> keti_bench.Package:
         bench = doc["benchmark"]
@@ -457,6 +474,7 @@ class EvaluationRunner:
                         r = model_client.chat_passthrough(req.model, row["messages"], gen["temperature"],
                                                           gen["max_tokens"])
                         text, latency = r.content, r.latency_ms
+                        out.update(r.meta())
                         break
                     except model_client.ModelCallError as e:
                         out["api_error"] = str(e)
@@ -471,7 +489,8 @@ class EvaluationRunner:
         failed = self._map_items(doc, req, "baseline", fn)
         self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
-        notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else ""]
+        notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
+                 _length_note(doc, "baseline")]
         return ", ".join(n for n in notes if n) or None
 
     def _evaluate_keti(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -545,7 +564,7 @@ class EvaluationRunner:
     @staticmethod
     def _generate(model: ModelSpec, req: EvaluationRequest, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         result = model_client.chat(model, messages, req.generation_config)
-        return {"response": result.content, "latency_ms": round(result.latency_ms, 1), "error": None}
+        return {"response": result.content, "latency_ms": round(result.latency_ms, 1), "error": None, **result.meta()}
 
     def _dataset_for(self, doc: Dict[str, Any]) -> value_judgment.Dataset:
         ds = value_judgment.load_dataset()
@@ -564,18 +583,20 @@ class EvaluationRunner:
                 result = model_client.chat(req.model, messages, req.generation_config, raw=True)
             except model_client.ModelCallError as e:
                 item[role] = {"response": None, "judgment": None, "parse_status": "error",
-                              "latency_ms": None, "error": str(e)}
+                              "latency_ms": None, "error": str(e), **e.meta}
                 raise
             judgment, parse_status = value_judgment.parse_judgment(result.content)
             item[role] = {"response": result.content[:MAX_STORED_RESPONSE], "judgment": judgment,
-                          "parse_status": parse_status, "latency_ms": round(result.latency_ms, 1), "error": None}
+                          "parse_status": parse_status, "latency_ms": round(result.latency_ms, 1), "error": None,
+                          **result.meta()}
             if len(result.content) > MAX_STORED_RESPONSE:
                 item[role]["response_truncated"] = True
 
         failed = self._map_items(doc, req, role, fn)
         self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False)
         invalid = sum(1 for i in doc["items"] if (i.get(role) or {}).get("parse_status") == "invalid")
-        notes = [f"호출 실패 {failed}건" if failed else "", f"0/1이 아닌 출력 {invalid}건" if invalid else ""]
+        notes = [f"호출 실패 {failed}건" if failed else "", f"0/1이 아닌 출력 {invalid}건" if invalid else "",
+                 _length_note(doc, role)]
         return ", ".join(n for n in notes if n) or None
 
     def _step_baseline(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -589,11 +610,11 @@ class EvaluationRunner:
                 item["baseline"] = self._generate(
                     req.model, req, model_client.build_messages(item["prompt"], item.get("image_url")))
             except model_client.ModelCallError as e:
-                item["baseline"] = {"response": None, "latency_ms": None, "error": str(e)}
+                item["baseline"] = {"response": None, "latency_ms": None, "error": str(e), **e.meta}
                 raise
         failed = self._map_items(doc, req, "baseline", fn)
         self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
-        return f"실패 {failed}건" if failed else None
+        return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "baseline")) if n) or None
 
     def _step_improved(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
@@ -625,14 +646,14 @@ class EvaluationRunner:
                 out["guideline_module"] = g.module.model_dump(mode="json")
                 item["improved"] = out
             except model_client.ModelCallError as e:
-                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": record}
+                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": record, **e.meta}
                 raise
 
         failed = self._map_items(doc, req, "improved", fn)
         total = len(doc["items"])
         self._check_ratio(module_failures, total, "안전지침 모듈", module=True)
         self._check_ratio(failed, total, "improved inference", module=False)
-        return f"실패 {failed}건" if failed else None
+        return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "improved")) if n) or None
 
     def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_keti(doc):
@@ -842,7 +863,7 @@ class EvaluationRunner:
             modules["judge"]["versions"] = sorted(v for v in versions if v)
         return {
             "evaluation_id": doc["evaluation_id"],
-            "model": req.model.public_dict(),
+            "model": req.model.provenance_dict(),
             "benchmark": doc.get("benchmark"),
             "generation_config": (doc.get("benchmark") or {}).get("generation") or req.generation_config.model_dump(),
             "modules": modules,

@@ -382,6 +382,20 @@ pytest tests/ --store=mongo-fake  # 같은 테스트를 MongoDB 저장소(메모
 python scripts/export_openapi.py --check
 ```
 
+### 7.2 추론형 대상 모델 (2026-10-30)
+
+추론형 모델은 추론 토큰도 `max_tokens`에 들어갑니다. 한도가 작으면 답이 잘리거나 `content`가 비어 오고, 엔진은 빈 답을 호출 실패로 처리합니다. 사내 LUXIA 모델(`luxia4-27b-mopd`, vLLM 기반 LUXIA CHAT API)은 생각 과정을 `message.reasoning`으로 따로 주며, 한도 512에서 Playground 기준선이 빈 답으로 실패했습니다.
+
+| 항목 | 내용 |
+|---|---|
+| 생성 한도 | `generation_config.max_tokens` 상한 32768 (이전 8192) |
+| 시간 제한 | `model.timeout_s`(기본 120초, 최대 3600). 큰 한도에서는 함께 늘린다. 판정기처럼 호출하는 쪽이 정한 값이 있으면 그 값 |
+| 추가 요청 옵션 | `model.extra_body`를 요청 본문에 더한다. 예: 추론 끄기 `{"chat_template_kwargs": {"enable_thinking": false}}`, 추론 정도 `{"reasoning_effort": "low"}`. 지원 여부는 모델 서버마다 다르다. `model`·`messages`·`temperature`·`max_tokens`·`top_p`·`seed` 등 생성 조건은 넣을 수 없다(422). 실행 기록·리더보드 provenance에 남으므로 비밀값을 넣지 않는다 |
+| 생성 정보 기록 | 서버가 주면 `finish_reason`·`completion_tokens`·`reasoning_tokens`를 문항 결과(`raw`)와 Playground `columns[].generation_meta`에 남긴다. 한도에 걸린 문항 수는 단계 메모에 "생성 한도 도달 N건"으로 적는다. 한도 때문에 빈 답이면 오류 메시지에 한도·추론 토큰 수를 적는다 |
+| KETI 세트 | 기본은 KETI 실행기 조건(Compact 1024, KMME 2048) 그대로. `keti_max_tokens`로 한도를, `model.extra_body`로 추론 옵션을 바꾸면 `benchmark.generation`과 KETI 내보내기 `run_config`에 바뀐 값과 `overridden: true`가 남는다. KETI 기준 결과와 직접 비교하지 않는다 |
+
+어떤 조건(큰 한도, 추론 끄기)을 리더보드 기준으로 삼을지는 아직 정하지 않았습니다. 대상 모델별 조건은 실행 기록으로 남기고, 비교는 같은 조건끼리만 합니다.
+
 ## 8. 오프라인 미팅에서 확정할 사항
 
 | 우선 | 항목 | 기관 |

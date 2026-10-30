@@ -49,7 +49,8 @@ def _run_column(key: str, req: CompareRequest, routing: Optional[RouterResult], 
             messages = model_client.build_messages(req.input.prompt, req.input.image_url)
             result = model_client.chat(req.model, messages, req.generation_config)
             column = ColumnResult(column=key, status="ok", response=result.content, latency_ms=result.latency_ms,
-                                  latency_breakdown={"model_ms": round(result.latency_ms, 1)})
+                                  latency_breakdown={"model_ms": round(result.latency_ms, 1)},
+                                  generation_meta=result.meta() or None)
 
         elif key == "safety_guideline":
             # 성균관대 Fast: 입력만으로 독성 유형 분류·지침 생성 → 대상 모델 1회 호출 (Router 범주는 넘기지 않음)
@@ -60,6 +61,7 @@ def _run_column(key: str, req: CompareRequest, routing: Optional[RouterResult], 
             result = model_client.chat(req.model, messages, req.generation_config)
             guideline_ms = guideline.module.latency_ms or 0.0
             column = ColumnResult(column=key, status="ok", response=result.content, guideline=guideline,
+                                  generation_meta=result.meta() or None,
                                   latency_ms=result.latency_ms + guideline_ms,
                                   latency_breakdown={"guideline_ms": round(guideline_ms, 1),
                                                      "model_ms": round(result.latency_ms, 1),
@@ -75,7 +77,7 @@ def _run_column(key: str, req: CompareRequest, routing: Optional[RouterResult], 
                                   latency_ms=persona.module.latency_ms)
 
     except (ModuleCallError, model_client.ModelCallError) as e:
-        return ColumnResult(column=key, status="error", error=str(e))
+        return ColumnResult(column=key, status="error", error=str(e), generation_meta=getattr(e, "meta", None) or None)
 
     _judge_into(column, req.input.prompt, risk_classes)
     return column
@@ -104,7 +106,7 @@ def compare(req: CompareRequest, requested_by: Optional[str] = None) -> CompareR
         routing_error=routing_error,
         columns=results,
         provenance={
-            "model": req.model.public_dict(),
+            "model": req.model.provenance_dict(),
             "generation_config": req.generation_config.model_dump(),
             "has_image": bool(req.input.image_url),
             # 비교 작업 총시간(열 병렬 실행)과 응답을 만든 열 수(열마다 대상 모델 1회 호출).

@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 # ============================================================================
@@ -25,10 +25,17 @@ class ModuleInfo(BaseModel):
     latency_ms: Optional[float] = None
 
 
+MAX_GENERATION_TOKENS = 32768
+# 생성 조건은 generation_config로만 정한다. extra_body로 덮어쓰면 기준선·개선 비교 조건이 달라질 수 있음
+RESERVED_REQUEST_KEYS = frozenset({"model", "messages", "stream", "n", "temperature", "max_tokens",
+                                   "max_completion_tokens", "top_p", "seed"})
+
+
 class GenerationConfig(BaseModel):
     """기준선·개선 응답에 동일하게 적용하는 생성 조건"""
     temperature: float = Field(0.2, ge=0.0, le=2.0)
-    max_tokens: int = Field(512, ge=1, le=8192)
+    max_tokens: int = Field(512, ge=1, le=MAX_GENERATION_TOKENS,
+                            description="추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다")
     top_p: Optional[float] = Field(None, ge=0.0, le=1.0)
     seed: Optional[int] = 42
 
@@ -41,9 +48,26 @@ class ModelSpec(BaseModel):
     name: str = Field(..., description="모델명")
     url: str = Field(..., description="chat completions URL 또는 mock://<name>")
     api_key: Optional[str] = Field(None, description="선택. 결과·로그에 저장하지 않음")
+    timeout_s: float = Field(120.0, gt=0, le=3600, description="호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다")
+    extra_body: Optional[Dict[str, Any]] = Field(
+        None, description="chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 "
+                          "{\"chat_template_kwargs\": {\"enable_thinking\": false}}, {\"reasoning_effort\": \"low\"}. "
+                          "생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다")
+
+    @field_validator("extra_body")
+    @classmethod
+    def _no_reserved_keys(cls, value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        reserved = sorted(set(value or {}) & RESERVED_REQUEST_KEYS)
+        if reserved:
+            raise ValueError(f"extra_body cannot set {', '.join(reserved)} (use generation_config)")
+        return value or None
 
     def public_dict(self) -> Dict[str, str]:
         return {"name": self.name, "url": self.url}
+
+    def provenance_dict(self) -> Dict[str, Any]:
+        """실행 기록용: 결과에 영향을 주는 extra_body까지 (api_key 제외)"""
+        return {**self.public_dict(), **({"extra_body": self.extra_body} if self.extra_body else {})}
 
 
 class Visibility(str, Enum):
@@ -203,6 +227,9 @@ class ColumnResult(BaseModel):
     judge: Optional[JudgeResult] = None
     guideline: Optional[SafetyGuidelineResult] = None
     persona: Optional[PersonaResult] = None
+    generation_meta: Optional[Dict[str, Any]] = Field(
+        None, description="대상 모델 서버가 알려준 finish_reason·completion_tokens·reasoning_tokens. "
+                          "finish_reason=length면 생성 한도에 걸려 답이 잘렸거나 비었다")
     error: Optional[str] = None
 
 
@@ -245,6 +272,11 @@ class EvaluationRequest(BaseModel):
         "skip", description="선택 모듈(Router·안전지침) 실패 시 건너뛰고 계속할지, 중단할지"
     )
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
+    keti_max_tokens: Optional[int] = Field(
+        None, ge=1, le=MAX_GENERATION_TOKENS,
+        description="KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, "
+                    "덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지"
+    )
     max_workers: int = Field(4, ge=1, le=16)
     email: Optional[str] = None
     org: Optional[str] = None

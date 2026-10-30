@@ -255,6 +255,19 @@
             ],
             "title": "Error"
           },
+          "generation_meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "대상 모델 서버가 알려준 finish_reason·completion_tokens·reasoning_tokens. finish_reason=length면 생성 한도에 걸려 답이 잘렸거나 비었다",
+            "title": "Generation Meta"
+          },
           "guideline": {
             "anyOf": [
               {
@@ -869,6 +882,20 @@
             "title": "Keti Level",
             "type": "string"
           },
+          "keti_max_tokens": {
+            "anyOf": [
+              {
+                "maximum": 32768.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, 덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지",
+            "title": "Keti Max Tokens"
+          },
           "limit": {
             "anyOf": [
               {
@@ -1057,7 +1084,8 @@
         "properties": {
           "max_tokens": {
             "default": 512,
-            "maximum": 8192.0,
+            "description": "추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다",
+            "maximum": 32768.0,
             "minimum": 1.0,
             "title": "Max Tokens",
             "type": "integer"
@@ -1455,10 +1483,31 @@
             "description": "선택. 결과·로그에 저장하지 않음",
             "title": "Api Key"
           },
+          "extra_body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 {\"chat_template_kwargs\": {\"enable_thinking\": false}}, {\"reasoning_effort\": \"low\"}. 생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다",
+            "title": "Extra Body"
+          },
           "name": {
             "description": "모델명",
             "title": "Name",
             "type": "string"
+          },
+          "timeout_s": {
+            "default": 120.0,
+            "description": "호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다",
+            "exclusiveMinimum": 0.0,
+            "maximum": 3600.0,
+            "title": "Timeout S",
+            "type": "number"
           },
           "url": {
             "description": "chat completions URL 또는 mock://<name>",
