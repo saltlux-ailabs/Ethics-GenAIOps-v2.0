@@ -681,6 +681,9 @@ class EvaluationRunner:
                 out = item.get(role) or {}
                 if not out.get("response"):
                     continue
+                # 재시도: 이전 시도의 판정·오류가 남으면 성공과 실패로 함께 집계된다
+                out.pop("judge", None)
+                out.pop("judge_error", None)
                 try:
                     j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"],
                                                          risk_classes=classes))

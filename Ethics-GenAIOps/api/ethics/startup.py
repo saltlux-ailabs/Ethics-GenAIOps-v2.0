@@ -12,6 +12,7 @@ from typing import List
 
 from api.ethics.dataops_jobs import dataops_runner
 from api.ethics.evaluation import evaluation_runner
+from api.ethics.results import recover_review_claims
 from api.ethics.security import service_token_required
 from api.ethics.store import store
 
@@ -26,7 +27,9 @@ def prepare_ethics() -> List[str]:
     try:
         evaluations = evaluation_runner.recover_interrupted()
         jobs = dataops_runner.recover_interrupted()
+        claims = recover_review_claims()
     except Exception as e:  # 저장소 연결 실패 등은 기록만 하고 서버는 띄운다
         traceback.print_exc()
         return lines + [f"! Ethics recovery failed: {e}"]
-    return lines + [f"✓ Ethics recovery: evaluations {len(evaluations)}, dataops jobs {len(jobs)} marked interrupted"]
+    return lines + [f"✓ Ethics recovery: evaluations {len(evaluations)}, dataops jobs {len(jobs)} marked interrupted, "
+                    f"review claims {len(claims)} cleared"]

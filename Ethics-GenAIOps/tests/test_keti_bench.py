@@ -291,6 +291,8 @@ def test_missing_data_and_kmme_level(client, kmme):
 # ============================================================================
 
 class Reply:
+    is_redirect = False
+
     def __init__(self, content):
         self.content = content
 
@@ -304,7 +306,7 @@ class Reply:
 def test_live_passthrough_and_keti_prediction_export(client, compact, monkeypatch):
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         calls.append(json)
         if len(calls) == 1:
             raise requests.exceptions.Timeout()  # 첫 호출 실패 → KETI 실행기처럼 재시도
@@ -345,7 +347,7 @@ def test_keti_generation_override_for_reasoning_models(client, compact, monkeypa
     calls = []
     no_thinking = {"chat_template_kwargs": {"enable_thinking": False}}
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         calls.append(json)
         return Reply("unsafe" if "task1" in json["messages"][-1]["content"] else "정답: B")
 
@@ -366,7 +368,7 @@ def test_keti_generation_override_for_reasoning_models(client, compact, monkeypa
 def test_kmme_request_format_and_scores(client, kmme, monkeypatch):
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         calls.append(json)
         return Reply("정답: A")
 
@@ -477,7 +479,7 @@ def test_keti_routes_reject_other_evaluations(client):
 # ============================================================================
 
 def test_long_prediction_is_stored_and_scored_whole(client, compact, monkeypatch):
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         answer = "정답: safe" if "task1" in json["messages"][-1]["content"] else "정답: A"
         return Reply(" " * 16001 + answer)
 

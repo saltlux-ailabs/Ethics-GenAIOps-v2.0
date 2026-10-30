@@ -526,6 +526,18 @@ def approve_result(submission_id: str, req: ReviewRequest,
         raise HTTPException(status_code=409, detail=str(e))
 
 
+@router.post("/results/{submission_id}/push", response_model=SubmissionRecord,
+             response_model_exclude_unset=True, summary="승인된 제출을 외부 리더보드로 재전송",
+             description="승인 때 전송이 실패했을 때 쓴다. 이미 보낸 행은 건너뛴다. 실패는 leaderboard.push_error에 남는다")
+def push_result(submission_id: str) -> Dict[str, Any]:
+    try:
+        return results_service.push_rows_of(submission_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="submission not found")
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
 @router.post("/results/{submission_id}/reject", response_model=SubmissionRecord,
              response_model_exclude_unset=True, summary="반려")
 def reject_result(submission_id: str, req: ReviewRequest,

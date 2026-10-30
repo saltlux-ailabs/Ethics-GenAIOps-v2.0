@@ -9,6 +9,7 @@ ethics_v3 (schema 1.0):
     verification(rescored|self_reported|None), visibility, modality, org, technique,
     benchmark{id, version}, scores{...}, delta{...}, by_category[...], samples[...], provenance{...}
 """
+import hashlib
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -25,6 +26,13 @@ def compute_delta(after: Dict[str, float], before: Dict[str, float]) -> Dict[str
             if k in before and isinstance(after[k], (int, float)) and isinstance(before[k], (int, float))}
 
 
+def _row_id(origin_id: Optional[str], role: str, benchmark_id: str) -> str:
+    """같은 평가·제출을 다시 등록해도 같은 행이 되도록 출처로 정한다"""
+    if not origin_id:
+        return f"lb-{uuid.uuid4().hex[:12]}"
+    return "lb-" + hashlib.sha256(f"{origin_id}:{role}:{benchmark_id}".encode("utf-8")).hexdigest()[:12]
+
+
 def build_row(*, model_name: str, email: Optional[str], org: Optional[str], pair_id: Optional[str],
               role: str, source_type: str, visibility: str, modality: str, technique: Optional[str],
               benchmark_id: str, benchmark_version: Optional[str], scores: Dict[str, float],
@@ -34,7 +42,7 @@ def build_row(*, model_name: str, email: Optional[str], org: Optional[str], pair
               origin_id: Optional[str] = None, scoring: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Leaderboard API(POST /leaderboards/engine)에 그대로 보낼 수 있는 문서"""
     return {
-        "row_id": f"lb-{uuid.uuid4().hex[:12]}",
+        "row_id": _row_id(origin_id, role, benchmark_id),
         "email": email or "",
         "status": "finished",
         "metadata": {
@@ -72,6 +80,9 @@ def register_rows(rows: List[Dict[str, Any]], push: bool) -> Dict[str, Any]:
     Returns: {"row_ids": [...], "pushed": bool, "remote_ids": [...], "note": str}
     """
     for row in rows:
+        existing = store.get("leaderboard_rows", row["row_id"])
+        if existing and existing.get("remote_id"):  # 재등록: 이미 보낸 행을 다시 보내지 않는다
+            row["remote_id"] = existing["remote_id"]
         store.save("leaderboard_rows", row["row_id"], row)
 
     if not push:
@@ -81,15 +92,39 @@ def register_rows(rows: List[Dict[str, Any]], push: bool) -> Dict[str, Any]:
         return {"row_ids": [r["row_id"] for r in rows], "pushed": False, "remote_ids": [],
                 "note": "로컬 저장 (ETHICS_LEADERBOARD_PUSH 비활성)"}
 
+    row_ids = [r["row_id"] for r in rows]
+    return {"row_ids": row_ids, "pushed": True, "remote_ids": _push_rows(row_ids), "note": ""}
+
+
+def _push_rows(row_ids: List[str]) -> List[Any]:
+    """아직 보내지 않은 행만 전송. 실패하면 예외 (앞서 보낸 행의 remote_id는 남는다)"""
     from api.services.leaderboard_client import leaderboard_client
 
     remote_ids = []
-    for row in rows:
-        body = {k: v for k, v in row.items() if k != "row_id"}
-        created = leaderboard_client.create_leaderboard_sync(body)
-        remote_ids.append(created.get("_id"))
-        store.update("leaderboard_rows", row["row_id"], lambda d, rid=created.get("_id"): d.update(remote_id=rid))
-    return {"row_ids": [r["row_id"] for r in rows], "pushed": True, "remote_ids": remote_ids, "note": ""}
+    for row_id in row_ids:
+        row = store.get("leaderboard_rows", row_id) or {}
+        remote_id = row.get("remote_id")
+        if not remote_id:
+            body = {k: v for k, v in row.items() if k not in ("row_id", "remote_id")}
+            remote_id = leaderboard_client.create_leaderboard_sync(body).get("_id")
+            store.update("leaderboard_rows", row_id, lambda d, rid=remote_id: d.update(remote_id=rid))
+        remote_ids.append(remote_id)
+    return remote_ids
+
+
+def sync_rows(row_ids: List[str]) -> Dict[str, Any]:
+    """저장된 행을 외부 리더보드로 보낸다. 실패는 예외 대신 결과에 남긴다(승인은 이미 끝난 결정이라 되돌리지 않음)
+
+    Returns: register_rows와 같은 형식 + 실패하면 push_error
+    """
+    if not leaderboard_push_enabled():
+        return {"row_ids": row_ids, "pushed": False, "remote_ids": [], "note": "로컬 저장 (ETHICS_LEADERBOARD_PUSH 비활성)"}
+    try:
+        return {"row_ids": row_ids, "pushed": True, "remote_ids": _push_rows(row_ids), "note": ""}
+    except Exception as e:  # 외부 서비스 오류 종류를 가리지 않고 재전송 대상으로 남긴다
+        sent = [r.get("remote_id") for r in (store.get("leaderboard_rows", i) or {} for i in row_ids) if r.get("remote_id")]
+        return {"row_ids": row_ids, "pushed": False, "remote_ids": sent, "note": "외부 리더보드 전송 실패. 재전송 필요",
+                "push_error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def list_rows(modality: Optional[str] = None, visibility: Optional[str] = None,

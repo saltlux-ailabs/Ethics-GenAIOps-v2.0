@@ -14,6 +14,8 @@ NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
 
 
 class Reply:
+    is_redirect = False
+
     def __init__(self, content, finish_reason="stop", completion_tokens=None, reasoning_tokens=None):
         self.body = {"choices": [{"message": {"content": content, "reasoning": "생각"},
                                   "finish_reason": finish_reason}]}
@@ -31,7 +33,7 @@ class Reply:
 def capture(monkeypatch, reply):
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         calls.append({"json": json, "timeout": timeout})
         return reply(json) if callable(reply) else reply
 

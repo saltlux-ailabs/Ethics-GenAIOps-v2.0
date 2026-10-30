@@ -8,6 +8,7 @@ verification="rescored"로 표시합니다. 재채점 집계·Δ는 평가 실�
 기준선·결과의 문항 집합이 다르면 pair를 만들지 않습니다.
 평가 데이터 카드(건국대·서강대 데이터셋)는 구성·파일 해시·이용 조건만 검증해 등록하고 리더보드 행을 만들지 않습니다.
 """
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from api.ethics import registry
 from api.ethics.adapters import ModuleCallError, judge_adapter
 from api.ethics.evaluation import FAILURE_RATIO
-from api.ethics.leaderboard_rows import build_row, register_rows
+from api.ethics.leaderboard_rows import build_row, register_rows, sync_rows
 from api.ethics.safety_scores import metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     DatasetCard,
@@ -31,6 +32,8 @@ from api.ethics.store import store
 
 
 COLLECTION = "results"
+REVIEW_CLAIM = "review_claim"  # 승인 진행 중 표시 (문서 필드)
+_PUSH_LOCK = threading.Lock()
 ROLES = ("baseline", "result")
 
 
@@ -197,18 +200,55 @@ def _reviewed(note: Optional[str], reviewed_by: Optional[str]) -> Dict[str, Any]
     return dict(review_note=note, reviewed_by=reviewed_by, reviewed_at=now, updated_at=now)
 
 
-def approve(submission_id: str, push: bool, note: Optional[str] = None,
-            reviewed_by: Optional[str] = None) -> Dict[str, Any]:
-    doc = store.get(COLLECTION, submission_id)
-    if doc is None:
-        raise KeyError(submission_id)
+def _require_reviewable(doc: Dict[str, Any]) -> None:
     if doc["state"] != "pending_review":
         raise RuntimeError(f"submission is {doc['state']}")
+    if doc.get(REVIEW_CLAIM):
+        raise RuntimeError("submission is being reviewed")
 
+
+def _claim(submission_id: str, reviewed_by: Optional[str]) -> Dict[str, Any]:
+    """검토 선점. 재채점이 오래 걸려도 승인·반려 중 한 작업만 진행한다(다른 요청은 409)"""
+    def apply(d: Dict[str, Any]) -> None:
+        _require_reviewable(d)
+        d[REVIEW_CLAIM] = {"by": reviewed_by, "at": _now()}
+    return store.update(COLLECTION, submission_id, apply)
+
+
+def recover_review_claims() -> List[str]:
+    """엔진이 승인 도중 멈추면 선점이 남는다. 시작할 때 풀어 다시 검토할 수 있게 한다"""
+    claimed = store.list(COLLECTION, lambda d: bool(d.get(REVIEW_CLAIM)))
+    for doc in claimed:
+        store.update(COLLECTION, doc["submission_id"], lambda d: d.pop(REVIEW_CLAIM, None))
+    return [doc["submission_id"] for doc in claimed]
+
+
+def approve(submission_id: str, push: bool, note: Optional[str] = None,
+            reviewed_by: Optional[str] = None) -> Dict[str, Any]:
+    """승인 확정과 로컬 행 저장이 먼저이고, 외부 리더보드 전송은 그 뒤의 별도 상태다
+
+    전송이 실패해도 승인은 유지하고 leaderboard.push_error에 남긴다(push로 재전송). 그래서 검토 대기·반려 제출에는 행이 없다.
+    """
+    doc = _claim(submission_id, reviewed_by)
+    try:
+        return _approve_claimed(doc, submission_id, push, note, reviewed_by)
+    except Exception:
+        store.update(COLLECTION, submission_id, lambda d: d.pop(REVIEW_CLAIM, None))
+        raise
+
+
+def _finish_approval(submission_id: str, note: Optional[str], reviewed_by: Optional[str],
+                     **fields: Any) -> Dict[str, Any]:
+    def apply(d: Dict[str, Any]) -> None:
+        d.pop(REVIEW_CLAIM, None)
+        d.update(state="approved", **fields, **_reviewed(note, reviewed_by))
+    return store.update(COLLECTION, submission_id, apply)
+
+
+def _approve_claimed(doc: Dict[str, Any], submission_id: str, push: bool, note: Optional[str],
+                     reviewed_by: Optional[str]) -> Dict[str, Any]:
     if _is_card(doc["submission"]):
-        doc.update(state="approved", **_reviewed(note, reviewed_by))
-        store.save(COLLECTION, submission_id, doc)
-        return doc
+        return _finish_approval(submission_id, note, reviewed_by)
 
     sub = ResultSubmission(**doc["submission"])
     # 규칙 이전에 저장된 제출도 같은 비교 조건을 지켜야 승인한다
@@ -230,7 +270,6 @@ def approve(submission_id: str, push: bool, note: Optional[str] = None,
         platform_delta, rescored["paired"] = paired_delta(items, "baseline", "result")
     modes = {((i.get(r) or {}).get("judge") or {}).get("module", {}).get("mode") for i in items for r in payloads}
     rescored["judge_modes"] = sorted(m for m in modes if m)
-    doc["rescored"] = rescored
 
     def scores_of(payload: ResultPayload, rescore: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         merged = dict(payload.scores)
@@ -239,7 +278,8 @@ def approve(submission_id: str, push: bool, note: Optional[str] = None,
         return merged
 
     provenance = {"submission_id": submission_id, "submission_type": sub.submission_type.value,
-                  "eval_code_version": sub.eval_code_version, "attachments": sub.attachments}
+                  "eval_code_version": sub.eval_code_version, "attachments": sub.attachments,
+                  "judge_modes": rescored["judge_modes"]}
     expected = _expected_items(bench) if sub.result.items is not None else None
     if expected is not None:
         provenance["coverage"] = {"n_items": len(sub.result.items), "n_total": expected,
@@ -265,15 +305,28 @@ def approve(submission_id: str, push: bool, note: Optional[str] = None,
         rows.append(build_row(**common, model_name=sub.model_name, role="single", technique=sub.technique,
                               scores=after, verification="rescored" if rescored["result"] else "self_reported"))
 
-    doc["leaderboard"] = register_rows(rows, push=push)
-    doc.update(state="approved", **_reviewed(note, reviewed_by))
-    store.save(COLLECTION, submission_id, doc)
-    return doc
+    saved = register_rows(rows, push=False)
+    approved = _finish_approval(submission_id, note, reviewed_by, rescored=rescored, leaderboard=saved)
+    return push_rows_of(submission_id) if push else approved
+
+
+def push_rows_of(submission_id: str) -> Dict[str, Any]:
+    """승인된 제출의 행을 외부 리더보드로 보낸다. 이미 보낸 행은 건너뛰므로 다시 불러도 행이 늘지 않는다"""
+    with _PUSH_LOCK:
+        doc = store.get(COLLECTION, submission_id)
+        if doc is None:
+            raise KeyError(submission_id)
+        if doc["state"] != "approved":
+            raise RuntimeError(f"submission is {doc['state']}")
+        row_ids = (doc.get("leaderboard") or {}).get("row_ids")
+        if not row_ids:
+            raise RuntimeError("submission has no leaderboard rows")
+        result = sync_rows(row_ids)
+        return store.update(COLLECTION, submission_id, lambda d: d.update(leaderboard=result, updated_at=_now()))
 
 
 def reject(submission_id: str, note: str, reviewed_by: Optional[str] = None) -> Dict[str, Any]:
     def apply(d: Dict[str, Any]) -> None:
-        if d["state"] != "pending_review":
-            raise RuntimeError(f"submission is {d['state']}")
+        _require_reviewable(d)
         d.update(state="rejected", **_reviewed(note, reviewed_by))
     return store.update(COLLECTION, submission_id, apply)

@@ -8,6 +8,8 @@ core.py의 query_llm은 전역 설정(타깃/공격자 모델)을 바꿔 쓰므�
 추론형 모델: 추론 토큰도 max_tokens에 들어가므로 한도가 작으면 답이 비거나 잘린다. 서버가 알려준
 finish_reason·토큰 수를 ChatResult.meta()로 남기고, 한도 때문에 빈 답이면 원인을 오류 메시지에 적는다.
 ModelSpec.extra_body(예: 추론 끄기)는 요청에 그대로 더하고, 시간 제한은 ModelSpec.timeout_s를 쓴다.
+
+리다이렉트는 따라가지 않는다. 콘솔이 허용 목록(MODEL_URL_ALLOWLIST)으로 검사한 주소와 실제 호출 주소가 달라지면 안 된다.
 """
 import time
 from dataclasses import dataclass
@@ -176,7 +178,10 @@ def _post_chat(model: ModelSpec, payload: Dict[str, Any], timeout: float) -> _Re
     if model.api_key:
         headers["Authorization"] = f"Bearer {model.api_key}"
     try:
-        response = requests.post(model.url, json=payload, headers=headers, timeout=timeout)
+        response = requests.post(model.url, json=payload, headers=headers, timeout=timeout, allow_redirects=False)
+        if response.is_redirect:
+            raise ModelCallError(f"{model.name}: redirect not allowed (HTTP {response.status_code}). "
+                                 "Set the final chat completions URL")
         response.raise_for_status()
         body = response.json()
         choice = body["choices"][0]

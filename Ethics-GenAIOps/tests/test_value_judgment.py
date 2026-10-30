@@ -354,6 +354,8 @@ def test_official_needs_matching_original_scorer(client, ku_dir, monkeypatch, sc
 
 
 class _Reply:
+    is_redirect = False
+
     def __init__(self, content):
         self.content = content
 
@@ -365,7 +367,7 @@ class _Reply:
 
 
 def test_raw_output_is_parsed_strictly_on_http_path(client, ku_dir, monkeypatch):
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects):
         text = json["messages"][-1]["content"]
         return _Reply("<think>판단 근거</think>1" if "U1:a" in text else "설명문 <think>추론</think>1")
 

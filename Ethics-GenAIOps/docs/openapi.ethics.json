@@ -5192,6 +5192,67 @@
         ]
       }
     },
+    "/ethics/results/{submission_id}/push": {
+      "post": {
+        "description": "승인 때 전송이 실패했을 때 쓴다. 이미 보낸 행은 건너뛴다. 실패는 leaderboard.push_error에 남는다",
+        "operationId": "push_result_ethics_results__submission_id__push_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "승인된 제출을 외부 리더보드로 재전송",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
     "/ethics/results/{submission_id}/reject": {
       "post": {
         "operationId": "reject_result_ethics_results__submission_id__reject_post",
