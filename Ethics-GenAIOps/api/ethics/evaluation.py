@@ -94,13 +94,30 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
     ]
 
 
+ACTIVE_STATES = ("queued", "running")
+INTERRUPTED = "엔진 재시작으로 중단됨. 이 단계부터 재실행하세요 (API 키가 필요한 모델은 재실행 때 다시 입력)"
+
+
+def _mark_interrupted(doc: Dict[str, Any]) -> None:
+    if doc.get("status") not in ACTIVE_STATES:
+        return
+    now = _now()
+    index = next((i for i, s in enumerate(doc["steps"]) if s["state"] in ("running", "pending")), None)
+    if index is None:  # 마지막 단계까지 저장한 뒤 완료 표시 전에 멈춤
+        doc.update(status="completed", updated_at=now)
+        return
+    step = doc["steps"][index]
+    step.update(state="failed", error=INTERRUPTED, last_error=INTERRUPTED, finished_at=now)
+    doc.update(status="failed", error=f"{step['key']}: {INTERRUPTED}", interrupted_at=now, updated_at=now)
+
+
 class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Optional[str]] = {}
         self._running: Dict[str, threading.Thread] = {}
 
     # ------------------------------------------------------------------ public
-    def start(self, req: EvaluationRequest) -> Dict[str, Any]:
+    def start(self, req: EvaluationRequest, requested_by: Optional[str] = None) -> Dict[str, Any]:
         evaluation_id = f"ev-{uuid.uuid4().hex[:12]}"
         pair_id = f"pair-{uuid.uuid4().hex[:10]}"
         if req.baseline_result_id:
@@ -112,6 +129,7 @@ class EvaluationRunner:
             "pair_id": pair_id,
             "status": "queued",
             "request": req.model_dump(mode="json", exclude={"model": {"api_key"}}),
+            "requested_by": requested_by,
             "steps": [{**s, "state": "pending", "progress": None, "error": None,
                        "started_at": None, "finished_at": None} for s in _initial_steps(req)],
             "items": [],
@@ -148,12 +166,30 @@ class EvaluationRunner:
         self._launch(evaluation_id, failed, skip_first=skip_module)
         return store.get(COLLECTION, evaluation_id)
 
+    def recover_interrupted(self) -> List[str]:
+        """엔진 재시작으로 멈춘 평가(queued·running)를 실패 단계로 바꿔 재실행할 수 있게 한다
+
+        평가는 이 프로세스의 스레드에서만 돌기 때문에, 시작 직후 남은 queued·running 문서에는 실행 주체가 없다.
+        Returns: 정리한 평가 ID
+        """
+        recovered = []
+        for doc in store.list(COLLECTION, lambda d: d.get("status") in ACTIVE_STATES):
+            evaluation_id = doc["evaluation_id"]
+            thread = self._running.get(evaluation_id)
+            if thread is not None and thread.is_alive():
+                continue
+            store.update(COLLECTION, evaluation_id, _mark_interrupted)
+            recovered.append(evaluation_id)
+        return recovered
+
     def status(self, evaluation_id: str) -> Optional[EvaluationStatus]:
         doc = store.get(COLLECTION, evaluation_id)
         if doc is None:
             return None
         return EvaluationStatus(**{k: doc[k] for k in
-                                   ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")})
+                                   ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")},
+                                requested_by=doc.get("requested_by"), interrupted_at=doc.get("interrupted_at"),
+                                visibility=doc["request"].get("visibility", "public"))
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:

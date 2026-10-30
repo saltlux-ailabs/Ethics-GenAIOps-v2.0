@@ -35,6 +35,11 @@ async def lifespan(app: FastAPI):
     resource_path.mkdir(parents=True, exist_ok=True)
     print(f"✓ Sessions directory ready: {resource_path.absolute()}")
 
+    # 3차년도 /ethics: 재시작으로 실행 주체가 없어진 평가·DataOps job 정리
+    from api.ethics.startup import prepare_ethics
+    for line in prepare_ethics():
+        print(line)
+
     print("✓ API Server ready")
     print("=" * 60)
 

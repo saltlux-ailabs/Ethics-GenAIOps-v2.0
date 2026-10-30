@@ -6,6 +6,16 @@
 
 2차년도 기능(`/sessions`, `/benchmark`, `/full-evaluation`)은 변경하지 않았습니다. 3차년도 기능은 `/ethics` 아래에 추가했습니다.
 
+**상태 구분.** 이 문서의 기능은 아래 셋 중 하나입니다. 화면·보고서에서 섞어 쓰지 않습니다.
+
+| 상태 | 뜻 | 예 |
+|---|---|---|
+| 연동 로직 | 이 저장소에 구현돼 테스트로 확인됨. 기관 모듈은 mock일 수 있음 | `/ethics` API, adapter, 채점기 |
+| 화면 시뮬레이션 | 클릭형 프로토타입(단일 HTML)에서만 동작. 서버를 부르지 않음 | 프로토타입의 값·진행 상태 |
+| 미연결 | 기관 산출물이나 규격을 받지 않음 | 서울대 가이드라인 v3.0, 솔트룩스 WP2·WP3-5, 서강대 셋 |
+
+**결과 승인의 의미.** ETH-07의 승인(`POST /ethics/results/{id}/approve`)은 리더보드 **게시 승인**입니다. 서울대 WP1의 다학제 전문가 검증이 아닙니다.
+
 ## 1. 화면 ↔ API
 
 | 화면 | 기능 | API |
@@ -351,6 +361,26 @@ uvicorn main_api:app --port 8000   # Swagger: /docs → "Ethics v3" 태그
 ```
 
 테스트는 모든 모듈을 mock으로, 대상 모델을 `mock://` endpoint로 두어 네트워크 없이 실행합니다. KETI 판단 과업은 KETI 패키지와 같은 구조의 합성 패키지로 파서·산식·호출 형식·KMME 메시지 구성·공식 채점기 대조 흐름을 검사합니다(실제 KETI 데이터 미사용). KoEVD live 연동은 서버 응답 형식을 흉내 낸 가짜 응답으로 계약만 검사합니다(실제 분류기 추론은 GPU 서버 필요). 다이퀘스트 DataOps live 연동은 Swagger 초안의 예시 응답을 돌려주는 가짜 서버로 접수·상태·결과·오류 처리를 검사하고, mock 응답이 Swagger 스키마를 지키는지도 확인합니다.
+
+### 7.1 저장소·서비스 인증·API 스키마 (2026-10-30)
+
+화면(React)과 Node.js 서버를 붙이기 전에 엔진 쪽 기반을 갖췄습니다.
+
+| 항목 | 내용 | 환경변수 |
+|---|---|---|
+| 저장소 | `/ethics` 문서(evaluations·results·dataops·leaderboard_rows·playground)를 JSON 파일 또는 MongoDB에 저장. MongoDB는 문서마다 `{_id, _rev, doc}`로 두고, 15MB를 넘거나 필드 이름에 `.`·`$`가 있으면 gzip JSON(`doc_gz`)으로 저장. `update`는 `_rev`로 겹친 쓰기를 감지해 다시 적용. 업로드 이미지는 두 경우 모두 로컬 폴더 | `ETHICS_STORE`(json·mongo), `ETHICS_MONGODB_URI`(없으면 `MONGODB_URI`), `ETHICS_MONGODB_DB`(기본 ethics_genaiops), `ETHICS_MONGODB_PREFIX`(기본 ethics_v3_) |
+| 재시작 처리 | 평가·DataOps job은 엔진 프로세스의 스레드에서 돈다. 시작할 때 queued·running으로 남은 문서를 정리한다. 평가는 멈춘 단계를 failed로 바꿔 `POST …/retry`로 그 단계부터 다시 실행하고, DataOps는 job을 failed로 바꿔 `POST …/retry`로 미처리 항목을 다시 접수한다. 둘 다 `interrupted_at`을 남긴다. 엔진은 작업자 프로세스 1개로 실행한다 | `ETHICS_RECOVER_ON_START`(기본 true) |
+| 서비스 인증 | `/ethics`는 `X-Ethics-Service-Token`이 `ETHICS_SERVICE_TOKEN`과 같아야 한다(401). 값이 없으면 검사하지 않는다(개발용, 시작 로그에 경고). 2차 API는 영향 없음 | `ETHICS_SERVICE_TOKEN` |
+| 요청자 기록 | Node.js가 확인한 사용자 ID를 `X-Ethics-Actor`로 넘기면 평가 `requested_by`, DataOps job `requested_by`, Playground `requested_by`, 제출 `submitted_by`, 승인·반려 `reviewed_by`·`reviewed_at`으로 남긴다. 목록 필터: `GET /ethics/evaluations?requested_by=`, `GET /ethics/results?submitted_by=`. 엔진은 권한을 판단하지 않는다(Node.js 담당) | — |
+| API 스키마 | `docs/openapi.ethics.json`에 `/ethics` 경로와 참조 스키마만 고정. API를 바꾸면 `python scripts/export_openapi.py`로 다시 만들고, `tests/test_openapi.py`가 차이를 잡는다. 응답 모델은 윗단 필드만 선언하고 나머지 필드는 그대로 내보낸다(`extra="allow"`, 미설정 기본값은 응답에 넣지 않음) | — |
+
+응답 모델이 아직 없는 경로(`raw`, 건국대 `users`·`items`·`samples`·`sample-candidates`, KETI `keti-items`, DataOps `validate`·`result`·`cancel`)는 해당 화면을 만들 때 선언합니다. JSONL·CSV 내려받기(`predictions`, `keti-predictions`, `export`)는 파일 응답입니다.
+
+```bash
+pytest tests/                     # JSON 저장소
+pytest tests/ --store=mongo-fake  # 같은 테스트를 MongoDB 저장소(메모리 가짜 서버, BSON 왕복)로
+python scripts/export_openapi.py --check
+```
 
 ## 8. 오프라인 미팅에서 확정할 사항
 

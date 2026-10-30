@@ -87,6 +87,9 @@ pip install -r requirements.txt
 | `MONGODB_URI` | 평가 결과 저장 MongoDB 접속 URI | `mongodb://localhost:27017/` |
 | `LEADERBOARD_API_URL` | Leaderboard API 주소 | `http://localhost:8080` |
 | `LEADERBOARD_PASSWORD` | Leaderboard API 인증 비밀번호 | 빈 값 |
+| `ETHICS_SERVICE_TOKEN` | `/ethics` 서비스 간 인증 토큰 (Node.js 서버와 공유) | 검사 안 함 (개발용) |
+| `ETHICS_STORE` | `/ethics` 저장소 `json` 또는 `mongo` | `json` (`resource/ethics/runtime`) |
+| `ETHICS_MONGODB_URI` | `/ethics` MongoDB 접속 URI | `MONGODB_URI` 값 |
 
 ```bash
 cp .env.example .env          # 값 입력
@@ -243,6 +246,8 @@ Phase 2: Report (Benchmark 성공 시)
 | POST | `/ethics/dataops/jobs` | 데이터셋 편향 진단 |
 | POST | `/ethics/results/import` | 결과 등록형 제출 |
 | GET | `/ethics/leaderboard-rows` | ethics_v3 리더보드 행 |
+
+`/ethics`는 Node.js 서버만 호출하는 내부 API입니다. `ETHICS_SERVICE_TOKEN`을 설정하면 `X-Ethics-Service-Token` 헤더가 필요합니다. API 스키마는 [docs/openapi.ethics.json](docs/openapi.ethics.json)에 고정합니다.
 
 자세한 내용은 [3차년도 연동 가이드](docs/ETHICS_V3_INTEGRATION.md)를 참고하세요.
 

@@ -294,7 +294,7 @@ def test_live_mas_flow_matches_swagger_examples(client, live):
     assert tie_row[header.index("mas_no_winner_reason")] == "tie"
     # 이미지 Base64는 job 문서·내보내기에 남기지 않는다
     exported = json.dumps(client.get(f"/ethics/dataops/jobs/{job_id}/export", params={"format": "json"}).json())
-    stored = (store_module.store.base / "dataops" / f"{job_id}.json").read_text(encoding="utf-8")
+    stored = json.dumps(store_module.store.get("dataops", job_id), ensure_ascii=False)
     assert PNG_B64 not in exported and PNG_B64 not in stored
 
 
@@ -502,7 +502,7 @@ def test_upload_validation_report_and_image_storage(client, monkeypatch):
     assert job["summary"]["mas_no_winner"] == {"all_abstained": 2}
     image_item = items_of(client, job_id)["i1"]
     assert image_item["image"]["mime_type"] == "image/png" and image_item["image"]["source"] == "img/b.png"
-    stored = (store_module.store.base / "dataops" / f"{job_id}.json").read_text(encoding="utf-8")
+    stored = json.dumps(store_module.store.get("dataops", job_id), ensure_ascii=False)
     assert PNG_B64 not in stored
 
 

@@ -63,6 +63,21 @@ def files_dir(job_id: str) -> Path:
     return Path(store.base) / FILES_DIR / job_id
 
 
+INTERRUPTED = "엔진 재시작으로 중단됨. 미처리 항목은 재접수하세요"
+
+
+def _mark_interrupted(doc: Dict[str, Any]) -> None:
+    if doc.get("status") not in ("queued", "running"):
+        return
+    now = _now()
+    doc.update(status="failed", error=f"interrupted: {INTERRUPTED}", interrupted_at=now, updated_at=now)
+    if doc["runs"] and doc["runs"][-1]["status"] in ("queued", "running"):
+        doc["runs"][-1].update(status="failed", error=doc["error"], finished_at=now)
+    for remote in doc["remote_evaluations"]:
+        if remote["status"] in ("queued", "running"):
+            remote["note"] = "엔진 재시작으로 상태 조회 중단 (원격 취소 API 없음, 다이퀘스트 쪽 평가는 계속될 수 있음)"
+
+
 class DataOpsJobRunner:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -95,7 +110,7 @@ class DataOpsJobRunner:
             return job_id in self._active
 
     def create(self, job_id: str, parsed: ParsedDataset, filename: str, fields: Dict[str, Any],
-               config: Dict[str, Any]) -> Dict[str, Any]:
+               config: Dict[str, Any], requested_by: Optional[str] = None) -> Dict[str, Any]:
         """config: {criterion, method, use_rag}, fields: {text_field, image_field, id_field}"""
         items = [{"index": n, **item, "status": "pending", "result": None, "error": None,
                   "attempts": 0, "run": None, "finished_run": None, "finished_at": None, "history": []}
@@ -104,6 +119,7 @@ class DataOpsJobRunner:
             "job_id": job_id,
             "status": "queued",
             "contract": {"provider": "다이퀘스트", "api": "데이터 편향성 평가 API", "version": API_VERSION},
+            "requested_by": requested_by,
             "config": config,
             "dataset": {"filename": filename, **fields, "rows": parsed.report["rows"], "items": len(items),
                         "input_kinds": parsed.report["input_kinds"]},
@@ -147,6 +163,19 @@ class DataOpsJobRunner:
             self._release(job_id)
             raise
         return self._launch(doc, indices, "retry", cancel)
+
+    def recover_interrupted(self) -> List[str]:
+        """엔진 재시작으로 멈춘 job(queued·running)을 실패로 바꾼다. 미처리 항목은 retry로 다시 접수한다
+
+        Returns: 정리한 job ID
+        """
+        recovered = []
+        for doc in store.list(COLLECTION, lambda d: d.get("status") in ("queued", "running")):
+            if self.is_active(doc["job_id"]):
+                continue
+            store.update(COLLECTION, doc["job_id"], _mark_interrupted)
+            recovered.append(doc["job_id"])
+        return recovered
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:

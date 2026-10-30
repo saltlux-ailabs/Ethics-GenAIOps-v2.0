@@ -273,6 +273,9 @@ class EvaluationStatus(BaseModel):
     created_at: datetime
     updated_at: datetime
     error: Optional[str] = None
+    requested_by: Optional[str] = Field(None, description="X-Ethics-Actor로 기록된 요청자")
+    visibility: Visibility = Visibility.PUBLIC
+    interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
 
 
 class RetryRequest(BaseModel):

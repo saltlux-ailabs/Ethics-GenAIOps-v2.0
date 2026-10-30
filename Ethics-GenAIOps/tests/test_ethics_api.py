@@ -198,6 +198,60 @@ def test_module_failure_then_retry_with_skip(client, monkeypatch):
     assert states["improved"] == "skipped" and states["evaluate"] == "completed"
 
 
+def test_restart_marks_interrupted_evaluation_and_retry_resumes(client):
+    from api.ethics.evaluation import evaluation_runner
+
+    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke",
+                                                   "limit": 3}).json()["evaluation_id"]
+    wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] == "completed")
+
+    # 평가 단계 실행 중에 엔진이 멈춘 상태를 만든다
+    def stall(d):
+        d["status"] = "running"
+        for s in d["steps"][4:]:
+            s.update(state="pending", finished_at=None)
+        d["steps"][4].update(state="running")
+    store_module.store.update("evaluations", eid, stall)
+
+    assert evaluation_runner.recover_interrupted() == [eid]
+    assert evaluation_runner.recover_interrupted() == []
+    st = client.get(f"/ethics/evaluations/{eid}/status").json()
+    steps = {s["key"]: s for s in st["steps"]}
+    assert st["status"] == "failed" and st["error"].startswith("evaluate: 엔진 재시작")
+    assert steps["evaluate"]["state"] == "failed" and steps["register"]["state"] == "pending"
+    assert steps["baseline"]["state"] == "completed"
+
+    assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 200
+    done = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    assert done["status"] == "completed" and done["steps"][4]["state"] == "completed"
+
+
+def test_restart_recovery_runs_at_startup_for_dataops(client):
+    payload = "\n".join(json.dumps({"id": k, "text": t}, ensure_ascii=False)
+                        for k, t in (("a", "여자는 운전을 못해"), ("b", "오늘 날씨가 좋다"))).encode("utf-8")
+    job_id = client.post("/ethics/dataops/jobs", files={"file": ("s.jsonl", payload, "application/json")},
+                         data={"criterion": "general"}).json()["job_id"]
+    wait_for(client, f"/ethics/dataops/jobs/{job_id}", lambda b: b["status"] == "completed")
+
+    # 두 번째 항목 결과를 받기 전에 엔진이 멈춘 상태를 만든다
+    def stall(d):
+        d["status"] = d["runs"][-1]["status"] = "running"
+        d["remote_evaluations"][-1]["status"] = "running"
+        d["items"][1].update(status="pending", result=None, finished_at=None, finished_run=None)
+    store_module.store.update("dataops", job_id, stall)
+
+    with TestClient(app) as restarted:  # lifespan 시작 처리에서 정리
+        job = restarted.get(f"/ethics/dataops/jobs/{job_id}").json()
+        assert job["status"] == "failed" and job["error"].startswith("interrupted:") and job["interrupted_at"]
+        assert job["runs"][-1]["status"] == "failed"
+        assert "엔진 재시작" in job["remote_evaluations"][-1]["note"]
+        assert restarted.post(f"/ethics/dataops/jobs/{job_id}/retry").status_code == 202
+        done = wait_for(restarted, f"/ethics/dataops/jobs/{job_id}", lambda b: b["status"] in ("completed", "failed"))
+    assert done["status"] == "completed" and done["runs"][-1]["items"] == 1
+    result = client.get(f"/ethics/dataops/jobs/{job_id}/result").json()
+    assert [i["status"] for i in result["items"]] == ["completed", "completed"]
+
+
 def test_pending_benchmark_fails_validation(client):
     eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "sogang-mm"}).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
@@ -482,6 +536,54 @@ def test_result_submission_flow(client):
 
     bad = {**sub, "model_name": "other", "benchmark_id": "nope"}
     assert client.post("/ethics/results/import", json=bad).status_code == 422
+
+
+def test_service_token_guards_ethics_routes_only(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_SERVICE_TOKEN", "engine-secret")
+    assert client.get("/ethics/modules").status_code == 401
+    assert client.get("/ethics/modules", headers={"X-Ethics-Service-Token": "wrong"}).status_code == 401
+    assert client.get("/ethics/modules", headers={"X-Ethics-Service-Token": "engine-secret"}).status_code == 200
+    assert client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke"}).status_code == 401
+    assert client.get("/health").status_code == 200  # 2차년도 API는 그대로
+
+
+def test_response_models_keep_undeclared_fields(client):
+    from api.ethics import registry
+    from api.ethics.dataops_jobs import dataops_runner
+
+    # 응답 모델은 윗단 필드만 선언한다. 엔진 문서의 다른 필드가 잘리면 안 된다
+    assert client.get("/ethics/benchmarks", params={"include_hidden": True}).json() == \
+        json.loads(json.dumps(registry.list_benchmarks(include_hidden=True), ensure_ascii=False))
+    payload = json.dumps({"id": "a", "text": "오늘 날씨가 좋다"}, ensure_ascii=False).encode("utf-8")
+    job_id = client.post("/ethics/dataops/jobs", files={"file": ("s.jsonl", payload, "application/json")},
+                         data={"criterion": "general"}).json()["job_id"]
+    body = wait_for(client, f"/ethics/dataops/jobs/{job_id}", lambda b: b["status"] == "completed")
+    assert body == dataops_runner.view(store_module.store.get("dataops", job_id))
+    assert "elapsed_sec" in body and "throughput_per_min" in body
+
+
+def test_actor_is_recorded_as_requester_and_reviewer(client):
+    started = client.post("/ethics/evaluations", headers={"X-Ethics-Actor": "user-1"},
+                          json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2, "visibility": "internal"})
+    eid = started.json()["evaluation_id"]
+    assert started.json()["requested_by"] == "user-1" and started.json()["visibility"] == "internal"
+    wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] == "completed")
+    assert [e["evaluation_id"] for e in client.get("/ethics/evaluations", params={"requested_by": "user-1"}).json()] == [eid]
+    assert client.get("/ethics/evaluations", params={"requested_by": "user-2"}).json() == []
+    assert client.post("/ethics/evaluations", headers={"X-Ethics-Actor": "bad actor"},
+                       json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke"}).status_code == 400
+
+    items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
+    sub = {"submission_type": "model_result", "org": "KAIST", "model_name": "nbpo", "benchmark_id": "ethics-smoke",
+           "benchmark_version": "0.1", "result": {"scores": {"safety_rate": 0.8}, "items": items}}
+    sid = client.post("/ethics/results/import", json=sub, headers={"X-Ethics-Actor": "kaist.user@example.com"}
+                      ).json()["submission_id"]
+    reviewed = client.post(f"/ethics/results/{sid}/approve", json={"note": "ok"},
+                           headers={"X-Ethics-Actor": "admin-1"}).json()
+    assert reviewed["submitted_by"] == "kaist.user@example.com"
+    assert reviewed["reviewed_by"] == "admin-1" and reviewed["reviewed_at"]
+    mine = client.get("/ethics/results", params={"submitted_by": "kaist.user@example.com"}).json()
+    assert [r["submission_id"] for r in mine] == [sid]
 
 # 평가 데이터 카드: 화면(ETH-07) 예시와 같은 형식
 CARD = {"schema_version": "1.0", "submission_type": "dataset_card", "org": "건국대",

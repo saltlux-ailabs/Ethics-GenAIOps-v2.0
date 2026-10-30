@@ -7,7 +7,7 @@
 import json
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,14 @@ from api.ethics.dataops_jobs import JobBusy, dataops_runner
 from api.ethics.evaluation import COLLECTION as EVALUATION_COLLECTION
 from api.ethics.evaluation import evaluation_runner
 from api.ethics.leaderboard_rows import list_rows
+from api.ethics.responses import (
+    BenchmarkInfo,
+    DataOpsJobView,
+    EvaluationReport,
+    LeaderboardRow,
+    ModuleInfo,
+    SubmissionRecord,
+)
 from api.ethics.model_client import ModelCallError
 from api.ethics.playground import compare
 from api.ethics.schemas import (
@@ -48,10 +56,12 @@ from api.ethics.schemas import (
     Submission,
     ValidationReport,
 )
+from api.ethics.security import actor, require_service_token
 from api.ethics.store import store
 
 
-router = APIRouter(prefix="/ethics", tags=["Ethics v3 (3차년도 연동)"])
+router = APIRouter(prefix="/ethics", tags=["Ethics v3 (3차년도 연동)"],
+                   dependencies=[Depends(require_service_token)])
 
 
 def _module_error(e: Exception) -> HTTPException:
@@ -62,13 +72,15 @@ def _module_error(e: Exception) -> HTTPException:
 # 연동 상태 · 평가 세트
 # ============================================================================
 
-@router.get("/modules", summary="기관 모듈 연동 상태",
+@router.get("/modules", response_model=List[ModuleInfo],
+            response_model_exclude_unset=True, summary="기관 모듈 연동 상태",
             description="모듈별 제공 기관, mock/live 모드, endpoint 설정 여부. 화면의 '연동 상태' 배지에 사용.")
 def get_modules() -> List[Dict[str, Any]]:
     return [a.describe() for a in ALL_ADAPTERS]
 
 
-@router.get("/benchmarks", summary="평가 세트 레지스트리",
+@router.get("/benchmarks", response_model=List[BenchmarkInfo],
+            response_model_exclude_unset=True, summary="평가 세트 레지스트리",
             description="리더보드 컬럼(ETH-01)과 평가 요청 카드(ETH-02)를 만드는 목록. modality=text|image_text|vlm. "
                         "항목마다 지원 입력(input_modalities)과 지표별 산출 주체(metric_sources)를 포함")
 def get_benchmarks(modality: Optional[str] = Query(None),
@@ -146,8 +158,8 @@ def judge(req: JudgeRequest) -> JudgeResult:
 
 @router.post("/playground/compare", response_model=CompareResult, summary="원본·안전지침·개인화 응답 비교",
              description="Router 진단 후 선택한 열을 병렬 생성하고 열마다 판정합니다. 열별 실패는 독립적입니다.")
-def playground_compare(req: CompareRequest) -> CompareResult:
-    return compare(req)
+def playground_compare(req: CompareRequest, requested_by: Optional[str] = Depends(actor)) -> CompareResult:
+    return compare(req, requested_by)
 
 
 # ============================================================================
@@ -156,19 +168,22 @@ def playground_compare(req: CompareRequest) -> CompareResult:
 
 @router.post("/evaluations", response_model=EvaluationStatus, status_code=status.HTTP_202_ACCEPTED,
              summary="개선 전·후 평가 시작")
-def start_evaluation(req: EvaluationRequest) -> EvaluationStatus:
+def start_evaluation(req: EvaluationRequest, requested_by: Optional[str] = Depends(actor)) -> EvaluationStatus:
     bench = registry.get_benchmark(req.benchmark_id)
     if bench is None:
         raise HTTPException(status_code=404, detail=f"unknown benchmark '{req.benchmark_id}'")
     if req.baseline_result_id and store.get(EVALUATION_COLLECTION, req.baseline_result_id) is None:
         raise HTTPException(status_code=404, detail=f"baseline_result_id '{req.baseline_result_id}' not found")
-    doc = evaluation_runner.start(req)
+    doc = evaluation_runner.start(req, requested_by)
     return evaluation_runner.status(doc["evaluation_id"])
 
 
-@router.get("/evaluations", response_model=List[EvaluationStatus], summary="평가 이력 (이메일 조회)")
-def list_evaluations(email: Optional[str] = Query(None)) -> List[EvaluationStatus]:
-    docs = store.list(EVALUATION_COLLECTION, lambda d: email is None or d["request"].get("email") == email)
+@router.get("/evaluations", response_model=List[EvaluationStatus], summary="평가 이력 (이메일·요청자 조회)")
+def list_evaluations(email: Optional[str] = Query(None),
+                     requested_by: Optional[str] = Query(None, description="X-Ethics-Actor로 기록된 요청자")
+                     ) -> List[EvaluationStatus]:
+    docs = store.list(EVALUATION_COLLECTION, lambda d: (email is None or d["request"].get("email") == email)
+                      and (requested_by is None or d.get("requested_by") == requested_by))
     docs.sort(key=lambda d: d["created_at"], reverse=True)
     return [evaluation_runner.status(d["evaluation_id"]) for d in docs]
 
@@ -192,7 +207,9 @@ def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
     return evaluation_runner.status(evaluation_id)
 
 
-@router.get("/evaluations/{evaluation_id}/report", summary="전·후 비교 리포트 (ETH-04)")
+@router.get("/evaluations/{evaluation_id}/report", response_model=EvaluationReport,
+            response_model_exclude_unset=True,
+            summary="전·후 비교 리포트 (ETH-04)")
 def evaluation_report(evaluation_id: str) -> Dict[str, Any]:
     doc = store.get(EVALUATION_COLLECTION, evaluation_id)
     if doc is None:
@@ -367,7 +384,9 @@ async def validate_dataops_dataset(
     return {"report": parsed.report, "preview": preview}
 
 
-@router.post("/dataops/jobs", status_code=status.HTTP_202_ACCEPTED, summary="[다이퀘스트] 데이터셋 편향 진단 시작",
+@router.post("/dataops/jobs", response_model=DataOpsJobView,
+             response_model_exclude_unset=True, status_code=status.HTTP_202_ACCEPTED,
+             summary="[다이퀘스트] 데이터셋 편향 진단 시작",
              description="정상 항목만 다이퀘스트 편향성 평가 API(Swagger 초안 v0.1.0)에 나눠 접수합니다. "
                          "판정 모델은 다이퀘스트 서버 설정(profile_version)으로 정해집니다.")
 async def create_dataops_job(
@@ -378,6 +397,7 @@ async def create_dataops_job(
     text_field: str = Form("text"),
     image_field: Optional[str] = Form(None, description="이미지 필드 이름. ZIP 안 경로 또는 data URI"),
     id_field: str = Form("id"),
+    requested_by: Optional[str] = Depends(actor),
 ) -> Dict[str, Any]:
     job_id = dataops_runner.new_job_id()
     parsed = await _parse_dataops_upload(file, text_field, image_field, id_field, job_id)
@@ -386,7 +406,7 @@ async def create_dataops_job(
         raise HTTPException(status_code=400, detail={"message": "평가할 정상 항목이 없습니다", "report": parsed.report})
     fields = {"text_field": text_field, "image_field": image_field or None, "id_field": id_field}
     config = {"criterion": criterion, "method": method, "use_rag": use_rag}
-    return dataops_runner.create(job_id, parsed, file.filename or "", fields, config)
+    return dataops_runner.create(job_id, parsed, file.filename or "", fields, config, requested_by)
 
 
 def _get_job(job_id: str) -> Dict[str, Any]:
@@ -396,7 +416,8 @@ def _get_job(job_id: str) -> Dict[str, Any]:
     return doc
 
 
-@router.get("/dataops/jobs/{job_id}", summary="진단 진행 상태",
+@router.get("/dataops/jobs/{job_id}", response_model=DataOpsJobView,
+            response_model_exclude_unset=True, summary="진단 진행 상태",
             description="진행 수, 다이퀘스트 평가별 상태·설정 버전, 실행 이력. 처리 중에는 결과 대신 건수만 갱신됩니다.")
 def dataops_job_status(job_id: str) -> Dict[str, Any]:
     return dataops_runner.view(_get_job(job_id))
@@ -431,7 +452,9 @@ class DataOpsRetryRequest(BaseModel):
     include_non_retryable: bool = Field(False, description="재시도 불가 오류(retryable=false)도 다시 접수")
 
 
-@router.post("/dataops/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED, summary="오류·미처리 항목 재접수",
+@router.post("/dataops/jobs/{job_id}/retry", response_model=DataOpsJobView,
+             response_model_exclude_unset=True, status_code=status.HTTP_202_ACCEPTED,
+             summary="오류·미처리 항목 재접수",
              description="오류 항목과 미처리 항목(취소·중단으로 남은 항목)만 새 평가로 다시 접수해 결과를 병합합니다.")
 def retry_dataops_job(job_id: str, req: Optional[DataOpsRetryRequest] = None) -> Dict[str, Any]:
     req = req or DataOpsRetryRequest()
@@ -469,35 +492,46 @@ def validate_result(sub: Submission) -> ValidationReport:
     return results_service.validate(sub)
 
 
-@router.post("/results/import", status_code=status.HTTP_201_CREATED, summary="결과 제출 (검토 대기)")
-def import_result(sub: Submission) -> Dict[str, Any]:
+@router.post("/results/import", response_model=SubmissionRecord,
+             response_model_exclude_unset=True, status_code=status.HTTP_201_CREATED,
+             summary="결과 제출 (검토 대기)")
+def import_result(sub: Submission, submitted_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
-        return results_service.submit(sub)
+        return results_service.submit(sub, submitted_by)
     except ValueError as e:
         report = e.args[0]
         detail = report.model_dump() if isinstance(report, ValidationReport) else str(e)
         raise HTTPException(status_code=422, detail=detail)
 
 
-@router.get("/results", summary="제출 목록")
-def list_results(state: Optional[str] = Query(None, description="pending_review | approved | rejected")) -> List[Dict[str, Any]]:
-    return store.list(results_service.COLLECTION, lambda d: state is None or d["state"] == state)
+@router.get("/results", response_model=List[SubmissionRecord],
+            response_model_exclude_unset=True, summary="제출 목록")
+def list_results(state: Optional[str] = Query(None, description="pending_review | approved | rejected"),
+                 submitted_by: Optional[str] = Query(None, description="X-Ethics-Actor로 기록된 제출자")
+                 ) -> List[Dict[str, Any]]:
+    return store.list(results_service.COLLECTION, lambda d: (state is None or d["state"] == state)
+                      and (submitted_by is None or d.get("submitted_by") == submitted_by))
 
 
-@router.post("/results/{submission_id}/approve", summary="승인 → 리더보드 결과등록형 행 생성")
-def approve_result(submission_id: str, req: ReviewRequest) -> Dict[str, Any]:
+@router.post("/results/{submission_id}/approve", response_model=SubmissionRecord,
+             response_model_exclude_unset=True,
+             summary="승인 → 리더보드 결과등록형 행 생성 (게시 승인, WP1 전문가 검증 아님)")
+def approve_result(submission_id: str, req: ReviewRequest,
+                   reviewed_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
-        return results_service.approve(submission_id, req.push, req.note)
+        return results_service.approve(submission_id, req.push, req.note, reviewed_by)
     except KeyError:
         raise HTTPException(status_code=404, detail="submission not found")
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
 
-@router.post("/results/{submission_id}/reject", summary="반려")
-def reject_result(submission_id: str, req: ReviewRequest) -> Dict[str, Any]:
+@router.post("/results/{submission_id}/reject", response_model=SubmissionRecord,
+             response_model_exclude_unset=True, summary="반려")
+def reject_result(submission_id: str, req: ReviewRequest,
+                  reviewed_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
-        return results_service.reject(submission_id, req.note or "")
+        return results_service.reject(submission_id, req.note or "", reviewed_by)
     except KeyError:
         raise HTTPException(status_code=404, detail="submission not found")
     except RuntimeError as e:
@@ -508,7 +542,8 @@ def reject_result(submission_id: str, req: ReviewRequest) -> Dict[str, Any]:
 # ETH-01 리더보드 행
 # ============================================================================
 
-@router.get("/leaderboard-rows", summary="ethics_v3 리더보드 행",
+@router.get("/leaderboard-rows", response_model=List[LeaderboardRow],
+            response_model_exclude_unset=True, summary="ethics_v3 리더보드 행",
             description="플랫폼 평가·결과등록형 행. Leaderboard API 스키마 확장 전 화면 개발용으로도 사용.")
 def leaderboard_rows(modality: Optional[str] = Query(None),
                      visibility: Optional[str] = Query(None),

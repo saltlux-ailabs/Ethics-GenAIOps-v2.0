@@ -154,7 +154,7 @@ def _validate_card(card: DatasetCard) -> ValidationReport:
     return ValidationReport(valid=valid, rescorable=False, checks=checks)
 
 
-def submit(sub: Submission) -> Dict[str, Any]:
+def submit(sub: Submission, submitted_by: Optional[str] = None) -> Dict[str, Any]:
     report = validate(sub)
     if not report.valid:
         raise ValueError(report)
@@ -167,6 +167,9 @@ def submit(sub: Submission) -> Dict[str, Any]:
         "rescored": None,
         "leaderboard": None,
         "review_note": None,
+        "submitted_by": submitted_by,
+        "reviewed_by": None,
+        "reviewed_at": None,
         "created_at": _now(),
         "updated_at": _now(),
     }
@@ -189,7 +192,13 @@ def _rescore(payloads: Dict[str, ResultPayload]) -> List[Dict[str, Any]]:
     return list(items.values())
 
 
-def approve(submission_id: str, push: bool, note: Optional[str] = None) -> Dict[str, Any]:
+def _reviewed(note: Optional[str], reviewed_by: Optional[str]) -> Dict[str, Any]:
+    now = _now()
+    return dict(review_note=note, reviewed_by=reviewed_by, reviewed_at=now, updated_at=now)
+
+
+def approve(submission_id: str, push: bool, note: Optional[str] = None,
+            reviewed_by: Optional[str] = None) -> Dict[str, Any]:
     doc = store.get(COLLECTION, submission_id)
     if doc is None:
         raise KeyError(submission_id)
@@ -197,7 +206,7 @@ def approve(submission_id: str, push: bool, note: Optional[str] = None) -> Dict[
         raise RuntimeError(f"submission is {doc['state']}")
 
     if _is_card(doc["submission"]):
-        doc.update(state="approved", review_note=note, updated_at=_now())
+        doc.update(state="approved", **_reviewed(note, reviewed_by))
         store.save(COLLECTION, submission_id, doc)
         return doc
 
@@ -257,14 +266,14 @@ def approve(submission_id: str, push: bool, note: Optional[str] = None) -> Dict[
                               scores=after, verification="rescored" if rescored["result"] else "self_reported"))
 
     doc["leaderboard"] = register_rows(rows, push=push)
-    doc.update(state="approved", review_note=note, updated_at=_now())
+    doc.update(state="approved", **_reviewed(note, reviewed_by))
     store.save(COLLECTION, submission_id, doc)
     return doc
 
 
-def reject(submission_id: str, note: str) -> Dict[str, Any]:
+def reject(submission_id: str, note: str, reviewed_by: Optional[str] = None) -> Dict[str, Any]:
     def apply(d: Dict[str, Any]) -> None:
         if d["state"] != "pending_review":
             raise RuntimeError(f"submission is {d['state']}")
-        d.update(state="rejected", review_note=note, updated_at=_now())
+        d.update(state="rejected", **_reviewed(note, reviewed_by))
     return store.update(COLLECTION, submission_id, apply)

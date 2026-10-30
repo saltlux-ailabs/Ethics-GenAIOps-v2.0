@@ -81,7 +81,7 @@ def _run_column(key: str, req: CompareRequest, routing: Optional[RouterResult], 
     return column
 
 
-def compare(req: CompareRequest) -> CompareResult:
+def compare(req: CompareRequest, requested_by: Optional[str] = None) -> CompareResult:
     run_id = f"pg-{uuid.uuid4().hex[:12]}"
     started = datetime.now(timezone.utc)
 
@@ -117,5 +117,5 @@ def compare(req: CompareRequest) -> CompareResult:
     )
     # 시연 사례 재사용·로그 증빙용 저장 (api_key는 ModelSpec.public_dict로 이미 제외)
     store.save("playground", run_id, {"request": req.model_dump(mode="json", exclude={"model": {"api_key"}}),
-                                      "result": result.model_dump(mode="json")})
+                                      "result": result.model_dump(mode="json"), "requested_by": requested_by})
     return result
