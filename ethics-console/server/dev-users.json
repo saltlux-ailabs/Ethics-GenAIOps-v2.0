@@ -1,0 +1,9 @@
+{
+  "_comment": "임시 인증(AUTH_MODE=dev)에서 고를 수 있는 개발용 사용자. 비밀번호 없음. LUXIA 로그인 연동 후 제거",
+  "users": [
+    { "id": "dev-viewer", "name": "개발 열람자", "roles": ["viewer"] },
+    { "id": "dev-requester", "name": "개발 요청자", "roles": ["viewer", "requester"] },
+    { "id": "dev-approver", "name": "개발 승인자", "roles": ["viewer", "approver"] },
+    { "id": "dev-admin", "name": "개발 관리자", "roles": ["admin"] }
+  ]
+}
