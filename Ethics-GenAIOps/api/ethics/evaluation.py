@@ -202,10 +202,14 @@ class EvaluationRunner:
         doc = store.get(COLLECTION, evaluation_id)
         if doc is None:
             return None
+        request = doc["request"]
         return EvaluationStatus(**{k: doc[k] for k in
                                    ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")},
                                 requested_by=doc.get("requested_by"), interrupted_at=doc.get("interrupted_at"),
-                                visibility=doc["request"].get("visibility", "public"))
+                                visibility=request.get("visibility", "public"),
+                                benchmark_id=request.get("benchmark_id"),
+                                model_name=(request.get("model") or {}).get("name"),
+                                improvement=request.get("improvement"))
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:

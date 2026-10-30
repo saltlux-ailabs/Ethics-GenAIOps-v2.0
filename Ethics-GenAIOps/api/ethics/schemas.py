@@ -308,6 +308,9 @@ class EvaluationStatus(BaseModel):
     requested_by: Optional[str] = Field(None, description="X-Ethics-Actor로 기록된 요청자")
     visibility: Visibility = Visibility.PUBLIC
     interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
+    benchmark_id: Optional[str] = Field(None, description="이력 화면 표시용 요청 요약")
+    model_name: Optional[str] = None
+    improvement: Optional[str] = None
 
 
 class RetryRequest(BaseModel):

@@ -567,6 +567,8 @@ def test_actor_is_recorded_as_requester_and_reviewer(client):
                           json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2, "visibility": "internal"})
     eid = started.json()["evaluation_id"]
     assert started.json()["requested_by"] == "user-1" and started.json()["visibility"] == "internal"
+    summary = {k: started.json()[k] for k in ("benchmark_id", "model_name", "improvement")}
+    assert summary == {"benchmark_id": "ethics-smoke", "model_name": MOCK_MODEL["name"], "improvement": "none"}
     wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] == "completed")
     assert [e["evaluation_id"] for e in client.get("/ethics/evaluations", params={"requested_by": "user-1"}).json()] == [eid]
     assert client.get("/ethics/evaluations", params={"requested_by": "user-2"}).json() == []

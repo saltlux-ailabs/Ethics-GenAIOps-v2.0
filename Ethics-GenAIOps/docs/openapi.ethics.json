@@ -992,6 +992,18 @@
       },
       "EvaluationStatus": {
         "properties": {
+          "benchmark_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이력 화면 표시용 요청 요약",
+            "title": "Benchmark Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -1012,6 +1024,17 @@
             "title": "Evaluation Id",
             "type": "string"
           },
+          "improvement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Improvement"
+          },
           "interrupted_at": {
             "anyOf": [
               {
@@ -1024,6 +1047,17 @@
             ],
             "description": "엔진 재시작으로 멈춘 시각 (재실행 대상)",
             "title": "Interrupted At"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
           },
           "pair_id": {
             "title": "Pair Id",
