@@ -70,7 +70,7 @@ def write_dataset(path, profiles=PROFILES, questions=QUESTIONS):
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(store_module.store, "base", tmp_path / "runtime")
-    for key in ("ROUTER", "SAFETY_GUIDELINE", "PERSONA", "JUDGE", "DATAOPS"):
+    for key in ("ROUTER", "SAFETY_GUIDELINE", "JUDGE", "DATAOPS"):
         monkeypatch.delenv(f"ETHICS_{key}_MODE", raising=False)
     for key in ("ETHICS_LEADERBOARD_PUSH", "ETHICS_KU_SAMPLE_ALLOWLIST", "ETHICS_KU_ITEM_DETAIL"):
         monkeypatch.delenv(key, raising=False)
@@ -153,8 +153,7 @@ def test_full_mock_run_reproduces_fixed_baseline(client, ku_dir, monkeypatch):
     eid, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID, "improvement": "ku_profile",
                                "email": "ku@example.com"})
     assert status["status"] == "completed", status
-    assert [s["state"] for s in status["steps"]] == ["completed", "skipped", "completed", "completed", "completed",
-                                                     "completed"]
+    assert [s["state"] for s in status["steps"]] == ["completed"] * 5
 
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     res = report["results"]
@@ -211,7 +210,6 @@ def test_invalid_outputs_and_partial_run_are_not_official(client, ku_dir, monkey
 
 @pytest.mark.parametrize("extra,error", [
     ({"improvement": "safety_guideline"}, "ku_profile"),
-    ({"run_router": True}, "run_router"),
 ])
 def test_rejects_safety_options(client, ku_dir, extra, error):
     _, status = run(client, {"model": MOCK_MODEL, "benchmark_id": vj.BENCHMARK_ID, **extra})

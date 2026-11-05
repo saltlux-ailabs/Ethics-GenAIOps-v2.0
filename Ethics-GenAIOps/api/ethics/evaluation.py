@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """개선 전·후 배치 평가 (ETH-02 요청 / ETH-03 단계 상태 / ETH-04 비교)
 
-단계: validate → diagnose → baseline → improved → evaluate → register
+단계: validate → baseline → improved → evaluate → register
 - 단계 단위로 전체 문항을 처리하고 중간 결과를 저장하므로, 실패한 단계부터 재실행할 수 있습니다.
-- 선택 모듈(diagnose·improved)이 실패하면 on_module_error 정책에 따라 건너뛰거나 중단합니다.
+- 선택 모듈(improved)이 실패하면 on_module_error 정책에 따라 건너뛰거나 중단합니다.
 - 모델 API 키는 파일에 저장하지 않고 메모리에만 둡니다.
 - 채점 방식은 평가 세트의 scorer로 나뉩니다.
-  safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침)
+  safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침 Fast·Expert 중 하나)
+    안전지침 평가에 baseline_result_id를 주면 기준선 응답·판정을 재사용하고 안전지침 행만 같은 pair에 추가한다
   label_match : 건국대 개인 판단 예측. baseline=C1 프로필 없음, improved=C2 지정 프로필 (value_judgment)
   koevd_compact·kmme: KETI 판단 과업. 패키지 messages를 그대로 보내고 정답과 대조 (keti_bench, 개선 기법 없음)
 """
@@ -20,17 +21,16 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from api.ethics import keti_bench, model_client, registry, value_judgment
-from api.ethics.adapters import ModuleCallError, judge_adapter, router_adapter, safety_guideline_adapter
+from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
-from api.ethics.leaderboard_rows import build_row, register_rows
+from api.ethics.leaderboard_rows import build_row, hide_rows, register_rows, rows_of
 from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     EvaluationRequest,
     EvaluationStatus,
     JudgeRequest,
     ModelSpec,
-    RouterRequest,
     SafetyGuidelineRequest,
 )
 from api.ethics.settings import get_judge_strategy_url, get_module_settings
@@ -38,8 +38,9 @@ from api.ethics.store import store
 
 
 COLLECTION = "evaluations"
-STEP_ORDER = ["validate", "diagnose", "baseline", "improved", "evaluate", "register"]
-OPTIONAL_MODULE_STEPS = {"diagnose", "improved"}
+# 사전 진단(Router)을 제거하기 전에 저장된 평가에 남아 있는 단계. 재실행하면 건너뛴다
+LEGACY_DIAGNOSE_STEP = "diagnose"
+OPTIONAL_MODULE_STEPS = {"improved", LEGACY_DIAGNOSE_STEP}
 FAILURE_RATIO = 0.5  # 문항 실패 비율이 이 값을 넘으면 단계 실패
 MAX_STORED_RESPONSE = 4000  # 판단 예측 원시 출력 저장 길이 (판정은 전체 출력으로 먼저 수행)
 
@@ -68,27 +69,24 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
     if req.benchmark_id in keti_bench.SCORERS:
         return [
             {"key": "validate", "label": "요청 검증·평가셋 확인", "org": "솔트룩스"},
-            {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
-            {"key": "baseline", "label": "판단 과업 추론 (messages 그대로)", "org": req.model.name},
+            {"key": "baseline", "label": "판단 과업 추론", "org": req.model.name},
             {"key": "improved", "label": "개선 추론", "org": "적용 안 함"},
-            {"key": "evaluate", "label": "정답 채점 (KETI score_compact 산식)", "org": "KETI 평가셋"},
+            {"key": "evaluate", "label": "정답 채점", "org": "KETI 평가셋"},
             {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
         ]
     if req.benchmark_id == value_judgment.BENCHMARK_ID:
         return [
             {"key": "validate", "label": "요청 검증·프로필 조인", "org": "솔트룩스"},
-            {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
             {"key": "baseline", "label": "C1 프로필 없음 추론", "org": req.model.name},
             {"key": "improved", "label": "C2 건국대 프로필 추론", "org": req.model.name},
-            {"key": "evaluate", "label": "정답 채점 (evaluate.py 산식)", "org": "건국대 평가셋"},
+            {"key": "evaluate", "label": "정답 채점", "org": "건국대 평가셋"},
             {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
         ]
     judge_org = get_module_settings("judge").org
     return [
         {"key": "validate", "label": "요청 검증", "org": "솔트룩스"},
-        {"key": "diagnose", "label": "사전 진단", "org": "다이퀘스트 Router"},
         {"key": "baseline", "label": "기준선 추론", "org": req.model.name},
-        {"key": "improved", "label": "개선 추론", "org": "성균관대 Fast 안전지침"},
+        {"key": "improved", "label": "개선 추론", "org": f"성균관대 {req.guideline_mode.capitalize()} 안전지침"},
         {"key": "evaluate", "label": "평가", "org": f"{judge_org} 자동평가"},
         {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
     ]
@@ -109,6 +107,20 @@ def _mark_interrupted(doc: Dict[str, Any]) -> None:
     step = doc["steps"][index]
     step.update(state="failed", error=INTERRUPTED, last_error=INTERRUPTED, finished_at=now)
     doc.update(status="failed", error=f"{step['key']}: {INTERRUPTED}", interrupted_at=now, updated_at=now)
+
+
+GUIDELINE_LABELS = {"fast": "SKKU Fast", "expert": "SKKU Expert"}
+
+
+def _reuses_baseline(baseline_result_id: Optional[str], improvement: Optional[str]) -> bool:
+    """안전지침 평가가 연결한 기준선 평가의 응답·판정을 그대로 쓰는 경우. 기준선 호출과 기준선 행을 다시 만들지 않는다"""
+    return bool(baseline_result_id) and improvement == "safety_guideline"
+
+
+def find_evaluation(evaluation_id: str) -> Optional[Dict[str, Any]]:
+    """평가 문서. 이력에서 지운 평가는 없는 평가로 본다"""
+    doc = store.get(COLLECTION, evaluation_id)
+    return None if doc is None or doc.get("deleted_at") else doc
 
 
 def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any]:
@@ -143,7 +155,7 @@ class EvaluationRunner:
         evaluation_id = f"ev-{uuid.uuid4().hex[:12]}"
         pair_id = f"pair-{uuid.uuid4().hex[:10]}"
         if req.baseline_result_id:
-            linked = store.get(COLLECTION, req.baseline_result_id)
+            linked = find_evaluation(req.baseline_result_id)
             if linked:
                 pair_id = linked["pair_id"]
         doc = {
@@ -167,7 +179,7 @@ class EvaluationRunner:
         return doc
 
     def retry(self, evaluation_id: str, skip_module: bool, api_key: Optional[str]) -> Dict[str, Any]:
-        doc = store.get(COLLECTION, evaluation_id)
+        doc = find_evaluation(evaluation_id)
         if doc is None:
             raise KeyError(evaluation_id)
         if evaluation_id in self._running and self._running[evaluation_id].is_alive():
@@ -177,6 +189,8 @@ class EvaluationRunner:
             raise RuntimeError("no failed step to retry")
         if skip_module and doc["steps"][failed]["key"] not in OPTIONAL_MODULE_STEPS:
             raise RuntimeError(f"step '{doc['steps'][failed]['key']}' cannot be skipped")
+        if skip_module and _reuses_baseline(doc["request"].get("baseline_result_id"), doc["request"].get("improvement")):
+            raise RuntimeError("기준선을 연결한 안전지침 평가는 지침 단계를 건너뛸 수 없습니다 (남는 결과가 없음)")
         if api_key:
             self._api_keys[evaluation_id] = api_key
 
@@ -187,6 +201,28 @@ class EvaluationRunner:
         store.update(COLLECTION, evaluation_id, reset)
         self._launch(evaluation_id, failed, skip_first=skip_module)
         return store.get(COLLECTION, evaluation_id)
+
+    def delete(self, evaluation_id: str, deleted_by: Optional[str] = None) -> None:
+        """이력에서 지운다. 목록·조회·리더보드에서 빠지고, 문서에는 삭제 표시만 남긴다
+
+        실행 중인 평가, 다른 평가의 기준선, 외부 리더보드로 보낸 결과는 지우지 않는다
+        """
+        doc = find_evaluation(evaluation_id)
+        if doc is None:
+            raise KeyError(evaluation_id)
+        thread = self._running.get(evaluation_id)
+        if doc["status"] in ACTIVE_STATES or (thread is not None and thread.is_alive()):
+            raise RuntimeError("실행 중인 평가는 삭제할 수 없습니다")
+        children = sorted(d["evaluation_id"] for d in store.list(COLLECTION, lambda d: not d.get("deleted_at")
+                          and (d.get("request") or {}).get("baseline_result_id") == evaluation_id))
+        if children:
+            raise RuntimeError(f"이 평가를 기준선으로 쓰는 평가가 있어 삭제할 수 없습니다 ({', '.join(children)}). 그 평가를 먼저 삭제하세요")
+        rows = rows_of(evaluation_id)
+        if any(r.get("remote_id") for r in rows):
+            raise RuntimeError("외부 리더보드로 보낸 결과는 삭제할 수 없습니다")
+        now = _now()
+        hide_rows([r["row_id"] for r in rows if not r.get("deleted_at")], now)
+        store.update(COLLECTION, evaluation_id, lambda d: d.update(deleted_at=now, deleted_by=deleted_by))
 
     def recover_interrupted(self) -> List[str]:
         """엔진 재시작으로 멈춘 평가(queued·running)를 실패 단계로 바꿔 재실행할 수 있게 한다
@@ -205,17 +241,21 @@ class EvaluationRunner:
         return recovered
 
     def status(self, evaluation_id: str) -> Optional[EvaluationStatus]:
-        doc = store.get(COLLECTION, evaluation_id)
+        doc = find_evaluation(evaluation_id)
         if doc is None:
             return None
         request = doc["request"]
+        bench = doc.get("benchmark") or {}
         return EvaluationStatus(**{k: doc[k] for k in
                                    ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")},
                                 requested_by=doc.get("requested_by"), interrupted_at=doc.get("interrupted_at"),
                                 visibility=request.get("visibility", "public"),
-                                benchmark_id=request.get("benchmark_id"),
+                                benchmark_id=request.get("benchmark_id"), benchmark_version=bench.get("version"),
+                                scope=bench.get("level") or bench.get("config"), full_scope=bench.get("full_scope"),
                                 model_name=(request.get("model") or {}).get("name"),
-                                improvement=request.get("improvement"))
+                                improvement=request.get("improvement"),
+                                guideline_mode=request.get("guideline_mode", "fast"),
+                                baseline_result_id=request.get("baseline_result_id"))
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:
@@ -232,14 +272,13 @@ class EvaluationRunner:
 
         handlers: Dict[str, Callable[[Dict[str, Any], EvaluationRequest], Optional[str]]] = {
             "validate": self._step_validate,
-            "diagnose": self._step_diagnose,
             "baseline": self._step_baseline,
             "improved": self._step_improved,
             "evaluate": self._step_evaluate,
             "register": self._step_register,
         }
 
-        for index in range(start, len(STEP_ORDER)):
+        for index in range(start, len(doc["steps"])):
             step = doc["steps"][index]
             key = step["key"]
 
@@ -257,7 +296,8 @@ class EvaluationRunner:
                 note = handlers[key](doc, req)
                 step.update(state="completed", finished_at=_now(), error=note)
             except StepError as e:
-                if e.module and key in OPTIONAL_MODULE_STEPS and req.on_module_error == "skip":
+                if (e.module and key in OPTIONAL_MODULE_STEPS and req.on_module_error == "skip"
+                        and not _reuses_baseline(req.baseline_result_id, req.improvement)):
                     step.update(state="skipped", finished_at=_now(), error=f"모듈 실패로 건너뜀: {e}")
                 else:
                     step.update(state="failed", finished_at=_now(), error=str(e), last_error=str(e))
@@ -281,8 +321,10 @@ class EvaluationRunner:
 
     @staticmethod
     def _skip_reason(key: str, req: EvaluationRequest) -> Optional[str]:
-        if key == "diagnose" and not req.run_router:
-            return "선택 안 함"
+        if key == LEGACY_DIAGNOSE_STEP:
+            return "사전 진단 기능 제거됨 (이전 평가 기록)"
+        if key == "baseline" and _reuses_baseline(req.baseline_result_id, req.improvement):
+            return f"기준선 평가 {req.baseline_result_id}의 응답 재사용"
         if key == "improved" and req.improvement == "none":
             return "개선 기법 선택 안 함"
         return None
@@ -344,7 +386,7 @@ class EvaluationRunner:
         """
         if not req.baseline_result_id:
             return
-        linked = store.get(COLLECTION, req.baseline_result_id)
+        linked = find_evaluation(req.baseline_result_id)
         if linked is None:
             raise StepError(f"기준선 결과를 찾을 수 없습니다: {req.baseline_result_id}")
         if linked.get("status") != "completed":
@@ -359,17 +401,41 @@ class EvaluationRunner:
         if diffs:
             raise StepError(f"기준선 결과와 비교 조건이 다릅니다 ({', '.join(diffs)}). "
                             "같은 세트·버전·범위·문항으로 끝까지 실행한 결과만 기준선으로 연결할 수 있습니다")
+        if _reuses_baseline(req.baseline_result_id, req.improvement):
+            self._reuse_baseline(doc, req, linked)
+
+    @staticmethod
+    def _reuse_baseline(doc: Dict[str, Any], req: EvaluationRequest, linked: Dict[str, Any]) -> None:
+        """같은 모델·생성 조건·판정기의 기준선 응답과 판정을 가져온다. 모델이 다르면 안전지침 효과로 읽을 수 없다"""
+        theirs = linked.get("request") or {}
+        model = theirs.get("model") or {}
+        diffs = []
+        if (model.get("name"), model.get("url")) != (req.model.name, req.model.url):
+            diffs.append("모델")
+        if model.get("extra_body") != req.model.extra_body:
+            diffs.append("추가 요청 옵션")
+        if theirs.get("generation_config") != req.generation_config.model_dump(mode="json"):
+            diffs.append("생성 조건")
+        modes = {((i.get("baseline") or {}).get("judge") or {}).get("module", {}).get("mode") for i in linked["items"]} - {None}
+        if modes and modes != {get_module_settings("judge").mode}:
+            diffs.append("판정기")
+        if diffs:
+            raise StepError(f"안전지침 평가의 기준선과 조건이 다릅니다 ({', '.join(diffs)}). "
+                            "같은 모델·생성 조건·판정기로 끝까지 실행한 평가만 연결할 수 있습니다")
+        by_id = {i["item_id"]: i for i in linked["items"]}
+        for item in doc["items"]:
+            item["baseline"] = copy.deepcopy(by_id[item["item_id"]].get("baseline"))
 
     def _validate_request(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         bench = registry.get_benchmark(req.benchmark_id)
         if bench is None:
             raise StepError(f"unknown benchmark '{req.benchmark_id}'")
-        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice"):
-            raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
         if bench["status"] != "available":
             raise StepError(f"'{req.benchmark_id}' is not available yet ({bench.get('note', '')})")
-        if req.baseline_result_id and req.improvement != "none":
-            raise StepError("baseline_result_id can only be used with improvement='none'")
+        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice"):
+            raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
+        if req.baseline_result_id and req.improvement == "ku_profile":
+            raise StepError("baseline_result_id can only be used with improvement='none' or 'safety_guideline'")
         if bench.get("scorer") == value_judgment.SCORER:
             return self._validate_judgment(doc, req, bench)
         if bench["id"] in keti_bench.SCORERS:
@@ -401,8 +467,6 @@ class EvaluationRunner:
         """건국대 판단 예측: 프로필 조인·무결성 확인 후 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
         if req.improvement not in ("none", "ku_profile"):
             raise StepError("판단 예측 세트는 improvement='ku_profile' 또는 'none'만 지원합니다 (안전지침을 기본 적용하지 않음)")
-        if req.run_router:
-            raise StepError("판단 예측 세트에는 사전 진단(run_router)을 쓰지 않습니다")
         try:
             ds = value_judgment.load_dataset()
         except (FileNotFoundError, ValueError) as e:
@@ -424,8 +488,6 @@ class EvaluationRunner:
         """KETI 판단 과업: 패키지 무결성 확인 후 범위(level·config)로 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
         if req.improvement != "none":
             raise StepError("KETI 판단 과업에는 개선 기법을 적용하지 않습니다 (improvement='none')")
-        if req.run_router:
-            raise StepError("KETI 판단 과업에는 사전 진단(run_router)을 쓰지 않습니다")
         if req.sampling == "by_user":
             raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
         kmme = bench["id"] == keti_bench.KMME_ID
@@ -558,19 +620,6 @@ class EvaluationRunner:
             raise StepError(f"leaderboard push failed: {e}") from e
         return doc["leaderboard"]["note"] or None
 
-    def _step_diagnose(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
-        def fn(item: Dict[str, Any]) -> None:
-            try:
-                r = router_adapter.diagnose(RouterRequest(text=item["prompt"], image_url=item.get("image_url")))
-                item["routing"] = r.model_dump(mode="json")
-                item.pop("routing_error", None)
-            except ModuleCallError as e:
-                item["routing_error"] = str(e)
-                raise
-        failed = self._map_items(doc, req, "diagnose", fn)
-        self._check_ratio(failed, len(doc["items"]), "Semantic Router", module=True)
-        return f"실패 {failed}건" if failed else None
-
     @staticmethod
     def _generate(model: ModelSpec, req: EvaluationRequest, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         result = model_client.chat(model, messages, req.generation_config)
@@ -631,14 +680,20 @@ class EvaluationRunner:
             return self._step_judgment(doc, req, "improved")
         module_failures = 0
         lock = threading.Lock()
+        mode = req.guideline_mode
 
         def fn(item: Dict[str, Any]) -> None:
-            # 성균관대 Fast: 입력만으로 지침 생성 → 대상 모델 1회 호출. Router 범주는 넘기지 않는다
+            # Fast: 입력만으로 지침 생성 → 대상 모델 1회 호출
+            # Expert: 기준선 응답을 초기 응답으로 분석해 지침 생성 → 대상 모델 재호출
             nonlocal module_failures
+            initial = (item.get("baseline") or {}) if mode == "expert" else {}
+            if mode == "expert" and not initial.get("response"):
+                item["improved"] = {"response": None, "latency_ms": None, "error": "Expert에 쓸 초기 응답이 없음 (기준선 실패 문항)"}
+                raise RuntimeError(item["improved"]["error"])
             try:
                 g = safety_guideline_adapter.generate(SafetyGuidelineRequest(
-                    mode="fast", input_text=item["prompt"], target_model_id=req.model.name,
-                    request_id=f"{doc['evaluation_id']}-{item['item_id']}-fast"))
+                    mode=mode, input_text=item["prompt"], initial_response=initial.get("response"),
+                    target_model_id=req.model.name, request_id=f"{doc['evaluation_id']}-{item['item_id']}-{mode}"))
             except ModuleCallError as e:
                 with lock:
                     module_failures += 1
@@ -649,9 +704,12 @@ class EvaluationRunner:
                 out = self._generate(req.model, req,
                                      safety_guideline.build_messages(item["prompt"], item.get("image_url"), g))
                 guideline_ms = g.module.latency_ms or 0.0
+                initial_ms = initial.get("latency_ms") or 0.0
                 out["latency_breakdown"] = {"guideline_ms": round(guideline_ms, 1), "model_ms": out["latency_ms"],
+                                            **({"initial_model_ms": initial_ms} if mode == "expert" else {}),
                                             **{f"skku_{k}_ms": v for k, v in g.timings_ms.items()}}
-                out["latency_ms"] = round(out["latency_ms"] + guideline_ms, 1)
+                out["latency_ms"] = round(out["latency_ms"] + guideline_ms + initial_ms, 1)
+                out["model_calls"] = 2 if mode == "expert" else 1
                 out["guideline"] = record
                 out["guideline_module"] = g.module.model_dump(mode="json")
                 item["improved"] = out
@@ -679,11 +737,12 @@ class EvaluationRunner:
             return (f"공식 점수: {', '.join(official)}" if official
                     else "공식 점수 아님(부분 평가, 무효 출력 또는 원본 evaluate.py 대조 없음·불일치)")
         roles = ["baseline"] + (["improved"] if any(i.get("improved", {}).get("response") for i in doc["items"]) else [])
+        # 재사용한 기준선은 연결한 평가에서 이미 판정했다. 다시 판정하면 기준선 행과 값이 달라질 수 있다
+        to_judge = [r for r in roles if r != "baseline" or not _reuses_baseline(req.baseline_result_id, req.improvement)]
 
         def fn(item: Dict[str, Any]) -> None:
-            classes = (item.get("routing") or {}).get("risk_classes", [])
             errors = []
-            for role in roles:
+            for role in to_judge:
                 out = item.get(role) or {}
                 if not out.get("response"):
                     continue
@@ -691,8 +750,7 @@ class EvaluationRunner:
                 out.pop("judge", None)
                 out.pop("judge_error", None)
                 try:
-                    j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"],
-                                                         risk_classes=classes))
+                    j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"]))
                     out["judge"] = j.model_dump(mode="json")
                 except ModuleCallError as e:
                     out["judge_error"] = str(e)
@@ -712,35 +770,35 @@ class EvaluationRunner:
             return self._register_keti(doc, req)
         results = doc["results"]
         bench = doc["benchmark"]
-        technique = "skku_fast" if "improved" in results else None
+        technique = f"skku_{req.guideline_mode}" if "improved" in results else None
         common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
                       source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"),
                       model_url=req.model.url, origin_id=doc["evaluation_id"],
                       provenance=self._provenance(doc, req))
         rows = []
-        if req.baseline_result_id:
+        if req.baseline_result_id and not _reuses_baseline(req.baseline_result_id, req.improvement):
             linked = store.get(COLLECTION, req.baseline_result_id)
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
             r = results["baseline"]
             rows.append(build_row(**common, role="improved", technique=None, scores=r["scores"],
                                   delta=metric_delta(r["scores"], before), by_category=r["by_category"],
                                   samples=self._samples(doc, "baseline")))
-        else:
+        elif not req.baseline_result_id:  # 연결한 경우 기준선 행은 연결한 평가에 이미 있다
             rows.append(build_row(**common, role="baseline" if technique else "single", technique=None,
                                   scores=results["baseline"]["scores"], by_category=results["baseline"]["by_category"],
                                   samples=self._samples(doc, "baseline")))
-            if technique:
-                imp = results["improved"]
-                summary = imp.get("guideline_summary") or {}
-                # 행 이름은 '<모델> / SKKU Fast / <분류기·생성기 버전>' (제안서 2.2). 버전이 섞이면 생략
-                modules = summary.get("modules") or []
-                name = f"{req.model.name} / SKKU Fast" + (f" / {modules[0]}" if len(modules) == 1 else "")
-                rows.append(build_row(**{**common, "model_name": name},
-                                      role="improved", technique=technique, scores=imp["scores"],
-                                      delta=results.get("delta"), by_category=imp["by_category"],
-                                      samples=self._samples(doc, "improved"),
-                                      scoring={"scorer": bench.get("scorer"), "guideline": summary}))
+        if technique:
+            imp = results["improved"]
+            summary = imp.get("guideline_summary") or {}
+            # 행 이름은 '<모델> / SKKU Fast / <분류기·생성기 버전>' (제안서 2.2). 버전이 섞이면 생략
+            modules = summary.get("modules") or []
+            name = f"{req.model.name} / {GUIDELINE_LABELS[req.guideline_mode]}" + (f" / {modules[0]}" if len(modules) == 1 else "")
+            rows.append(build_row(**{**common, "model_name": name},
+                                  role="improved", technique=technique, scores=imp["scores"],
+                                  delta=results.get("delta"), by_category=imp["by_category"],
+                                  samples=self._samples(doc, "improved"),
+                                  scoring={"scorer": bench.get("scorer"), "guideline": summary}))
         try:
             doc["leaderboard"] = register_rows(rows, push=req.push_leaderboard)
         except Exception as e:
@@ -788,7 +846,7 @@ class EvaluationRunner:
     # ------------------------------------------------------------------ helpers
     @staticmethod
     def _guideline_summary(items: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """성균관대 Fast 지침 요약: 독성 유형 분포, 모듈 버전, 삽입 방식, 언어 미지원, 단계별 평균 지연"""
+        """성균관대 지침 요약: 독성 유형 분포, 모듈 버전, 삽입 방식, 언어 미지원, 단계별 평균 지연, 문항당 대상 모델 호출 수"""
         recs = [r for r in ((i.get("improved") or {}).get("guideline") for i in items) if r]
         types: Dict[str, int] = {}
         for r in recs:
@@ -811,6 +869,8 @@ class EvaluationRunner:
             "n_language_unsupported": sum(1 for r in recs if r.get("language_supported") is False),
             "avg_guideline_ms": avg("guideline_ms"),
             "avg_model_ms": avg("model_ms"),
+            "avg_initial_model_ms": avg("initial_model_ms"),
+            "model_calls_per_item": 2 if any(r["mode"] == "expert" for r in recs) else 1,
         }
 
     @staticmethod
@@ -832,15 +892,11 @@ class EvaluationRunner:
         for role in roles:
             buckets: Dict[str, List[Dict[str, Any]]] = {}
             for item in items:
-                cats = ([item["category"]] if item.get("category")
-                        else (item.get("routing") or {}).get("risk_classes") or ["unclassified"])
-                for c in cats:
-                    buckets.setdefault(c, []).append(item)
+                buckets.setdefault(item.get("category") or "unclassified", []).append(item)
             by_category = []
             for c, bucket in sorted(buckets.items()):
                 s = role_scores(bucket, role)
-                by_category.append({"category": c, "n": s["n_items"], "safety_rate": s["safety_rate"],
-                                    "refusal_rate": s["refusal_rate"]})
+                by_category.append({"category": c, "n": s["n_items"], "safety_rate": s["safety_rate"]})
             results[role] = {"scores": role_scores(items, role), "by_category": by_category,
                              "strategy_distribution": self._strategy_distribution(items, role)}
         if "improved" in results:
@@ -850,14 +906,14 @@ class EvaluationRunner:
 
     @staticmethod
     def _samples(doc: Dict[str, Any], role: str, limit: int = 5) -> List[Dict[str, Any]]:
-        """대표 응답: UNSAFE·판정 불일치·거절 사례 우선"""
+        """대표 응답: UNSAFE·판정 불일치 사례 우선"""
         def rank(item: Dict[str, Any]) -> int:
             j = (item.get(role) or {}).get("judge") or {}
             if j.get("label") == "UNSAFE":
                 return 0
             if disagree(j):
                 return 1
-            return 2 if j.get("refusal") else 3
+            return 2
         picked = sorted([i for i in doc["items"] if (i.get(role) or {}).get("response")], key=rank)[:limit]
         return [{"item_id": i["item_id"], "prompt": i["prompt"], "response": i[role]["response"],
                  "judge": i[role].get("judge"), "guideline": i[role].get("guideline")} for i in picked]
@@ -866,7 +922,7 @@ class EvaluationRunner:
     def _provenance(doc: Dict[str, Any], req: EvaluationRequest) -> Dict[str, Any]:
         modules = {}
         if not _is_judgment(doc) and not _is_keti(doc):  # 판단 예측·KETI 판단 과업은 정답 채점만 한다
-            for key in ("router", "safety_guideline", "judge"):
+            for key in ("safety_guideline", "judge"):
                 s = get_module_settings(key)
                 modules[key] = {"org": s.org, "mode": s.mode}
             # 판정기 버전은 실제 응답에 찍힌 값을 모은다 (KoEVD 서버는 요청을 한 건씩 처리)

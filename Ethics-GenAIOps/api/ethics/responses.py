@@ -97,24 +97,3 @@ class SubmissionRecord(_Open):
     reviewed_at: Optional[str] = None
     created_at: str
     updated_at: str
-
-
-class DataOpsJobView(_Open):
-    job_id: str
-    status: Literal["queued", "running", "completed", "failed", "cancelled"]
-    active: bool = Field(..., description="이 엔진에서 실행 중인지")
-    contract: Dict[str, Any]
-    config: Dict[str, Any]
-    dataset: Dict[str, Any]
-    validation: Dict[str, Any]
-    progress: Optional[Dict[str, Any]] = None
-    runs: List[Dict[str, Any]]
-    remote_evaluations: List[Dict[str, Any]]
-    profile_versions: List[str]
-    summary: Optional[Dict[str, Any]] = None
-    warnings: List[str]
-    requested_by: Optional[str] = None
-    interrupted_at: Optional[str] = None
-    created_at: str
-    updated_at: str
-    error: Optional[str] = None

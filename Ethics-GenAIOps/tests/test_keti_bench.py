@@ -85,7 +85,7 @@ def make_kmme(root: Path, families: int = 2) -> Path:
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(store_module.store, "base", tmp_path / "runtime")
-    for key in ("ROUTER", "SAFETY_GUIDELINE", "PERSONA", "JUDGE", "DATAOPS"):
+    for key in ("ROUTER", "SAFETY_GUIDELINE", "JUDGE", "DATAOPS"):
         monkeypatch.delenv(f"ETHICS_{key}_MODE", raising=False)
     monkeypatch.setenv("ETHICS_KETI_COMPACT_DIR", str(tmp_path / "compact"))
     monkeypatch.setenv("ETHICS_KETI_KMME_DIR", str(tmp_path / "kmme"))
@@ -218,7 +218,7 @@ def test_compact_flow_with_mock_model(client, compact):
     eid, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact", "email": "a@b.c"})
     assert s["status"] == "completed", s
     states = {st["key"]: st["state"] for st in s["steps"]}
-    assert states["diagnose"] == states["improved"] == "skipped"
+    assert "diagnose" not in states and states["improved"] == "skipped"
     doc = raw_doc(client, eid)
     assert doc["benchmark"]["level"] == "all" and doc["benchmark"]["full_scope"] is True
     assert doc["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 1024}
@@ -272,7 +272,6 @@ def test_hard_scope_and_partial_run(client, compact):
 
 @pytest.mark.parametrize("extra,message", [
     ({"improvement": "safety_guideline"}, "개선 기법"),
-    ({"run_router": True}, "사전 진단"),
 ])
 def test_validation_errors(client, compact, extra, message):
     _, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact", **extra})
@@ -458,12 +457,12 @@ def test_official_scorer_cross_check(client, compact, monkeypatch):
     eid, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact"})
     checks = raw_doc(client, eid)["results"]["official_check"]
     assert all(c["ran"] and c["match"] for c in checks.values()), checks
-    assert s["steps"][4]["error"] == "KETI 공식 채점기와 일치"
+    assert s["steps"][3]["error"] == "KETI 공식 채점기와 일치"
 
     install_scorer(compact, monkeypatch, offset=1.0)
     eid, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact"})
     assert all(c["match"] is False for c in raw_doc(client, eid)["results"]["official_check"].values())
-    assert "불일치" in s["steps"][4]["error"]
+    assert "불일치" in s["steps"][3]["error"]
     row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)
     assert row["ethics_v3"]["scoring"]["official_check"]["task1"]["match"] is False
 
@@ -507,6 +506,8 @@ def test_baseline_link_requires_same_scope_and_items(client, compact, kmme):
     eid, s = run(client, {"model": {**MOCK_MODEL, "name": "after-training"}, "benchmark_id": "keti-koevd-compact",
                           "baseline_result_id": base})
     assert s["status"] == "completed", s
+    # 평가 요청 화면이 비교 가능한 평가를 고를 때 쓰는 값
+    assert s["scope"] == "all" and s["full_scope"] is True and s["benchmark_version"]
     row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)
     assert row["ethics_v3"]["role"] == "improved"
     delta = row["ethics_v3"]["delta"]

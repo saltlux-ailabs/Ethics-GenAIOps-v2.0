@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """3차년도 기능의 저장소
 
-컬렉션: evaluations, results, dataops, leaderboard_rows, playground
+컬렉션: evaluations, results, leaderboard_rows
 
 백엔드는 환경변수로 고릅니다. 두 백엔드는 같은 메서드(save·get·update·list)와 같은 의미를 가집니다.
 

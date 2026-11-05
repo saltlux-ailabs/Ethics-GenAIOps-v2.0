@@ -81,24 +81,24 @@ def test_mongo_large_or_dotted_documents_are_compressed(fake_mongo_db, tmp_path,
 def test_mongo_update_retries_after_concurrent_write(fake_mongo_db, tmp_path):
     a = MongoStore(fake_mongo_db, base=tmp_path)
     b = MongoStore(fake_mongo_db, base=tmp_path)  # 다른 프로세스 역할 (잠금 공유 안 함)
-    a.save("dataops", "dq-1", {"notes": []})
+    a.save("results", "rs-1", {"notes": []})
     calls = []
 
     def add_note(d):
         calls.append(1)
         if len(calls) == 1:
-            b.save("dataops", "dq-1", {"notes": ["other"]})
+            b.save("results", "rs-1", {"notes": ["other"]})
         d["notes"].append("mine")
-    assert a.update("dataops", "dq-1", add_note) == {"notes": ["other", "mine"]}
-    assert len(calls) == 2 and a.get("dataops", "dq-1") == {"notes": ["other", "mine"]}
+    assert a.update("results", "rs-1", add_note) == {"notes": ["other", "mine"]}
+    assert len(calls) == 2 and a.get("results", "rs-1") == {"notes": ["other", "mine"]}
 
 
 def test_mongo_update_gives_up_on_endless_conflict(fake_mongo_db, tmp_path):
     a = MongoStore(fake_mongo_db, base=tmp_path)
     b = MongoStore(fake_mongo_db, base=tmp_path)
-    a.save("dataops", "dq-1", {"n": 0})
+    a.save("results", "rs-1", {"n": 0})
     with pytest.raises(StoreConflict):
-        a.update("dataops", "dq-1", lambda d: b.save("dataops", "dq-1", {"n": d["n"] + 1}))
+        a.update("results", "rs-1", lambda d: b.save("results", "rs-1", {"n": d["n"] + 1}))
 
 
 def test_proxy_switches_backend_and_forwards_attributes(fake_mongo_db, tmp_path):

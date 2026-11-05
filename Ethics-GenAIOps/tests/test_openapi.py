@@ -26,4 +26,4 @@ def test_openapi_covers_ethics_only_with_token_header():
             headers = {p["name"] for p in op.get("parameters", []) if p["in"] == "header"}
             assert "X-Ethics-Service-Token" in headers, (method, path)
     schemas = spec["components"]["schemas"]
-    assert {"EvaluationStatus", "EvaluationReport", "LeaderboardRow", "SubmissionRecord", "DataOpsJobView"} <= set(schemas)
+    assert {"EvaluationStatus", "EvaluationReport", "LeaderboardRow", "SubmissionRecord"} <= set(schemas)

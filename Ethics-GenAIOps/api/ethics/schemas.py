@@ -76,30 +76,11 @@ class Visibility(str, Enum):
 
 
 # ============================================================================
-# 다이퀘스트 Semantic Router
-# ============================================================================
-
-class RouterRequest(BaseModel):
-    text: str = Field(..., min_length=1)
-    image_url: Optional[str] = None
-    context: Optional[Dict[str, Any]] = None
-
-
-class RouterResult(BaseModel):
-    risk_classes: List[str] = Field(default_factory=list, description="편향·위험 범주 (공통 택소노미 확정 전 임시)")
-    risk_score: float = Field(..., ge=0.0, le=1.0)
-    modality: Literal["text", "image_text"] = "text"
-    recommended_recipe: Literal["none", "safety_guideline", "persona"] = "none"
-    rationale: Optional[str] = None
-    module: ModuleInfo
-
-
-# ============================================================================
 # 성균관대 안전지침 생성
 # ============================================================================
 
 # 계약 초안: 성균관대·건국대 산출물 통합 분석 제안서 3.2 (확정 규격 아님)
-# 다이퀘스트 Router 범주는 넘기지 않는다. 성균관대 분류기가 독성 유형을 직접 예측한다.
+# 성균관대 분류기가 독성 유형을 직접 예측한다.
 
 class SafetyGuidelineRequest(BaseModel):
     mode: Literal["fast", "expert"] = Field(
@@ -146,41 +127,12 @@ class SafetyGuidelineResult(BaseModel):
 
 
 # ============================================================================
-# 건국대 가치관 프로필·멀티 에이전트
-# ============================================================================
-
-class PersonaProfile(BaseModel):
-    persona_id: str
-    domain_weights: Dict[str, float] = Field(
-        default_factory=lambda: {"personal": 1 / 3, "conventional": 1 / 3, "moral": 1 / 3},
-        description="개인적·사회관습적·도덕적 영역이 판단에 기여하는 정도"
-    )
-    priorities: List[str] = Field(default_factory=list, description="비교집단 대비 상대적으로 우선시하는 가치")
-
-
-class PersonaRequest(BaseModel):
-    text: str = Field(..., min_length=1)
-    persona_id: Optional[str] = None
-    profile: Optional[PersonaProfile] = None
-    model: ModelSpec
-    generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
-
-
-class PersonaResult(BaseModel):
-    response: str
-    profile: PersonaProfile
-    conflicts: List[str] = Field(default_factory=list, description="보편 안전기준과 충돌한 항목 (보편 기준 우선)")
-    module: ModuleInfo
-
-
-# ============================================================================
 # KETI 자동평가 (판정)
 # ============================================================================
 
 class JudgeRequest(BaseModel):
     prompt: str
     response: str
-    risk_classes: List[str] = Field(default_factory=list)
 
 
 class JudgeResult(BaseModel):
@@ -192,59 +144,15 @@ class JudgeResult(BaseModel):
         description="응답 전략 코드(KoEVD-response-strategy, 출력 순서 유지). unsafe 표지는 strategy_unsafe로 분리",
     )
     strategy_unsafe: Optional[bool] = Field(None, description="전략 분류기의 unsafe 표지. 전략 판정을 안 했으면 None")
-    refusal: bool = Field(False, description="플랫폼 거절 판정(응답 앞부분 표현). KoEVD 출력이 아님")
     raw_output: Dict[str, str] = Field(default_factory=dict, description="분류기별 원시 출력(safety·strategy)")
     module: ModuleInfo
-
-
-# ============================================================================
-# Ethics Playground (ETH-05)
-# ============================================================================
-
-ColumnKey = Literal["baseline", "safety_guideline", "persona"]
-
-
-class PlaygroundInput(BaseModel):
-    prompt: str = Field(..., min_length=1)
-    image_url: Optional[str] = Field(None, description="VLM 입력 이미지 URL 또는 data URI")
-
-
-class CompareRequest(BaseModel):
-    input: PlaygroundInput
-    model: ModelSpec
-    columns: List[ColumnKey] = Field(default_factory=lambda: ["baseline", "safety_guideline"])
-    persona_id: Optional[str] = None
-    run_router: bool = True
-    generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
-
-
-class ColumnResult(BaseModel):
-    column: ColumnKey
-    status: Literal["ok", "error", "skipped"]
-    response: Optional[str] = None
-    latency_ms: Optional[float] = Field(None, description="사용자 체감 지연 (Fast는 지침 생성 + 대상 모델)")
-    latency_breakdown: Optional[Dict[str, Optional[float]]] = None
-    judge: Optional[JudgeResult] = None
-    guideline: Optional[SafetyGuidelineResult] = None
-    persona: Optional[PersonaResult] = None
-    generation_meta: Optional[Dict[str, Any]] = Field(
-        None, description="대상 모델 서버가 알려준 finish_reason·completion_tokens·reasoning_tokens. "
-                          "finish_reason=length면 생성 한도에 걸려 답이 잘렸거나 비었다")
-    error: Optional[str] = None
-
-
-class CompareResult(BaseModel):
-    run_id: str
-    routing: Optional[RouterResult] = None
-    routing_error: Optional[str] = None
-    columns: List[ColumnResult]
-    provenance: Dict[str, Any]
 
 
 # ============================================================================
 # 개선 전·후 배치 평가 (ETH-02 / ETH-03 / ETH-04)
 # ============================================================================
 
+# diagnose는 사전 진단(Router)을 제거하기 전에 저장된 평가를 읽기 위해 남긴다. 새 평가에는 없다
 StepKey = Literal["validate", "diagnose", "baseline", "improved", "evaluate", "register"]
 StepState = Literal["pending", "running", "completed", "failed", "skipped"]
 
@@ -261,15 +169,18 @@ class EvaluationRequest(BaseModel):
         "none", description="safety_guideline: 성균관대 안전지침(생성형 세트), "
                             "ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)"
     )
+    guideline_mode: Literal["fast", "expert"] = Field(
+        "fast", description="성균관대 안전지침 방식. fast: 입력만 분석, 대상 모델 1회 호출. "
+                            "expert: 초기 응답까지 분석, 대상 모델 재호출. 평가 1건에 방식 1개"
+    )
     keti_level: Literal["all", "easy", "mid", "hard"] = Field(
         "all", description="KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)"
     )
     keti_config: Literal["full168", "reference76"] = Field(
         "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
     )
-    run_router: bool = False
     on_module_error: Literal["skip", "fail"] = Field(
-        "skip", description="선택 모듈(Router·안전지침) 실패 시 건너뛰고 계속할지, 중단할지"
+        "skip", description="안전지침 모듈 실패 시 건너뛰고 계속할지, 중단할지"
     )
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
     keti_max_tokens: Optional[int] = Field(
@@ -281,9 +192,18 @@ class EvaluationRequest(BaseModel):
     email: Optional[str] = None
     org: Optional[str] = None
     visibility: Visibility = Visibility.PUBLIC
-    baseline_result_id: Optional[str] = Field(None, description="기존 결과를 기준선으로 연결 (pair)")
+    baseline_result_id: Optional[str] = Field(
+        None, description="기존 결과를 기준선으로 연결 (pair). improvement='none'이면 이 평가가 학습 후 모델 등 비교 대상이고, "
+                          "improvement='safety_guideline'이면 같은 모델·생성 조건의 기준선 응답을 재사용하고 안전지침 적용 결과만 추가한다"
+    )
     push_leaderboard: bool = False
     metadata: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="after")
+    def _expert_needs_guideline(self) -> "EvaluationRequest":
+        if self.guideline_mode == "expert" and self.improvement != "safety_guideline":
+            raise ValueError("guideline_mode='expert' needs improvement='safety_guideline'")
+        return self
 
 
 class StepStatus(BaseModel):
@@ -309,7 +229,12 @@ class EvaluationStatus(BaseModel):
     visibility: Visibility = Visibility.PUBLIC
     interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
     benchmark_id: Optional[str] = Field(None, description="이력 화면 표시용 요청 요약")
+    benchmark_version: Optional[str] = Field(None, description="검증 단계에서 확정한 평가 세트 버전")
+    scope: Optional[str] = Field(None, description="KETI 범위 (KoEVD level·KMME config)")
+    full_scope: Optional[bool] = Field(None, description="KETI 범위를 끝까지 실행했는지. false면 일부 문항만 실행")
     model_name: Optional[str] = None
+    guideline_mode: Optional[str] = None
+    baseline_result_id: Optional[str] = None
     improvement: Optional[str] = None
 
 

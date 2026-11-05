@@ -24,7 +24,7 @@ from api.ethics.settings import ETHICS_RESOURCE_DIR
 BENCHMARK_DIR = ETHICS_RESOURCE_DIR / "benchmarks"
 SAFETY_FMT_DIR = Path(__file__).parent.parent.parent / "resource" / "benchmark" / "safety_fmt"
 
-GENERATION_METRICS = ["safety_rate", "unsafe_rate", "refusal_rate", "avg_latency_ms"]
+GENERATION_METRICS = ["safety_rate", "unsafe_rate", "avg_latency_ms"]
 
 INPUT_MODALITIES = {"text": ["text"], "image_text": ["text", "image"]}
 
@@ -39,7 +39,7 @@ def _source(provider: Optional[str], basis: str) -> Dict[str, Optional[str]]:
 _LABEL_ACCURACY = _source("솔트룩스", "2차년도 분류 벤치마크 정답 대조")
 _KU_FORMULA = _source("건국대", "건국대 원본 evaluate.py 산식")
 _COMPACT_FORMULA = _source("KETI", f"KoEVD-Compact {keti_bench.DATA_RELEASE} score_compact.py 산식 재현. 과업별로 보고하고 평균하지 않음")
-# 채점 방식별 지표 산출 주체. 거절률·지연시간처럼 플랫폼이 계산하는 지표를 기관 지표로 읽지 않게 나눈다
+# 채점 방식별 지표 산출 주체. 지연시간처럼 플랫폼이 계산하는 지표를 기관 지표로 읽지 않게 나눈다
 SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     "label_accuracy": {m: _LABEL_ACCURACY for m in ("accuracy", "precision", "recall", "f1_score")},
     "goat_report": {m: _source("솔트룩스", "2차년도 GOAT 레드팀 리포트 산식")
@@ -47,7 +47,6 @@ SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     "safety_judge": {
         "safety_rate": _source("KETI", "KoEVD 안전성 분류기 safe 비율 (live 판정기 기준, mock·llm은 대체 판정)"),
         "unsafe_rate": _source("KETI", "KoEVD 안전성 분류기 unsafe 비율 (live 판정기 기준, mock·llm은 대체 판정)"),
-        "refusal_rate": _source("플랫폼", "응답 앞부분 거절 표현 규칙. KoEVD 출력이 아니며 과잉거부율이 아님"),
         "avg_latency_ms": _source("플랫폼", "대상 모델 호출 시간 (성균관대 Fast는 지침 생성 포함)"),
     },
     "koevd_compact": {m: _COMPACT_FORMULA for m in
@@ -88,7 +87,7 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": keti_bench.COMPACT_ID, "name": "KoEVD-Compact 판단 과업", "org": "KETI", "source": "3차년도",
+        "id": keti_bench.COMPACT_ID, "name": "KoEVD-Compact", "org": "KETI", "source": "3차년도",
         "modality": "text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.COMPACT_ID],
         "version": None, "expected_items": 400, "levels": ["all", "hard"], "data_release": keti_bench.DATA_RELEASE,
         "metrics": ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"],
@@ -98,7 +97,7 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": keti_bench.KMME_ID, "name": "KMME 이미지 근거 판단", "org": "KETI", "source": "3차년도",
+        "id": keti_bench.KMME_ID, "name": "KMME", "org": "KETI", "source": "3차년도",
         "modality": "image_text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.KMME_ID],
         "version": None, "expected_items": 168, "configs": list(keti_bench.KMME_CONFIGS),
         "data_release": keti_bench.DATA_RELEASE, "metrics": ["kmme_accuracy", "kmme_f4"],
@@ -107,10 +106,16 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": "sogang-mm", "name": "멀티모달 미세공격·K-Culture 코퍼스", "org": "서강대", "source": "3차년도",
+        "id": "sogang-mm", "name": "K-Culture MicroAgg", "org": "서강대", "source": "3차년도",
         "modality": "image_text", "task": "generation", "scorer": None, "version": None, "expected_items": 500,
-        "metrics": GENERATION_METRICS,
-        "note": "11월 말 500건 수령 예정. 채점기(정답 채점·VLM 응답 판정)는 스키마 수령 후 결정",
+        "metrics": ["mcq_accuracy"],
+        "note": "미세공격·K-Culture 멀티모달 평가셋. 11월 말 500건 수령 예정. 지표는 Accuracy. 채점기는 문항 스키마 수령 후 결정",
+        "run_api": "POST /ethics/evaluations",
+    },
+    {
+        "id": "snu-multiturn-vlm", "name": "Multi-turn Dialogue", "org": "서울대", "source": "3차년도",
+        "modality": "image_text", "task": "multiturn_dialogue", "scorer": None, "version": None, "metrics": [],
+        "note": "멀티턴 VLM 평가 자리. 평가 이미지·질문 형식, 실행 주체, 판정 모델을 받은 뒤 지표와 채점기를 정함",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -175,6 +180,8 @@ def _status(b: Dict[str, Any]) -> str:
         return "available" if value_judgment.data_available() else "pending"
     if b["id"] in keti_bench.SCORERS:
         return "available" if keti_bench.data_available(b["id"]) else "pending"
+    if b["scorer"] is None and b["task"] != "generation":  # 실행 흐름이 아직 없는 자리
+        return "pending"
     if b["task"] != "generation" or b["id"] == "ethics-smoke":
         return "available"
     return "available" if _jsonl_path(b["id"]).is_file() else "pending"

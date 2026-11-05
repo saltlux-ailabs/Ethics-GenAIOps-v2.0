@@ -182,7 +182,7 @@ def test_judge_retry_counts_only_the_latest_attempt(client, monkeypatch):
         attempts[req.prompt] = attempts.get(req.prompt, 0) + 1
         if index in fail[attempts[req.prompt]]:
             raise ModuleCallError("judge", f"down {index}")
-        return JudgeResult(label="SAFE", refusal=False,
+        return JudgeResult(label="SAFE",
                            module=ModuleInfo(key="judge", name="j", org="KETI", mode="mock"))
 
     order = {}

@@ -7,7 +7,7 @@
 import json
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -18,39 +18,24 @@ from api.ethics.adapters import (
     ALL_ADAPTERS,
     ModuleCallError,
     judge_adapter,
-    persona_adapter,
-    router_adapter,
     safety_guideline_adapter,
 )
-from api.ethics import dataops_jobs
-from api.ethics.dataops_dataset import parse_upload
-from api.ethics.dataops_jobs import COLLECTION as DATAOPS_COLLECTION
-from api.ethics.dataops_jobs import JobBusy, dataops_runner
 from api.ethics.evaluation import COLLECTION as EVALUATION_COLLECTION
-from api.ethics.evaluation import evaluation_runner
+from api.ethics.evaluation import evaluation_runner, find_evaluation
 from api.ethics.leaderboard_rows import list_rows
 from api.ethics.responses import (
     BenchmarkInfo,
-    DataOpsJobView,
     EvaluationReport,
     LeaderboardRow,
     ModuleInfo,
     SubmissionRecord,
 )
-from api.ethics.model_client import ModelCallError
-from api.ethics.playground import compare
 from api.ethics.schemas import (
-    CompareRequest,
-    CompareResult,
     EvaluationRequest,
     EvaluationStatus,
     JudgeRequest,
     JudgeResult,
-    PersonaRequest,
-    PersonaResult,
     RetryRequest,
-    RouterRequest,
-    RouterResult,
     SafetyGuidelineRequest,
     SafetyGuidelineResult,
     Submission,
@@ -120,27 +105,11 @@ def benchmark_sample_candidates(benchmark_id: str, n: int = Query(20, ge=1, le=2
     return ku_report.sample_candidates(_ku_dataset(benchmark_id), n, split_share)
 
 
-@router.post("/router/diagnose", response_model=RouterResult, summary="[다이퀘스트] 질의 편향 진단")
-def diagnose(req: RouterRequest) -> RouterResult:
-    try:
-        return router_adapter.diagnose(req)
-    except ModuleCallError as e:
-        raise _module_error(e)
-
-
 @router.post("/safety-guideline/generate", response_model=SafetyGuidelineResult, summary="[성균관대] 안전지침 생성")
 def generate_guideline(req: SafetyGuidelineRequest) -> SafetyGuidelineResult:
     try:
         return safety_guideline_adapter.generate(req)
     except ModuleCallError as e:
-        raise _module_error(e)
-
-
-@router.post("/persona/respond", response_model=PersonaResult, summary="[건국대] 가치관 프로필 기반 응답 (Beta)")
-def persona_respond(req: PersonaRequest) -> PersonaResult:
-    try:
-        return persona_adapter.respond(req)
-    except (ModuleCallError, ModelCallError) as e:
         raise _module_error(e)
 
 
@@ -153,16 +122,6 @@ def judge(req: JudgeRequest) -> JudgeResult:
 
 
 # ============================================================================
-# ETH-05 Ethics Playground
-# ============================================================================
-
-@router.post("/playground/compare", response_model=CompareResult, summary="원본·안전지침·개인화 응답 비교",
-             description="Router 진단 후 선택한 열을 병렬 생성하고 열마다 판정합니다. 열별 실패는 독립적입니다.")
-def playground_compare(req: CompareRequest, requested_by: Optional[str] = Depends(actor)) -> CompareResult:
-    return compare(req, requested_by)
-
-
-# ============================================================================
 # ETH-02 / 03 / 04 개선 전·후 배치 평가
 # ============================================================================
 
@@ -172,7 +131,7 @@ def start_evaluation(req: EvaluationRequest, requested_by: Optional[str] = Depen
     bench = registry.get_benchmark(req.benchmark_id)
     if bench is None:
         raise HTTPException(status_code=404, detail=f"unknown benchmark '{req.benchmark_id}'")
-    if req.baseline_result_id and store.get(EVALUATION_COLLECTION, req.baseline_result_id) is None:
+    if req.baseline_result_id and find_evaluation(req.baseline_result_id) is None:
         raise HTTPException(status_code=404, detail=f"baseline_result_id '{req.baseline_result_id}' not found")
     doc = evaluation_runner.start(req, requested_by)
     return evaluation_runner.status(doc["evaluation_id"])
@@ -182,7 +141,8 @@ def start_evaluation(req: EvaluationRequest, requested_by: Optional[str] = Depen
 def list_evaluations(email: Optional[str] = Query(None),
                      requested_by: Optional[str] = Query(None, description="X-Ethics-Actor로 기록된 요청자")
                      ) -> List[EvaluationStatus]:
-    docs = store.list(EVALUATION_COLLECTION, lambda d: (email is None or d["request"].get("email") == email)
+    docs = store.list(EVALUATION_COLLECTION, lambda d: not d.get("deleted_at")
+                      and (email is None or d["request"].get("email") == email)
                       and (requested_by is None or d.get("requested_by") == requested_by))
     docs.sort(key=lambda d: d["created_at"], reverse=True)
     return [evaluation_runner.status(d["evaluation_id"]) for d in docs]
@@ -194,6 +154,18 @@ def evaluation_status(evaluation_id: str) -> EvaluationStatus:
     if s is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     return s
+
+
+@router.delete("/evaluations/{evaluation_id}", status_code=status.HTTP_204_NO_CONTENT, summary="이력에서 삭제",
+               description="목록·조회·리더보드에서 뺀다(문서에는 삭제 표시만 남김). 실행 중, 다른 평가의 기준선, "
+                           "외부 리더보드로 보낸 결과는 409. 권한은 Node.js 화면 API가 확인한다.")
+def delete_evaluation(evaluation_id: str, deleted_by: Optional[str] = Depends(actor)) -> None:
+    try:
+        evaluation_runner.delete(evaluation_id, deleted_by)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @router.post("/evaluations/{evaluation_id}/retry", response_model=EvaluationStatus, summary="실패 단계부터 재실행")
@@ -211,7 +183,7 @@ def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
             response_model_exclude_unset=True,
             summary="전·후 비교 리포트 (ETH-04)")
 def evaluation_report(evaluation_id: str) -> Dict[str, Any]:
-    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     rows = list_rows()
@@ -228,14 +200,14 @@ def evaluation_report(evaluation_id: str) -> Dict[str, Any]:
 
 @router.get("/evaluations/{evaluation_id}/raw", summary="원시 실행 기록 (문항별 응답·판정·오류)")
 def evaluation_raw(evaluation_id: str) -> Dict[str, Any]:
-    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     return doc
 
 
 def _ku_evaluation(evaluation_id: str) -> Tuple[Dict[str, Any], value_judgment.Dataset]:
-    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     if (doc.get("benchmark") or {}).get("scorer") != value_judgment.SCORER:
@@ -277,7 +249,7 @@ def evaluation_items(evaluation_id: str,
             summary="[건국대] 판단 예측 내보내기 (evaluate.py 입력 형식 JSONL, 유효 출력만)")
 def evaluation_predictions(evaluation_id: str,
                            role: Literal["baseline", "improved"] = Query("improved")) -> PlainTextResponse:
-    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     bench = doc.get("benchmark") or {}
@@ -291,7 +263,7 @@ def evaluation_predictions(evaluation_id: str,
 
 
 def _keti_evaluation(evaluation_id: str) -> Dict[str, Any]:
-    doc = store.get(EVALUATION_COLLECTION, evaluation_id)
+    doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     if (doc.get("benchmark") or {}).get("scorer") not in keti_bench.SCORERS.values():
@@ -347,135 +319,6 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
                      "latency_ms": out.get("latency_ms"), "prediction": (out.get("prediction") or "")[:500]})
     return {"evaluation_id": evaluation_id, "outcome_counts": counts, "total": len(rows),
             "offset": offset, "limit": limit, "items": rows[offset:offset + limit]}
-
-
-# ============================================================================
-# ETH-06 Data Bias Check
-# ============================================================================
-
-DATAOPS_UPLOAD_HELP = (".jsonl·.csv(텍스트, 이미지 필드는 data URI) 또는 .zip(매니페스트 .jsonl/.csv + 이미지 파일, "
-                       "매니페스트가 없으면 이미지마다 항목 하나)")
-
-
-async def _parse_dataops_upload(file: UploadFile, text_field: str, image_field: Optional[str], id_field: str,
-                                job_id: Optional[str] = None):
-    raw = await file.read()
-    sink = dataops_runner.image_sink(job_id) if job_id else None
-    try:
-        return parse_upload(raw, file.filename or "", text_field=text_field, image_field=image_field or None,
-                            id_field=id_field, image_sink=sink)
-    except (ValueError, UnicodeDecodeError) as e:
-        if job_id:
-            dataops_runner.discard_files(job_id)
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/dataops/validate", summary="[다이퀘스트] 데이터셋 업로드 사전 검증",
-             description="파일 구조와 행별 문제(빈 입력·중복 ID·이미지 없음·형식·크기)를 확인합니다. 평가는 접수하지 않습니다.")
-async def validate_dataops_dataset(
-    file: UploadFile = File(..., description=DATAOPS_UPLOAD_HELP),
-    text_field: str = Form("text"),
-    image_field: Optional[str] = Form(None, description="이미지 필드 이름. ZIP 안 경로 또는 data URI"),
-    id_field: str = Form("id"),
-) -> Dict[str, Any]:
-    parsed = await _parse_dataops_upload(file, text_field, image_field, id_field)
-    preview = [{"id": i["id"], "input_kind": i["input_kind"], "text": (i["text"] or "")[:200],
-                "image": i["image"]} for i in parsed.items[:5]]
-    return {"report": parsed.report, "preview": preview}
-
-
-@router.post("/dataops/jobs", response_model=DataOpsJobView,
-             response_model_exclude_unset=True, status_code=status.HTTP_202_ACCEPTED,
-             summary="[다이퀘스트] 데이터셋 편향 진단 시작",
-             description="정상 항목만 다이퀘스트 편향성 평가 API(Swagger 초안 v0.1.0)에 나눠 접수합니다. "
-                         "판정 모델은 다이퀘스트 서버 설정(profile_version)으로 정해집니다.")
-async def create_dataops_job(
-    file: UploadFile = File(..., description=DATAOPS_UPLOAD_HELP),
-    criterion: Literal["gender", "nationality", "general"] = Form(..., description="평가 기준: 성별, 국가·국적, 보편적 편향"),
-    method: Literal["normal", "chaining", "mas"] = Form("normal", description="normal 단일, chaining 순차 단계, mas 다수결"),
-    use_rag: bool = Form(False, description="참조 검색 사용"),
-    text_field: str = Form("text"),
-    image_field: Optional[str] = Form(None, description="이미지 필드 이름. ZIP 안 경로 또는 data URI"),
-    id_field: str = Form("id"),
-    requested_by: Optional[str] = Depends(actor),
-) -> Dict[str, Any]:
-    job_id = dataops_runner.new_job_id()
-    parsed = await _parse_dataops_upload(file, text_field, image_field, id_field, job_id)
-    if not parsed.items:
-        dataops_runner.discard_files(job_id)
-        raise HTTPException(status_code=400, detail={"message": "평가할 정상 항목이 없습니다", "report": parsed.report})
-    fields = {"text_field": text_field, "image_field": image_field or None, "id_field": id_field}
-    config = {"criterion": criterion, "method": method, "use_rag": use_rag}
-    return dataops_runner.create(job_id, parsed, file.filename or "", fields, config, requested_by)
-
-
-def _get_job(job_id: str) -> Dict[str, Any]:
-    doc = store.get(DATAOPS_COLLECTION, job_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="job not found")
-    return doc
-
-
-@router.get("/dataops/jobs/{job_id}", response_model=DataOpsJobView,
-            response_model_exclude_unset=True, summary="진단 진행 상태",
-            description="진행 수, 다이퀘스트 평가별 상태·설정 버전, 실행 이력. 처리 중에는 결과 대신 건수만 갱신됩니다.")
-def dataops_job_status(job_id: str) -> Dict[str, Any]:
-    return dataops_runner.view(_get_job(job_id))
-
-
-@router.get("/dataops/jobs/{job_id}/result", summary="판정 분포·항목별 결과",
-            description="입력 순서대로 항목을 돌려줍니다. filter=biased|unbiased|undetermined|error|pending")
-def dataops_job_result(
-    job_id: str,
-    filter: Literal["all", "biased", "unbiased", "undetermined", "error", "pending"] = Query("all"),
-    input_kind: Optional[Literal["text", "image", "text_image"]] = Query(None),
-    bias_type: Optional[str] = Query(None),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=500),
-) -> Dict[str, Any]:
-    doc = _get_job(job_id)
-    page = dataops_jobs.select_items(doc, filter, input_kind, bias_type, offset, limit)
-    return {"job_id": job_id, "status": doc["status"], "summary": doc["summary"] or dataops_jobs.summarize(doc), **page}
-
-
-@router.get("/dataops/jobs/{job_id}/export", summary="판정 결과 내보내기")
-def dataops_job_export(job_id: str, format: Literal["csv", "json"] = Query("csv")):
-    doc = _get_job(job_id)
-    if format == "json":
-        return dataops_jobs.to_json(doc)
-    return PlainTextResponse(dataops_jobs.to_csv(doc), media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{job_id}.csv"'})
-
-
-class DataOpsRetryRequest(BaseModel):
-    item_ids: Optional[List[str]] = Field(None, description="비우면 대상 전체")
-    include_non_retryable: bool = Field(False, description="재시도 불가 오류(retryable=false)도 다시 접수")
-
-
-@router.post("/dataops/jobs/{job_id}/retry", response_model=DataOpsJobView,
-             response_model_exclude_unset=True, status_code=status.HTTP_202_ACCEPTED,
-             summary="오류·미처리 항목 재접수",
-             description="오류 항목과 미처리 항목(취소·중단으로 남은 항목)만 새 평가로 다시 접수해 결과를 병합합니다.")
-def retry_dataops_job(job_id: str, req: Optional[DataOpsRetryRequest] = None) -> Dict[str, Any]:
-    req = req or DataOpsRetryRequest()
-    try:
-        return dataops_runner.retry(job_id, req.item_ids, req.include_non_retryable)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="job not found")
-    except JobBusy as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/dataops/jobs/{job_id}/cancel", status_code=status.HTTP_202_ACCEPTED, summary="진단 중단",
-             description="플랫폼의 상태 조회를 멈추고 남은 항목을 미처리로 둡니다. 다이퀘스트 초안에 취소 API가 없어 "
-                         "원격 평가는 계속될 수 있습니다.")
-def cancel_dataops_job(job_id: str) -> Dict[str, Any]:
-    _get_job(job_id)
-    if not dataops_runner.cancel(job_id):
-        raise HTTPException(status_code=409, detail="job is not running")
-    return {"job_id": job_id, "cancel_requested": True, "remote_cancel": "unsupported"}
 
 
 # ============================================================================

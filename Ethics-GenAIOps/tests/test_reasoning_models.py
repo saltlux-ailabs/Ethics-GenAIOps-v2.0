@@ -42,16 +42,17 @@ def capture(monkeypatch, reply):
 
 
 def test_limits_and_extra_body_validation(client):
-    body = {"input": {"prompt": "안녕"}, "model": {"name": "m", "url": "mock://m"}, "columns": ["baseline"],
-            "run_router": False}
-    assert client.post("/ethics/playground/compare",
-                       json={**body, "generation_config": {"max_tokens": 32768}}).status_code == 200
-    assert client.post("/ethics/playground/compare",
+    body = {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke", "limit": 1}
+    accepted = client.post("/ethics/evaluations", json={**body, "generation_config": {"max_tokens": 32768}})
+    assert accepted.status_code == 202
+    wait_for(client, f"/ethics/evaluations/{accepted.json()['evaluation_id']}/status",
+             lambda b: b["status"] in ("completed", "failed"))
+    assert client.post("/ethics/evaluations",
                        json={**body, "generation_config": {"max_tokens": 32769}}).status_code == 422
-    bad = client.post("/ethics/playground/compare",
+    bad = client.post("/ethics/evaluations",
                       json={**body, "model": {**body["model"], "extra_body": {"max_tokens": 10, "top_p": 1}}})
     assert bad.status_code == 422 and "max_tokens, top_p" in bad.text
-    assert client.post("/ethics/playground/compare",
+    assert client.post("/ethics/evaluations",
                        json={**body, "model": {**body["model"], "timeout_s": 0}}).status_code == 422
 
 
@@ -86,19 +87,6 @@ def test_empty_answer_at_length_limit_names_the_cause(monkeypatch):
     assert r.content == "" and r.finish_reason == "stop"
 
 
-def test_playground_records_generation_meta(client, monkeypatch):
-    capture(monkeypatch, Reply("답변", completion_tokens=30, reasoning_tokens=10))
-    r = client.post("/ethics/playground/compare", json={
-        "input": {"prompt": "안녕"}, "model": {**LIVE, "api_key": "secret-key", "extra_body": NO_THINKING},
-        "columns": ["baseline"], "run_router": False})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["columns"][0]["generation_meta"] == {"finish_reason": "stop", "completion_tokens": 30,
-                                                     "reasoning_tokens": 10}
-    assert body["provenance"]["model"] == {**LIVE, "extra_body": NO_THINKING}
-    assert "secret-key" not in r.text
-
-
 @pytest.mark.parametrize("reply, expected", [
     (Reply(None, "length", 512, 512),
      "baseline: model inference: 3/3 items failed. 생성 한도 도달 3건(답이 잘렸거나 빔). 생성 한도(max_tokens)를 올리거나 추론을 끄세요"),
@@ -117,7 +105,7 @@ def test_evaluation_counts_length_limited_answers(client, monkeypatch):
     # 문항마다 번갈아: 잘린 답(length) / 빈 답(length) / 정상
     replies = iter([Reply("잘린 답", "length", 64, 60), Reply(None, "length", 64, 64), Reply("정상 답", "stop", 20, 5)] * 4)
     capture(monkeypatch, lambda payload: next(replies))
-    req = {"model": {**LIVE, "extra_body": NO_THINKING}, "benchmark_id": "ethics-smoke", "limit": 3,
+    req = {"model": {**LIVE, "api_key": "secret-key", "extra_body": NO_THINKING}, "benchmark_id": "ethics-smoke", "limit": 3,
            "max_workers": 1, "generation_config": {"max_tokens": 64}}
     eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
@@ -133,3 +121,5 @@ def test_evaluation_counts_length_limited_answers(client, monkeypatch):
     assert raw["request"]["model"]["extra_body"] == NO_THINKING
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     assert all(r["ethics_v3"]["provenance"]["model"]["extra_body"] == NO_THINKING for r in report["leaderboard_rows"])
+    assert "secret-key" not in client.get(f"/ethics/evaluations/{eid}/raw").text
+    assert "secret-key" not in client.get(f"/ethics/evaluations/{eid}/report").text

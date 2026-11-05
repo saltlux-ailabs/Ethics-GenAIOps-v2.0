@@ -131,7 +131,19 @@ def list_rows(modality: Optional[str] = None, visibility: Optional[str] = None,
               source_type: Optional[str] = None) -> List[Dict[str, Any]]:
     def where(doc: Dict[str, Any]) -> bool:
         e = doc.get("ethics_v3", {})
-        return ((modality is None or e.get("modality") == modality)
+        return (not doc.get("deleted_at")
+                and (modality is None or e.get("modality") == modality)
                 and (visibility is None or e.get("visibility") == visibility)
                 and (source_type is None or e.get("source_type") == source_type))
     return store.list("leaderboard_rows", where)
+
+
+def rows_of(origin_id: str) -> List[Dict[str, Any]]:
+    """평가·제출 하나에서 나온 행"""
+    return store.list("leaderboard_rows", lambda d: d.get("ethics_v3", {}).get("origin_id") == origin_id)
+
+
+def hide_rows(row_ids: List[str], deleted_at: str) -> None:
+    """지운 평가의 행을 목록에서 뺀다. 문서는 삭제 표시만 남긴다"""
+    for row_id in row_ids:
+        store.update("leaderboard_rows", row_id, lambda d, at=deleted_at: d.update(deleted_at=at))

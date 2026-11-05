@@ -241,9 +241,7 @@ Phase 2: Report (Benchmark 성공 시)
 |--------|----------|------|
 | GET | `/ethics/modules` | 기관 모듈 연동 상태 (mock/live) |
 | GET | `/ethics/benchmarks` | 평가 세트 레지스트리 |
-| POST | `/ethics/playground/compare` | 원본·안전지침·개인화 응답 비교 |
 | POST | `/ethics/evaluations` | 개선 전·후 배치 평가 |
-| POST | `/ethics/dataops/jobs` | 데이터셋 편향 진단 |
 | POST | `/ethics/results/import` | 결과 등록형 제출 |
 | GET | `/ethics/leaderboard-rows` | ethics_v3 리더보드 행 |
 
