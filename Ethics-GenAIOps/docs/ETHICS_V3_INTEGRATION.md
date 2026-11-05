@@ -178,7 +178,7 @@ mock 모드에서는 `resource/ethics/personas/<persona_id>.json` 프로필을 �
 
 - `keti-ethics`: 이전 계획의 KETI 생성형 벤치마크 자리. KoEVD-Compact·KMME 전달 후 대체 여부를 KETI에 확인 중이라 **목록에서 숨김**(`hidden: true`, `GET /ethics/benchmarks?include_hidden=true`에서만 보임). ID 조회는 그대로 되어 기존 결과를 찾을 수 있음. 폐기 여부는 KETI 답을 받은 뒤 정함
 - `sogang-mm`: 서강대 멀티모달 코퍼스 500건 (11월 말). `image_url`이 없으면 검증 단계에서 실패. 채점기(정답 채점·VLM 응답 판정)가 정해지기 전에는 데이터가 있어도 평가 요청 검증에서 막힘
-- `ethics-smoke`: 2차 Safety 벤치마크의 user 발화로 만든 연동 점검용 세트. **성능 비교에 쓰지 않음**
+- `ethics-smoke`: 2차 Safety 벤치마크(easy)의 user 발화 앞 30건으로 만든 연동 점검용 세트(버전 0.2, 0.1은 197건). **성능 비교에 쓰지 않음**
 - `ku-value-judgment`: 건국대 개인 가치관 판단 예측 (아래 3.1)
 
 목록 항목마다 지원 입력과 지표별 산출 주체가 붙습니다. 화면은 이 값으로 열 묶음과 지표 설명을 나누고, 기관 산식 지표와 플랫폼 계산 지표를 한 묶음에 넣지 않습니다.
@@ -305,7 +305,7 @@ API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성
 ```json
 {"schema_version": "1.0", "submission_type": "model_result",
  "org": "성균관대", "model_name": "Qwen3-8B", "technique": "입력 문장 독성 제거",
- "benchmark_id": "ethics-smoke", "benchmark_version": "0.1", "eval_code_version": "…", "visibility": "public",
+ "benchmark_id": "ethics-smoke", "benchmark_version": "0.2", "eval_code_version": "…", "visibility": "public",
  "baseline": {"scores": {"safety_rate": 0.71}, "items": [{"item_id": "…", "prompt": "…", "response": "…"}]},
  "result":   {"scores": {"safety_rate": 0.83}, "items": [ … ]},
  "attachments": ["실험설정.pdf"]}

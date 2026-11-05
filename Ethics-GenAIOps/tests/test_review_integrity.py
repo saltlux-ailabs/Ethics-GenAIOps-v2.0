@@ -24,7 +24,7 @@ from test_ethics_api import MOCK_MODEL, client, isolated, wait_for  # noqa: F401
 def submission(model="nbpo", **extra):
     items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
     return {"submission_type": "model_result", "org": "KAIST", "model_name": model, "benchmark_id": "ethics-smoke",
-            "benchmark_version": "0.1", "result": {"scores": {"safety_rate": 0.8}, "items": items}, **extra}
+            "benchmark_version": "0.2", "result": {"scores": {"safety_rate": 0.8}, "items": items}, **extra}
 
 
 def submit(client, **extra):

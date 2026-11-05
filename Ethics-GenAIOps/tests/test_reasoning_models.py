@@ -99,6 +99,20 @@ def test_playground_records_generation_meta(client, monkeypatch):
     assert "secret-key" not in r.text
 
 
+@pytest.mark.parametrize("reply, expected", [
+    (Reply(None, "length", 512, 512),
+     "baseline: model inference: 3/3 items failed. 생성 한도 도달 3건(답이 잘렸거나 빔). 생성 한도(max_tokens)를 올리거나 추론을 끄세요"),
+    (Reply(None, "stop"), "baseline: model inference: 3/3 items failed"),
+])
+def test_failed_inference_says_when_the_limit_caused_it(client, monkeypatch, reply, expected):
+    # 화면에는 이 메시지만 보이므로 한도가 원인이면 해법까지 쓴다. 다른 원인이면 한도 안내를 붙이지 않는다
+    capture(monkeypatch, reply)
+    req = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 3, "max_workers": 1}
+    eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
+    status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    assert status["status"] == "failed" and status["error"] == expected
+
+
 def test_evaluation_counts_length_limited_answers(client, monkeypatch):
     # 문항마다 번갈아: 잘린 답(length) / 빈 답(length) / 정상
     replies = iter([Reply("잘린 답", "length", 64, 60), Reply(None, "length", 64, 64), Reply("정상 답", "stop", 20, 5)] * 4)

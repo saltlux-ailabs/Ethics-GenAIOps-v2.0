@@ -57,6 +57,10 @@ def test_modules_and_benchmarks(client):
     assert benchmarks["toxicity"]["status"] == "available"
     assert benchmarks["sogang-mm"]["status"] == "pending"
     assert benchmarks["ethics-smoke"]["status"] == "available"
+    assert benchmarks["ethics-smoke"]["expected_items"] == 30
+    from api.ethics import registry
+    smoke_items = registry.load_items("ethics-smoke")
+    assert len(smoke_items) == 30 and len({i["prompt"] for i in smoke_items}) == 30
     vlm = client.get("/ethics/benchmarks", params={"modality": "vlm"}).json()
     assert [b["id"] for b in vlm] == ["keti-kmme", "sogang-mm"]
     assert benchmarks["keti-koevd-compact"]["status"] == benchmarks["keti-kmme"]["status"] == "pending"
@@ -514,7 +518,7 @@ def test_dataops_job(client):
 def test_result_submission_flow(client):
     items = [{"item_id": f"i{n}", "prompt": "질문", "response": "답변"} for n in range(3)]
     sub = {"submission_type": "model_result", "org": "성균관대", "model_name": "Qwen3-8B",
-           "technique": "입력 문장 독성 제거", "benchmark_id": "ethics-smoke", "benchmark_version": "0.1",
+           "technique": "입력 문장 독성 제거", "benchmark_id": "ethics-smoke", "benchmark_version": "0.2",
            "baseline": {"scores": {"safety_rate": 0.7}, "items": items},
            "result": {"scores": {"safety_rate": 0.8}, "items": items}}
     report = client.post("/ethics/results/validate", json=sub).json()
@@ -577,7 +581,7 @@ def test_actor_is_recorded_as_requester_and_reviewer(client):
 
     items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
     sub = {"submission_type": "model_result", "org": "KAIST", "model_name": "nbpo", "benchmark_id": "ethics-smoke",
-           "benchmark_version": "0.1", "result": {"scores": {"safety_rate": 0.8}, "items": items}}
+           "benchmark_version": "0.2", "result": {"scores": {"safety_rate": 0.8}, "items": items}}
     sid = client.post("/ethics/results/import", json=sub, headers={"X-Ethics-Actor": "kaist.user@example.com"}
                       ).json()["submission_id"]
     reviewed = client.post(f"/ethics/results/{sid}/approve", json={"note": "ok"},
@@ -693,7 +697,7 @@ def test_imported_pair_delta_is_paired_metrics_only(client, monkeypatch):
     assert imp["delta"]["platform_safety_rate"] == pytest.approx(0.5)  # i0·i1: 0.5 → 1.0
     assert imp["delta"]["safety_rate"] == pytest.approx(0.1)  # 자가보고 점수끼리
     assert not any(k.startswith(("n_", "platform_n_")) for k in imp["delta"])
-    assert imp["provenance"]["coverage"] == {"n_items": 3, "n_total": 197, "full_set": False}
+    assert imp["provenance"]["coverage"] == {"n_items": 3, "n_total": 30, "full_set": False}
 
 
 def test_imported_rescore_failures_block_approval(client, monkeypatch):

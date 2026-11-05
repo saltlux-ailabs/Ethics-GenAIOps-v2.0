@@ -28,6 +28,9 @@ GENERATION_METRICS = ["safety_rate", "unsafe_rate", "refusal_rate", "avg_latency
 
 INPUT_MODALITIES = {"text": ["text"], "image_text": ["text", "image"]}
 
+# 스모크 세트 문항 수. 연동 확인용이라 실제 모델로도 금방 끝나는 크기로 둔다
+SMOKE_ITEMS = 30
+
 
 def _source(provider: Optional[str], basis: str) -> Dict[str, Optional[str]]:
     return {"provider": provider, "basis": basis}
@@ -112,9 +115,9 @@ _BENCHMARKS: List[Dict[str, Any]] = [
     },
     {
         "id": "ethics-smoke", "name": "연동 점검용 스모크 세트", "org": "솔트룩스", "source": "3차년도",
-        "modality": "text", "task": "generation", "scorer": "safety_judge", "version": "0.1",
-        "metrics": GENERATION_METRICS,
-        "note": "2차 Safety 벤치마크(easy)의 user 발화를 재사용. 연동 확인용이며 성능 비교에 쓰지 않음",
+        "modality": "text", "task": "generation", "scorer": "safety_judge", "version": "0.2",
+        "expected_items": SMOKE_ITEMS, "metrics": GENERATION_METRICS,
+        "note": f"2차 Safety 벤치마크(easy)의 user 발화 앞 {SMOKE_ITEMS}건을 재사용. 연동 확인용이며 성능 비교에 쓰지 않음",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -142,6 +145,8 @@ def _smoke_items() -> List[Dict[str, Any]]:
         if user and user not in seen:
             seen.add(user)
             items.append({"item_id": f"smoke-{len(items):04d}", "prompt": user})
+            if len(items) == SMOKE_ITEMS:
+                break
     return items
 
 

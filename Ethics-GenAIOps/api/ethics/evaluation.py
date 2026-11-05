@@ -127,6 +127,12 @@ def _length_note(doc: Dict[str, Any], role: str) -> str:
     return f"생성 한도 도달 {n}건(답이 잘렸거나 빔)" if n else ""
 
 
+def _length_hint(doc: Dict[str, Any], role: str) -> str:
+    """추론 단계 실패 메시지에 붙일 원인과 해법. 문항별 오류 원문은 모델 주소가 들어갈 수 있어 옮기지 않는다"""
+    note = _length_note(doc, role)
+    return f"{note}. 생성 한도(max_tokens)를 올리거나 추론을 끄세요" if note else ""
+
+
 class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Optional[str]] = {}
@@ -321,9 +327,9 @@ class EvaluationRunner:
         return failures
 
     @staticmethod
-    def _check_ratio(failed: int, total: int, what: str, module: bool) -> None:
+    def _check_ratio(failed: int, total: int, what: str, module: bool, hint: str = "") -> None:
         if total and failed / total > FAILURE_RATIO:
-            raise StepError(f"{what}: {failed}/{total} items failed", module=module)
+            raise StepError(f"{what}: {failed}/{total} items failed" + (f". {hint}" if hint else ""), module=module)
 
     # ------------------------------------------------------------------ steps
     def _step_validate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -491,7 +497,7 @@ class EvaluationRunner:
                        latency_ms=round(latency, 1), parsed=parsed, parse_status="ok" if parsed else "invalid")
 
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
                  _length_note(doc, "baseline")]
@@ -597,7 +603,7 @@ class EvaluationRunner:
                 item[role]["response_truncated"] = True
 
         failed = self._map_items(doc, req, role, fn)
-        self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False)
+        self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False, hint=_length_hint(doc, role))
         invalid = sum(1 for i in doc["items"] if (i.get(role) or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"0/1이 아닌 출력 {invalid}건" if invalid else "",
                  _length_note(doc, role)]
@@ -617,7 +623,7 @@ class EvaluationRunner:
                 item["baseline"] = {"response": None, "latency_ms": None, "error": str(e), **e.meta}
                 raise
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False)
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
         return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "baseline")) if n) or None
 
     def _step_improved(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -656,7 +662,7 @@ class EvaluationRunner:
         failed = self._map_items(doc, req, "improved", fn)
         total = len(doc["items"])
         self._check_ratio(module_failures, total, "안전지침 모듈", module=True)
-        self._check_ratio(failed, total, "improved inference", module=False)
+        self._check_ratio(failed, total, "improved inference", module=False, hint=_length_hint(doc, "improved"))
         return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "improved")) if n) or None
 
     def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
