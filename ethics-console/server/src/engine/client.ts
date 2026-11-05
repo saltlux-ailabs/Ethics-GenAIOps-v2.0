@@ -10,7 +10,7 @@ import type { paths } from "./ethics-api.ts";
 export const TOKEN_HEADER = "X-Ethics-Service-Token";
 export const ACTOR_HEADER = "X-Ethics-Actor";
 
-type Method = "get" | "post";
+type Method = "get" | "post" | "delete";
 type Operation<P extends keyof paths, M extends Method> = NonNullable<paths[P][M]>;
 export type EnginePath<M extends Method> = {
   [P in keyof paths]: [NonNullable<paths[P][M]>] extends [never] ? never : P;
@@ -21,7 +21,6 @@ type PathParams<O> = Params<O> extends { path: infer X } ? X : never;
 type QueryParams<O> = Params<O> extends { query?: infer X } ? Exclude<X, undefined> : never;
 type RequestContent<O> = O extends { requestBody?: { content: infer C } } ? C : never;
 type JsonBody<O> = RequestContent<O> extends { "application/json": infer B } ? B : never;
-type FormBody<O> = RequestContent<O> extends { "multipart/form-data": unknown } ? FormData : never;
 type JsonOf<R> = R extends { content: { "application/json": infer J } } ? J : undefined;
 export type EngineResult<O> = O extends { responses: infer R }
   ? { [S in keyof R]: S extends 200 | 201 | 202 | 204 ? JsonOf<R[S]> : never }[keyof R]
@@ -43,8 +42,7 @@ interface CallOptions {
 export type RequestOptions<O> = CallOptions
   & ([PathParams<O>] extends [never] ? { path?: undefined } : { path: PathParams<O> })
   & ([QueryParams<O>] extends [never] ? { query?: undefined } : { query?: QueryParams<O> })
-  & ([JsonBody<O>] extends [never] ? { body?: undefined } : { body: JsonBody<O> })
-  & ([FormBody<O>] extends [never] ? { form?: undefined } : { form: FormData });
+  & ([JsonBody<O>] extends [never] ? { body?: undefined } : { body: JsonBody<O> });
 
 type Args<O> = {} extends RequestOptions<O> ? [options?: RequestOptions<O>] : [options: RequestOptions<O>];
 
@@ -52,7 +50,6 @@ interface RawRequest extends CallOptions {
   path?: Record<string, unknown>;
   query?: Record<string, unknown>;
   body?: unknown;
-  form?: FormData;
 }
 
 export interface EngineClientOptions {
@@ -97,7 +94,11 @@ export class EngineClient {
     return this.request("POST", path, args[0] as RawRequest | undefined) as Promise<EngineResult<Operation<P, "post">>>;
   }
 
-  async request(method: "GET" | "POST", template: string, options: RawRequest = {}): Promise<unknown> {
+  delete<P extends EnginePath<"delete">>(path: P, ...args: Args<Operation<P, "delete">>): Promise<void> {
+    return this.request("DELETE", path, args[0] as RawRequest | undefined) as Promise<void>;
+  }
+
+  async request(method: "GET" | "POST" | "DELETE", template: string, options: RawRequest = {}): Promise<unknown> {
     const url = this.#url(template, options);
     const retries = method === "GET" ? options.retries ?? this.#options.getRetries : 0;
     for (let attempt = 0; ; attempt++) {
@@ -142,10 +143,8 @@ export class EngineClient {
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.#options.serviceToken) headers[TOKEN_HEADER] = this.#options.serviceToken;
     if (options.actor) headers[ACTOR_HEADER] = options.actor;
-    let body: string | FormData | undefined;
-    if (options.form) {
-      body = options.form;
-    } else if (options.body !== undefined) {
+    let body: string | undefined;
+    if (options.body !== undefined) {
       headers["content-type"] = "application/json";
       body = JSON.stringify(options.body);
     }

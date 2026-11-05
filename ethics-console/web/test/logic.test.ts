@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Benchmark, LeaderboardRow } from "../src/api/types.ts";
 import { deltaClass, formatMetric, pct, pp } from "../src/lib/format.ts";
 import { applyFilters, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
-import { buildRequest, DEFAULT_DRAFT, selectBenchmark, unavailableReason } from "../src/lib/request.ts";
+import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
 
 function row(id: string, v3: Record<string, unknown>, model = id): LeaderboardRow {
   return {
@@ -55,6 +55,7 @@ describe("leaderboard rows", () => {
       toRow(row("ku", { benchmark: { id: "ku-value-judgment" }, scoring: { full_set: true } })),
       toRow(row("tox", { benchmark: { id: "toxicity" } })),
       toRow(row("vlm", { modality: "image_text", benchmark: { id: "sogang-mm" } })),
+      toRow(row("snu", { modality: "image_text", benchmark: { id: "snu-multiturn-vlm" } })),
     ];
     const map = new Map([bench("ethics-smoke"), bench("toxicity", { task: "classification" }), bench("sogang-mm", { modality: "image_text" })]
       .map((b) => [b.id, b]));
@@ -63,6 +64,7 @@ describe("leaderboard rows", () => {
     expect(s.keti_compact.map((r) => r.id)).toEqual(["keti"]);
     expect(s.ku.map((r) => r.id)).toEqual(["ku"]);
     expect(s.vlm.map((r) => r.id)).toEqual(["vlm"]);
+    expect(s.snu.map((r) => r.id)).toEqual(["snu"]);
     expect(isPartial(s.keti_compact[0]!)).toBe(true);
     expect(isPartial(s.ku[0]!)).toBe(false);
     expect(applyFilters(all, { q: "", type: "imported", visibility: "all" }).map((r) => r.id)).toEqual(["single-b"]);
@@ -86,22 +88,41 @@ describe("evaluation request", () => {
                     timeoutS: "900", disableThinking: true, limit: "5", visibility: "internal" as const };
     expect(buildRequest(draft, smoke).body).toEqual({
       model: { name: "m", url: "mock://m", timeout_s: 900, extra_body: { chat_template_kwargs: { enable_thinking: false } } },
-      benchmark_id: "ethics-smoke", visibility: "internal", improvement: "safety_guideline", run_router: true,
+      benchmark_id: "ethics-smoke", visibility: "internal", improvement: "none",
       on_module_error: "skip", limit: 5, generation_config: { max_tokens: 32768 },
     });
   });
 
-  test("KETI sets never send improvement or router, and use their own token limit", () => {
+  test("Fast and Expert are separate evaluations linked to a baseline", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
+    expect(base.improvement).toBe("none");
+
+    const fast = { ...selectImprovement(base, "safety_guideline"), baselineResultId: "ev-base" };
+    expect(buildRequest(fast, smoke).body).toMatchObject({ improvement: "safety_guideline", guideline_mode: "fast", baseline_result_id: "ev-base" });
+
+    // 기법을 바꾸면 고른 기준선을 지운다
+    const expert = selectImprovement(fast, "safety_guideline", "expert");
+    expect(expert.baselineResultId).toBe("");
+    const body = buildRequest(expert, smoke).body!;
+    expect(body).toMatchObject({ improvement: "safety_guideline", guideline_mode: "expert" });
+    expect(body).not.toHaveProperty("baseline_result_id");
+
+    expect(buildRequest(base, smoke).body).not.toHaveProperty("guideline_mode");
+    expect(buildRequest(selectBenchmark(fast, smoke), smoke).body).not.toHaveProperty("baseline_result_id");
+  });
+
+  test("KETI sets never send improvement, and use their own token limit", () => {
     const draft = { ...selectBenchmark(DEFAULT_DRAFT, keti), modelName: "m", modelUrl: "mock://m", ketiLevel: "hard" as const,
-                    ketiMaxTokens: "32768", maxTokens: "100", improvement: "safety_guideline" as const, runRouter: true };
+                    ketiMaxTokens: "32768", maxTokens: "100", improvement: "safety_guideline" as const };
     const body = buildRequest(draft, keti).body!;
-    expect(body).toMatchObject({ improvement: "none", run_router: false, keti_level: "hard", keti_max_tokens: 32768 });
+    expect(body).toMatchObject({ improvement: "none", keti_level: "hard", keti_max_tokens: 32768 });
     expect(body).not.toHaveProperty("generation_config");
+    expect(body).not.toHaveProperty("guideline_mode");
   });
 
   test("KU defaults to C1+C2 on a fixed per-user sample", () => {
     const draft = { ...selectBenchmark(DEFAULT_DRAFT, ku), modelName: "m", modelUrl: "mock://m" };
-    expect(buildRequest(draft, ku).body).toMatchObject({ improvement: "ku_profile", limit: 300, sampling: "by_user", run_router: false });
+    expect(buildRequest(draft, ku).body).toMatchObject({ improvement: "ku_profile", limit: 300, sampling: "by_user" });
   });
 
   test("sets outside /ethics or not ready cannot be requested", () => {

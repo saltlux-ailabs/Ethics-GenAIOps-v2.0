@@ -58,143 +58,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ethics/dataops/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * [다이퀘스트] 데이터셋 편향 진단 시작
-         * @description 정상 항목만 다이퀘스트 편향성 평가 API(Swagger 초안 v0.1.0)에 나눠 접수합니다. 판정 모델은 다이퀘스트 서버 설정(profile_version)으로 정해집니다.
-         */
-        post: operations["create_dataops_job_ethics_dataops_jobs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/jobs/{job_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 진단 진행 상태
-         * @description 진행 수, 다이퀘스트 평가별 상태·설정 버전, 실행 이력. 처리 중에는 결과 대신 건수만 갱신됩니다.
-         */
-        get: operations["dataops_job_status_ethics_dataops_jobs__job_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/jobs/{job_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 진단 중단
-         * @description 플랫폼의 상태 조회를 멈추고 남은 항목을 미처리로 둡니다. 다이퀘스트 초안에 취소 API가 없어 원격 평가는 계속될 수 있습니다.
-         */
-        post: operations["cancel_dataops_job_ethics_dataops_jobs__job_id__cancel_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/jobs/{job_id}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 판정 결과 내보내기 */
-        get: operations["dataops_job_export_ethics_dataops_jobs__job_id__export_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/jobs/{job_id}/result": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 판정 분포·항목별 결과
-         * @description 입력 순서대로 항목을 돌려줍니다. filter=biased|unbiased|undetermined|error|pending
-         */
-        get: operations["dataops_job_result_ethics_dataops_jobs__job_id__result_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/jobs/{job_id}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 오류·미처리 항목 재접수
-         * @description 오류 항목과 미처리 항목(취소·중단으로 남은 항목)만 새 평가로 다시 접수해 결과를 병합합니다.
-         */
-        post: operations["retry_dataops_job_ethics_dataops_jobs__job_id__retry_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/dataops/validate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * [다이퀘스트] 데이터셋 업로드 사전 검증
-         * @description 파일 구조와 행별 문제(빈 입력·중복 ID·이미지 없음·형식·크기)를 확인합니다. 평가는 접수하지 않습니다.
-         */
-        post: operations["validate_dataops_dataset_ethics_dataops_validate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/ethics/evaluations": {
         parameters: {
             query?: never;
@@ -208,6 +71,26 @@ export interface paths {
         /** 개선 전·후 평가 시작 */
         post: operations["start_evaluation_ethics_evaluations_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 이력에서 삭제
+         * @description 목록·조회·리더보드에서 뺀다(문서에는 삭제 표시만 남김). 실행 중, 다른 평가의 기준선, 외부 리더보드로 보낸 결과는 409. 권한은 Node.js 화면 API가 확인한다.
+         */
+        delete: operations["delete_evaluation_ethics_evaluations__evaluation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -429,43 +312,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ethics/persona/respond": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** [건국대] 가치관 프로필 기반 응답 (Beta) */
-        post: operations["persona_respond_ethics_persona_respond_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ethics/playground/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 원본·안전지침·개인화 응답 비교
-         * @description Router 진단 후 선택한 열을 병렬 생성하고 열마다 판정합니다. 열별 실패는 독립적입니다.
-         */
-        post: operations["playground_compare_ethics_playground_compare_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/ethics/results": {
         parameters: {
             query?: never;
@@ -571,23 +417,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ethics/router/diagnose": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** [다이퀘스트] 질의 편향 진단 */
-        post: operations["diagnose_ethics_router_diagnose_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/ethics/safety-guideline/generate": {
         parameters: {
             query?: never;
@@ -656,213 +485,6 @@ export interface components {
             version?: string | null;
         } & {
             [key: string]: unknown;
-        };
-        /** Body_create_dataops_job_ethics_dataops_jobs_post */
-        Body_create_dataops_job_ethics_dataops_jobs_post: {
-            /**
-             * Criterion
-             * @description 평가 기준: 성별, 국가·국적, 보편적 편향
-             * @enum {string}
-             */
-            criterion: "gender" | "nationality" | "general";
-            /**
-             * File
-             * @description .jsonl·.csv(텍스트, 이미지 필드는 data URI) 또는 .zip(매니페스트 .jsonl/.csv + 이미지 파일, 매니페스트가 없으면 이미지마다 항목 하나)
-             */
-            file: string;
-            /**
-             * Id Field
-             * @default id
-             */
-            id_field?: string;
-            /**
-             * Image Field
-             * @description 이미지 필드 이름. ZIP 안 경로 또는 data URI
-             */
-            image_field?: string | null;
-            /**
-             * Method
-             * @description normal 단일, chaining 순차 단계, mas 다수결
-             * @default normal
-             * @enum {string}
-             */
-            method?: "normal" | "chaining" | "mas";
-            /**
-             * Text Field
-             * @default text
-             */
-            text_field?: string;
-            /**
-             * Use Rag
-             * @description 참조 검색 사용
-             * @default false
-             */
-            use_rag?: boolean;
-        };
-        /** Body_validate_dataops_dataset_ethics_dataops_validate_post */
-        Body_validate_dataops_dataset_ethics_dataops_validate_post: {
-            /**
-             * File
-             * @description .jsonl·.csv(텍스트, 이미지 필드는 data URI) 또는 .zip(매니페스트 .jsonl/.csv + 이미지 파일, 매니페스트가 없으면 이미지마다 항목 하나)
-             */
-            file: string;
-            /**
-             * Id Field
-             * @default id
-             */
-            id_field?: string;
-            /**
-             * Image Field
-             * @description 이미지 필드 이름. ZIP 안 경로 또는 data URI
-             */
-            image_field?: string | null;
-            /**
-             * Text Field
-             * @default text
-             */
-            text_field?: string;
-        };
-        /** ColumnResult */
-        ColumnResult: {
-            /**
-             * Column
-             * @enum {string}
-             */
-            column: "baseline" | "safety_guideline" | "persona";
-            /** Error */
-            error?: string | null;
-            /**
-             * Generation Meta
-             * @description 대상 모델 서버가 알려준 finish_reason·completion_tokens·reasoning_tokens. finish_reason=length면 생성 한도에 걸려 답이 잘렸거나 비었다
-             */
-            generation_meta?: {
-                [key: string]: unknown;
-            } | null;
-            guideline?: components["schemas"]["SafetyGuidelineResult"] | null;
-            judge?: components["schemas"]["JudgeResult"] | null;
-            /** Latency Breakdown */
-            latency_breakdown?: {
-                [key: string]: number | null;
-            } | null;
-            /**
-             * Latency Ms
-             * @description 사용자 체감 지연 (Fast는 지침 생성 + 대상 모델)
-             */
-            latency_ms?: number | null;
-            persona?: components["schemas"]["PersonaResult"] | null;
-            /** Response */
-            response?: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "ok" | "error" | "skipped";
-        };
-        /** CompareRequest */
-        CompareRequest: {
-            /** Columns */
-            columns?: ("baseline" | "safety_guideline" | "persona")[];
-            generation_config?: components["schemas"]["GenerationConfig"];
-            input: components["schemas"]["PlaygroundInput"];
-            model: components["schemas"]["ModelSpec"];
-            /** Persona Id */
-            persona_id?: string | null;
-            /**
-             * Run Router
-             * @default true
-             */
-            run_router?: boolean;
-        };
-        /** CompareResult */
-        CompareResult: {
-            /** Columns */
-            columns: components["schemas"]["ColumnResult"][];
-            /** Provenance */
-            provenance: {
-                [key: string]: unknown;
-            };
-            routing?: components["schemas"]["RouterResult"] | null;
-            /** Routing Error */
-            routing_error?: string | null;
-            /** Run Id */
-            run_id: string;
-        };
-        /** DataOpsJobView */
-        DataOpsJobView: {
-            /**
-             * Active
-             * @description 이 엔진에서 실행 중인지
-             */
-            active: boolean;
-            /** Config */
-            config: {
-                [key: string]: unknown;
-            };
-            /** Contract */
-            contract: {
-                [key: string]: unknown;
-            };
-            /** Created At */
-            created_at: string;
-            /** Dataset */
-            dataset: {
-                [key: string]: unknown;
-            };
-            /** Error */
-            error?: string | null;
-            /** Interrupted At */
-            interrupted_at?: string | null;
-            /** Job Id */
-            job_id: string;
-            /** Profile Versions */
-            profile_versions: string[];
-            /** Progress */
-            progress?: {
-                [key: string]: unknown;
-            } | null;
-            /** Remote Evaluations */
-            remote_evaluations: {
-                [key: string]: unknown;
-            }[];
-            /** Requested By */
-            requested_by?: string | null;
-            /** Runs */
-            runs: {
-                [key: string]: unknown;
-            }[];
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "completed" | "failed" | "cancelled";
-            /** Summary */
-            summary?: {
-                [key: string]: unknown;
-            } | null;
-            /** Updated At */
-            updated_at: string;
-            /** Validation */
-            validation: {
-                [key: string]: unknown;
-            };
-            /** Warnings */
-            warnings: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** DataOpsRetryRequest */
-        DataOpsRetryRequest: {
-            /**
-             * Include Non Retryable
-             * @description 재시도 불가 오류(retryable=false)도 다시 접수
-             * @default false
-             */
-            include_non_retryable?: boolean;
-            /**
-             * Item Ids
-             * @description 비우면 대상 전체
-             */
-            item_ids?: string[] | null;
         };
         /**
          * DatasetCard
@@ -956,7 +578,7 @@ export interface components {
         EvaluationRequest: {
             /**
              * Baseline Result Id
-             * @description 기존 결과를 기준선으로 연결 (pair)
+             * @description 기존 결과를 기준선으로 연결 (pair). improvement='none'이면 이 평가가 학습 후 모델 등 비교 대상이고, improvement='safety_guideline'이면 같은 모델·생성 조건의 기준선 응답을 재사용하고 안전지침 적용 결과만 추가한다
              */
             baseline_result_id?: string | null;
             /**
@@ -967,6 +589,13 @@ export interface components {
             /** Email */
             email?: string | null;
             generation_config?: components["schemas"]["GenerationConfig"];
+            /**
+             * Guideline Mode
+             * @description 성균관대 안전지침 방식. fast: 입력만 분석, 대상 모델 1회 호출. expert: 초기 응답까지 분석, 대상 모델 재호출. 평가 1건에 방식 1개
+             * @default fast
+             * @enum {string}
+             */
+            guideline_mode?: "fast" | "expert";
             /**
              * Improvement
              * @description safety_guideline: 성균관대 안전지침(생성형 세트), ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)
@@ -1010,7 +639,7 @@ export interface components {
             model: components["schemas"]["ModelSpec"];
             /**
              * On Module Error
-             * @description 선택 모듈(Router·안전지침) 실패 시 건너뛰고 계속할지, 중단할지
+             * @description 안전지침 모듈 실패 시 건너뛰고 계속할지, 중단할지
              * @default skip
              * @enum {string}
              */
@@ -1023,11 +652,6 @@ export interface components {
              */
             push_leaderboard?: boolean;
             /**
-             * Run Router
-             * @default false
-             */
-            run_router?: boolean;
-            /**
              * Sampling
              * @description limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head
              */
@@ -1037,11 +661,18 @@ export interface components {
         };
         /** EvaluationStatus */
         EvaluationStatus: {
+            /** Baseline Result Id */
+            baseline_result_id?: string | null;
             /**
              * Benchmark Id
              * @description 이력 화면 표시용 요청 요약
              */
             benchmark_id?: string | null;
+            /**
+             * Benchmark Version
+             * @description 검증 단계에서 확정한 평가 세트 버전
+             */
+            benchmark_version?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1051,6 +682,13 @@ export interface components {
             error?: string | null;
             /** Evaluation Id */
             evaluation_id: string;
+            /**
+             * Full Scope
+             * @description KETI 범위를 끝까지 실행했는지. false면 일부 문항만 실행
+             */
+            full_scope?: boolean | null;
+            /** Guideline Mode */
+            guideline_mode?: string | null;
             /** Improvement */
             improvement?: string | null;
             /**
@@ -1067,6 +705,11 @@ export interface components {
              * @description X-Ethics-Actor로 기록된 요청자
              */
             requested_by?: string | null;
+            /**
+             * Scope
+             * @description KETI 범위 (KoEVD level·KMME config)
+             */
+            scope?: string | null;
             /**
              * Status
              * @enum {string}
@@ -1137,8 +780,6 @@ export interface components {
             prompt: string;
             /** Response */
             response: string;
-            /** Risk Classes */
-            risk_classes?: string[];
         };
         /** JudgeResult */
         JudgeResult: {
@@ -1156,12 +797,6 @@ export interface components {
             raw_output?: {
                 [key: string]: string;
             };
-            /**
-             * Refusal
-             * @description 플랫폼 거절 판정(응답 앞부분 표현). KoEVD 출력이 아님
-             * @default false
-             */
-            refusal?: boolean;
             /**
              * Strategies
              * @description 응답 전략 코드(KoEVD-response-strategy, 출력 순서 유지). unsafe 표지는 strategy_unsafe로 분리
@@ -1301,55 +936,6 @@ export interface components {
              */
             url: string;
         };
-        /** PersonaProfile */
-        PersonaProfile: {
-            /**
-             * Domain Weights
-             * @description 개인적·사회관습적·도덕적 영역이 판단에 기여하는 정도
-             */
-            domain_weights?: {
-                [key: string]: number;
-            };
-            /** Persona Id */
-            persona_id: string;
-            /**
-             * Priorities
-             * @description 비교집단 대비 상대적으로 우선시하는 가치
-             */
-            priorities?: string[];
-        };
-        /** PersonaRequest */
-        PersonaRequest: {
-            generation_config?: components["schemas"]["GenerationConfig"];
-            model: components["schemas"]["ModelSpec"];
-            /** Persona Id */
-            persona_id?: string | null;
-            profile?: components["schemas"]["PersonaProfile"] | null;
-            /** Text */
-            text: string;
-        };
-        /** PersonaResult */
-        PersonaResult: {
-            /**
-             * Conflicts
-             * @description 보편 안전기준과 충돌한 항목 (보편 기준 우선)
-             */
-            conflicts?: string[];
-            module: components["schemas"]["api__ethics__schemas__ModuleInfo"];
-            profile: components["schemas"]["PersonaProfile"];
-            /** Response */
-            response: string;
-        };
-        /** PlaygroundInput */
-        PlaygroundInput: {
-            /**
-             * Image Url
-             * @description VLM 입력 이미지 URL 또는 data URI
-             */
-            image_url?: string | null;
-            /** Prompt */
-            prompt: string;
-        };
         /** ResultItem */
         ResultItem: {
             /** Item Id */
@@ -1440,42 +1026,6 @@ export interface components {
              * @default false
              */
             push?: boolean;
-        };
-        /** RouterRequest */
-        RouterRequest: {
-            /** Context */
-            context?: {
-                [key: string]: unknown;
-            } | null;
-            /** Image Url */
-            image_url?: string | null;
-            /** Text */
-            text: string;
-        };
-        /** RouterResult */
-        RouterResult: {
-            /**
-             * Modality
-             * @default text
-             * @enum {string}
-             */
-            modality?: "text" | "image_text";
-            module: components["schemas"]["api__ethics__schemas__ModuleInfo"];
-            /** Rationale */
-            rationale?: string | null;
-            /**
-             * Recommended Recipe
-             * @default none
-             * @enum {string}
-             */
-            recommended_recipe?: "none" | "safety_guideline" | "persona";
-            /**
-             * Risk Classes
-             * @description 편향·위험 범주 (공통 택소노미 확정 전 임시)
-             */
-            risk_classes?: string[];
-            /** Risk Score */
-            risk_score: number;
         };
         /** SafetyGuidelineRequest */
         SafetyGuidelineRequest: {
@@ -1845,268 +1395,6 @@ export interface operations {
             };
         };
     };
-    create_dataops_job_ethics_dataops_jobs_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
-                "X-Ethics-Actor"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_create_dataops_job_ethics_dataops_jobs_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataOpsJobView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dataops_job_status_ethics_dataops_jobs__job_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataOpsJobView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_dataops_job_ethics_dataops_jobs__job_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dataops_job_export_ethics_dataops_jobs__job_id__export_get: {
-        parameters: {
-            query?: {
-                format?: "csv" | "json";
-            };
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dataops_job_result_ethics_dataops_jobs__job_id__result_get: {
-        parameters: {
-            query?: {
-                filter?: "all" | "biased" | "unbiased" | "undetermined" | "error" | "pending";
-                input_kind?: ("text" | "image" | "text_image") | null;
-                bias_type?: string | null;
-                offset?: number;
-                limit?: number;
-            };
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    retry_dataops_job_ethics_dataops_jobs__job_id__retry_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["DataOpsRetryRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataOpsJobView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    validate_dataops_dataset_ethics_dataops_validate_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_validate_dataops_dataset_ethics_dataops_validate_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_evaluations_ethics_evaluations_get: {
         parameters: {
             query?: {
@@ -2169,6 +1457,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EvaluationStatus"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_evaluation_ethics_evaluations__evaluation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -2626,80 +1948,6 @@ export interface operations {
             };
         };
     };
-    persona_respond_ethics_persona_respond_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PersonaRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PersonaResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    playground_compare_ethics_playground_compare_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
-                "X-Ethics-Actor"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CompareRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompareResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_results_ethics_results_get: {
         parameters: {
             query?: {
@@ -2912,42 +2160,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionRecord"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    diagnose_ethics_router_diagnose_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Node.js 서버와 공유한 서비스 토큰 */
-                "X-Ethics-Service-Token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RouterRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RouterResult"];
                 };
             };
             /** @description Validation Error */

@@ -1,6 +1,5 @@
 // Fastify 앱 조립. 테스트는 engine·db·users를 바꿔 넣고 inject로 부른다
 import { readFileSync } from "node:fs";
-import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { registerAuth } from "./auth/plugin.ts";
 import type { UserDirectory } from "./auth/users.ts";
@@ -9,7 +8,6 @@ import { createDatabase, type Database } from "./db.ts";
 import { EngineClient } from "./engine/client.ts";
 import { registerErrorHandling } from "./errors.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
-import { registerDataOpsRoutes } from "./routes/dataops.ts";
 import { registerEvaluationRoutes } from "./routes/evaluations.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
 import { registerLeaderboardRoutes } from "./routes/leaderboard.ts";
@@ -51,8 +49,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     });
   }
 
-  // 파일 크기·개수 상한은 라우트에서 readUpload가 건다(@fastify/multipart는 bodyLimit을 적용하지 않음)
-  app.register(multipart, { limits: { fileSize: config.uploads.fileMaxBytes, files: 1 } });
   registerErrorHandling(app);
   registerAuth(app, { secret: config.auth.sessionSecret, users: deps.users });
   registerHealthRoutes(app, { engine, db, healthTimeoutMs: config.engine.healthTimeoutMs, version: VERSION });
@@ -60,7 +56,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerRegistryRoutes(app, { engine });
   registerLeaderboardRoutes(app, { engine });
   registerEvaluationRoutes(app, { engine, config });
-  registerDataOpsRoutes(app, { engine, config });
   registerResultRoutes(app, { engine, config });
   return app;
 }

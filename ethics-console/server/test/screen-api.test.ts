@@ -47,6 +47,15 @@ function engineHandler(evaluations: Map<string, Status>) {
       evaluations.set(created.evaluation_id, created);
       return json(res, 202, { ...created, status: "queued" });
     }
+    const single = /^\/ethics\/evaluations\/([^/]+)$/.exec(path);
+    if (req.method === "DELETE" && single) {
+      const id = decodeURIComponent(single[1] ?? "");
+      if (id === "ev-in-use") return json(res, 409, { detail: "이 평가를 기준선으로 쓰는 평가가 있어 삭제할 수 없습니다" });
+      if (!evaluations.delete(id)) return json(res, 404, { detail: "evaluation not found" });
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
     if (match) {
       const [, id, action] = match;
       const found = evaluations.get(decodeURIComponent(id ?? ""));
@@ -91,7 +100,7 @@ describe("screen API", () => {
     await engine.close();
   });
 
-  const as = (user: string, method: "GET" | "POST", url: string, payload?: object) =>
+  const as = (user: string, method: "GET" | "POST" | "DELETE", url: string, payload?: object) =>
     app.inject({ method, url, payload, headers: { authorization: `Bearer ${tokens[user]}` } });
   const ids = (body: { evaluation_id: string }[]) => body.map((s) => s.evaluation_id).sort();
 
@@ -159,6 +168,24 @@ describe("screen API", () => {
     assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
     assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("delete is limited to the requester and admins, and engine refusals pass through", async () => {
+    assert.equal((await as("dev-requester", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal((await as("dev-viewer", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal((await as("dev-approver", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal(engine.requests.some((r) => r.method === "DELETE"), false);
+
+    const own = await as("dev-requester", "DELETE", "/api/evaluations/ev-int");
+    assert.equal(own.statusCode, 204);
+    assert.equal(engine.requests.at(-1)?.headers["x-ethics-actor"], "dev-requester");
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-int")).statusCode, 404);
+
+    assert.equal((await as("dev-admin", "DELETE", "/api/evaluations/ev-other")).statusCode, 204);
+    evaluations.set("ev-in-use", status("ev-in-use", "dev-requester", "public"));
+    const inUse = await as("dev-requester", "DELETE", "/api/evaluations/ev-in-use");
+    assert.equal(inUse.statusCode, 409);
+    assert.match(inUse.json().error.message, /기준선/);
   });
 
   test("leaderboard hides internal rows and contact details without internal:read", async () => {

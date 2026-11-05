@@ -1,9 +1,9 @@
-// 6단계 진행 표시 (validate → diagnose → baseline → improved → evaluate → register)
+// 단계 진행 표시 (validate → baseline → improved → evaluate → register). 이전 평가에는 diagnose가 남아 있을 수 있다
 import type { StepStatus } from "../api/types.ts";
 
 const STATE_LABELS: Record<string, string> = { pending: "대기", running: "실행 중", completed: "완료", failed: "실패", skipped: "건너뜀" };
 
-export function Steps({ steps, compact = false }: { steps: StepStatus[]; compact?: boolean }) {
+export function Steps({ steps }: { steps: StepStatus[] }) {
   return (
     <div className="steps">
       {steps.map((s) => {
@@ -12,12 +12,12 @@ export function Steps({ steps, compact = false }: { steps: StepStatus[]; compact
         return (
           <div key={s.key} className={`step ${state}`}>
             <b>{s.label}</b>
-            {!compact && <span className="small muted">{s.org}</span>}
+            <span className="small muted">{s.org}</span>
             <span className="st">
               {STATE_LABELS[state] ?? state}
               {progress?.total ? ` · ${progress.current ?? 0}/${progress.total}` : ""}
             </span>
-            {!compact && s.error && <span className="small">{s.error}</span>}
+            {s.error && <span className="small">{s.error}</span>}
           </div>
         );
       })}

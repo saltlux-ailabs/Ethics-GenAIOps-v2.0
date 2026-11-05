@@ -198,11 +198,24 @@ tr[aria-selected="true"] td { background: var(--accent-soft); }
 .state-line { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
 .err-detail { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent-ink); cursor: pointer; text-decoration: underline; font-size: inherit; }
-.ev-list { display: flex; flex-direction: column; gap: 10px; }
-.ev-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; color: inherit; text-decoration: none; }
-.ev-card:hover { border-color: var(--accent); }
+.err-text { color: var(--bad); }
 .sample { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .sample .resp { min-height: 0; }
-.coming { display: flex; flex-direction: column; gap: 8px; }
 td .btn, td.mono { white-space: nowrap; }
+.badges:empty { display: none; }
+.model-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lb-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.lb-filters { flex: 0 1 500px; flex-wrap: nowrap; min-width: min(100%, 320px); }
+.lb-filters .input { padding: 6px 10px; font-size: 12.5px; min-height: 32px; }
+.lb-filters input { flex: 1 1 160px; }
+@media (max-width: 600px) { .lb-filters { flex-wrap: wrap; } }
+.info-btn { flex: none; width: 36px; height: 36px; display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+.info-btn:hover { color: var(--accent-ink); border-color: var(--accent); }
+.modal { width: min(640px, calc(100vw - 32px)); max-height: min(80vh, 720px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); box-shadow: var(--shadow); overflow: hidden; }
+.modal::backdrop { background: rgba(15, 17, 21, 0.45); }
+.modal-body { display: flex; flex-direction: column; gap: 16px; padding: 0 22px 22px; max-height: min(80vh, 720px); overflow-y: auto; }
+.modal-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 10px; background: var(--panel); }
+.modal section { display: flex; flex-direction: column; gap: 6px; word-break: keep-all; }
+.modal h3 { font-size: 13.5px; font-weight: 700; }
+.modal p { margin: 0; font-size: 13px; color: var(--muted); }
 th .small { white-space: normal; font-weight: 400; }

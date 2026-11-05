@@ -99,6 +99,18 @@ export function useStartEvaluation() {
   });
 }
 
+export function useDeleteEvaluation(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<null>(`/api/evaluations/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: () => {
+      client.removeQueries({ queryKey: ["evaluation", id] });
+      client.removeQueries({ queryKey: ["report", id] });
+      return Promise.all([client.invalidateQueries({ queryKey: ["evaluations"] }), client.invalidateQueries({ queryKey: ["leaderboard"] })]);
+    },
+  });
+}
+
 export function useRetryEvaluation(id: string) {
   const client = useQueryClient();
   return useMutation({

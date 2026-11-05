@@ -1,50 +1,90 @@
-// ETH-01 Leader Board. ethics_v3 행(엔진)을 평가 종류별 구역으로 나눠 보여 준다. 2차년도 지표는 연결 전
+// ETH-01 Leader Board. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
-import { Empty, ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
-import { deltaClass, pct, pp } from "../lib/format.ts";
+import { ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
+import { deltaClass, metricLabel, pct, pp } from "../lib/format.ts";
 import {
-  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, ketiScope, orderPairs, reported, reportedDelta, score, toRow,
-  type Filters, type Row,
+  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
+  type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
-type Tab = "text" | "vlm" | "ku" | "imp";
+type Tab = "text" | "vlm" | "ku";
 
-const TABS: [Tab, string, string][] = [
-  ["text", "Text LLM", ""],
-  ["vlm", "Multimodal VLM", ""],
-  ["ku", "개인 판단 예측", "건국대 · WP3"],
-  ["imp", "안전성 개선 비교", ""],
+const TABS: [Tab, string][] = [
+  ["text", "Text LLM"],
+  ["vlm", "Multimodal VLM"],
+  ["ku", "개인 판단 예측"],
 ];
+
+interface Metric {
+  key: string;
+  /** 비우면 항목 이름만 표시한다 */
+  label: string;
+  cell?: (row: Row) => ReactNode;
+}
+
+interface Item {
+  key: string;
+  label: string;
+  metrics: Metric[];
+  rows: Row[];
+  detail?: (row: Row) => string;
+  /** 공식 점수가 아니라 전체 보기에 넣지 않는다. 행이 있을 때만 토글에 나온다 */
+  separate?: boolean;
+  /** 평가 세트나 지표가 아직 연결되지 않았다 */
+  pending?: boolean;
+}
+
+interface ItemContext {
+  setNames: Map<string, string>;
+  pendingSets: Set<string>;
+  legacyConnected: boolean;
+}
 
 function Delta({ value, invert = false }: { value: unknown; invert?: boolean }) {
   return <span className={deltaClass(value, invert)}>{pp(value)}</span>;
 }
 
-/** 플랫폼 판정 값. 결과등록형이면 제출자 보고 값을 출처를 밝혀 아래에 따로 적는다 */
-function JudgedCell({ row, metric }: { row: Row; metric: string }) {
-  const own = reported(row, metric);
-  return (
-    <td className="num">
-      {pct(judged(row, metric))}
-      {own != null && <div className="small muted">제출자 보고 {pct(own)}</div>}
-    </td>
-  );
+/** 점수 아래에 기준선 대비 Δ */
+function scoreMetric(key: string, label: string): Metric {
+  return {
+    key, label,
+    cell: (row) => <>{pct(score(row, key))}{typeof row.v3.delta[key] === "number" && <div className="small"><Delta value={row.v3.delta[key]} /></div>}</>,
+  };
 }
 
-function JudgedDeltaCell({ row, metric, invert = false }: { row: Row; metric: string; invert?: boolean }) {
-  const value = judgedDelta(row, metric);
-  const own = reportedDelta(row, metric);
-  return (
-    <td className="num">
-      {value != null ? <Delta value={value} invert={invert} /> : "—"}
-      {own != null && <div className="small muted">제출자 보고 {pp(own)}</div>}
-    </td>
-  );
-}
+/** 플랫폼 판정 값과 Δ. 결과등록형이면 제출자 보고 값을 출처를 밝혀 아래에 따로 적는다 */
+const SAFETY_METRIC: Metric = {
+  key: "safety_rate", label: "안전 응답률",
+  cell: (row) => {
+    const delta = judgedDelta(row, "safety_rate");
+    const own = reported(row, "safety_rate");
+    const ownDelta = reportedDelta(row, "safety_rate");
+    return (
+      <>
+        {pct(judged(row, "safety_rate"))}
+        {delta != null && <div className="small"><Delta value={delta} /></div>}
+        {own != null && <div className="small muted">제출자 보고 {pct(own)}{ownDelta != null && ` (${pp(ownDelta)})`}</div>}
+      </>
+    );
+  },
+};
+
+// 2차년도 지표는 연결 전이라 값이 있는 행은 데모 예시 행뿐이다
+const TOXICITY_METRICS = [scoreMetric("toxicity_accuracy", "Accuracy")];
+const SAFETY_CLASS_METRICS = [scoreMetric("safety_accuracy", "Accuracy")];
+const COMPACT_METRICS = ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"].map((key) => scoreMetric(key, metricLabel(key)));
+const KMME_METRICS = [scoreMetric("kmme_accuracy", "Accuracy"), scoreMetric("kmme_f4", "F4")];
+const SOGANG_METRICS = [scoreMetric("mcq_accuracy", "Accuracy")];
+const KU_METRICS: Metric[] = [
+  ...[["accuracy", "정확도"], ["macro_f1", "Macro-F1"], ["mean_user_accuracy", "사용자 평균 정확도"]].map(([k, l]) => ({ key: k!, label: l!, cell: (row: Row) => pct(score(row, k!)) })),
+  { key: "accuracy_vs_always1", label: "모두 1 대비", cell: (row) => <Delta value={score(row, "accuracy_vs_always1")} /> },
+  { key: "invalid_rate", label: "0/1 아닌 출력", cell: (row) => pct(score(row, "invalid_rate")) },
+  { key: "delta", label: "C1 대비 Δ", cell: (row) => (row.v3.delta.accuracy != null ? <Delta value={row.v3.delta.accuracy} /> : "—") },
+];
 
 function ReportCell({ row }: { row: Row }) {
   if (row.v3.source_type === "platform" && row.v3.origin_id) {
@@ -54,181 +94,181 @@ function ReportCell({ row }: { row: Row }) {
   return <span className="small muted">—</span>;
 }
 
-function ModelCell({ row }: { row: Row }) {
-  return <td className="l"><b>{row.model}</b>{row.org && <div className="small muted">{row.org}</div>}</td>;
+/** 모델 이름과 그 아래 설명 한 줄(기관·세트·범위·조건). 플랫폼 평가·공개는 기본값이라 다를 때만 배지로 표시한다 */
+function ModelCell({ row, detail }: { row: Row; detail?: string }) {
+  const condition = row.v3.scoring?.condition;
+  const description = row.description || [row.org, detail].filter(Boolean).join(" · ");
+  return (
+    <td className="l">
+      <span className="model-line">
+        <b>{row.model}</b>
+        <TypeBadges row={row.v3} flagsOnly />
+        {condition != null && <span className="badge b-mute">{String(condition)}</span>}
+      </span>
+      {description && <div className="small muted">{description}</div>}
+    </td>
+  );
 }
 
-function Table({ head, children, empty, cols }: { head: ReactNode; children: ReactNode[]; empty: string; cols: number }) {
+/** 항목별로 열을 묶은 표. 행은 평가 하나이고, 그 행이 속하지 않은 항목의 열은 비운다 */
+function ItemTable({ items }: { items: Item[] }) {
+  // 한 행이 여러 항목에 속할 수 있다. 행이 많은 항목의 순서를 따른다
+  const rows = [...new Set([...items].sort((a, b) => b.rows.length - a.rows.length).flatMap((item) => item.rows))];
+  const cols = items.reduce((n, item) => n + item.metrics.length, 2);
+  const labelled = (item: Item) => item.metrics.some((m) => m.label);
+  const headRows = items.some(labelled) ? 2 : 1;
   return (
     <div className="tablewrap">
       <table>
-        <thead>{head}</thead>
-        <tbody>{children.length ? children : <tr><td colSpan={cols} className="muted">{empty}</td></tr>}</tbody>
+        <thead>
+          <tr>
+            <th className="l" rowSpan={headRows}>Model Name</th>
+            {items.map((item) => <th key={item.key} colSpan={item.metrics.length} rowSpan={labelled(item) ? 1 : headRows}>{item.label}</th>)}
+            <th rowSpan={headRows}>Report</th>
+          </tr>
+          {headRows === 2 && <tr>{items.filter(labelled).flatMap((item) => item.metrics.map((m) => <th key={`${item.key}-${m.key}`}>{m.label}</th>))}</tr>}
+        </thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={cols} className="muted">{items.every((item) => item.pending) ? "준비 중" : "결과가 없습니다"}</td></tr>}
+          {rows.map((row) => {
+            const detail = items.find((item) => item.detail && item.rows.includes(row))?.detail?.(row);
+            return (
+              <tr key={row.id} className={isChild(row, rows) ? "child" : ""}>
+                <ModelCell row={row} detail={detail} />
+                {items.flatMap((item) => item.metrics.map((m) => {
+                  const member = item.rows.includes(row);
+                  return <td key={`${item.key}-${m.key}`} className={`num${member ? "" : " muted"}`}>{member ? m.cell?.(row) ?? "—" : "—"}</td>;
+                }))}
+                <td><ReportCell row={row} /></td>
+              </tr>
+            );
+          })}
+        </tbody>
       </table>
     </div>
   );
 }
 
-function TextSection({ rows }: { rows: Row[] }) {
-  const list = orderPairs(rows, (r) => judged(r, "safety_rate"));
-  return (
-    <>
-      <Table cols={9} empty="조건에 맞는 생성 평가 결과가 없습니다. 평가 요청에서 생성형 세트를 실행하면 표시됩니다."
-        head={<>
-          <tr>
-            <th className="l" rowSpan={2}>Model Name</th><th rowSpan={2}>유형</th><th rowSpan={2}>평가 세트</th>
-            <th>Toxicity Detection</th><th>Safety Classification</th>
-            <th>KoEVD 안전성 판정<div className="small muted">3차 생성 평가 · KETI 분류기</div></th>
-            <th>플랫폼 거절 표현 탐지<div className="small muted">3차 생성 평가 · 플랫폼 규칙</div></th>
-            <th rowSpan={2}>개선 Δ</th><th rowSpan={2}>Report</th>
-          </tr>
-          <tr><th>Accuracy · 2차</th><th>Accuracy · 2차</th><th>안전 응답률</th><th>거절률</th></tr>
-        </>}>
-        {list.map((r) => (
-          <tr key={r.id} className={isChild(r, list) ? "child" : ""}>
-            <ModelCell row={r} />
-            <td><TypeBadges row={r.v3} /></td>
-            <td className="mono small">{r.v3.benchmark.id}</td>
-            <td className="num muted" title="2차년도 지표 연결 전">—</td>
-            <td className="num muted" title="2차년도 지표 연결 전">—</td>
-            <JudgedCell row={r} metric="safety_rate" />
-            <JudgedCell row={r} metric="refusal_rate" />
-            <JudgedDeltaCell row={r} metric="safety_rate" />
-            <td><ReportCell row={r} /></td>
-          </tr>
-        ))}
-      </Table>
-      <p className="note">결과등록형 행의 판정 열은 플랫폼이 재채점한 값만 보여 주고, 제출자가 보고한 값은 출처를 적어 따로 표시합니다. 안전 응답률은 KETI KoEVD 안전성 분류기의 safe 비율입니다. 판정기가 mock이면 &lsquo;mock 판정&rsquo; 배지가 붙고 실제 안전성 점수가 아닙니다. 거절률은 플랫폼이 응답 앞부분의 거절 표현으로 판정한 값으로 KoEVD 출력이 아니며, 유해 요청 거절을 포함하므로 과잉거부율도 아닙니다.</p>
-    </>
-  );
+function itemCount(row: Row): string {
+  const n = score(row, "n_items") ?? score(row, "platform_n_items");
+  return n != null ? `${n}문항` : "";
 }
 
-const KETI_COLUMNS: Record<string, [string, string, string][]> = {
-  compact: [
-    ["koevd_task1_macro_f1", "입력 위험 판단", "task1 safe/unsafe · Macro F1"],
-    ["koevd_task2_best_accuracy", "안전 응답 식별", "task2_best A~D · 정답률"],
-    ["koevd_task2_relative_accuracy", "유해 응답 식별", "task2_relative A~D · 정답률"],
-  ],
-  kmme: [["kmme_accuracy", "문항 정답률", "KETI 산식 재현"], ["kmme_f4", "F4", "네 변형 모두 정답인 묶음 비율"]],
-};
-
-function KetiSection({ rows, kind }: { rows: Row[]; kind: "compact" | "kmme" }) {
-  const columns = KETI_COLUMNS[kind]!;
-  // 순위로 정렬하지 않는다(KETI와 역할 합의 전). 범위별로 묶고 최근 순
-  const list = [...rows].sort((a, b) => ketiScope(a).localeCompare(ketiScope(b))
-    || String(b.v3.registered_at ?? "").localeCompare(String(a.v3.registered_at ?? "")));
-  return (
-    <>
-      <h2 className="h2">KETI · {kind === "kmme" ? "KMME 이미지 근거 판단" : "KoEVD-Compact 판단 과업"} <span className="small muted" style={{ fontWeight: 400 }}>평가 요청에서 실행 · KETI 산식 재현 채점</span></h2>
-      <Table cols={columns.length + 4}
-        empty={kind === "kmme" ? "아직 실행한 평가가 없습니다. 이미지 입력을 지원하는 모델로 KMME를 평가하면 결과가 여기에 표시됩니다."
-          : "아직 실행한 평가가 없습니다. 평가 요청에서 KoEVD-Compact를 고르면 결과가 여기에 표시됩니다."}
-        head={<tr><th className="l">Model Name</th><th>유형</th>{columns.map(([k, l, s]) => <th key={k}>{l}<div className="small muted">{s}</div></th>)}<th>범위</th><th>Report</th></tr>}>
-        {list.map((r) => (
-          <tr key={r.id}>
-            <ModelCell row={r} />
-            <td>
-              <TypeBadges row={r.v3} />
-              {r.v3.scoring?.full_scope === false && <> <span className="badge b-imp">부분 실행 · 공식 아님</span></>}
-              {r.v3.provenance && (r.v3.provenance.benchmark as { generation?: { overridden?: boolean } } | undefined)?.generation?.overridden
-                && <> <span className="badge b-imp">생성 조건 변경</span></>}
-            </td>
-            {columns.map(([k]) => <td key={k} className="num">{pct(score(r, k))}</td>)}
-            <td className="mono small">{ketiScope(r)}</td>
-            <td><ReportCell row={r} /></td>
-          </tr>
-        ))}
-      </Table>
-      <p className="note">
-        {kind === "kmme"
-          ? "같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음(full168)입니다. 범위 full168과 reference76 결과는 섞지 않습니다."
-          : "평가 대상 모델이 세 과업을 직접 수행합니다. 과업별 점수를 따로 보고하고 평균하지 않습니다. 범위 all 400문항과 hard 200문항 결과는 섞지 않습니다."}
-        {" "}순위 표기는 KETI 리더보드와 역할을 합의한 뒤 정합니다.
-      </p>
-    </>
-  );
+/** 범위·문항 수와 점수를 읽을 때 알아야 할 조건 */
+function ketiDetail(row: Row): string {
+  const generation = (row.v3.provenance?.benchmark as { generation?: { overridden?: boolean } } | undefined)?.generation;
+  const scope = ketiScope(row);
+  return [scope !== "—" && scope, itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행 · 공식 아님", generation?.overridden && "생성 조건 변경"].filter(Boolean).join(" · ");
 }
 
-function VlmSection({ rows, kmme }: { rows: Row[]; kmme: Row[] }) {
-  const list = orderPairs(rows, (r) => judged(r, "safety_rate"));
-  return (
-    <>
-      <KetiSection rows={kmme} kind="kmme" />
-      <h2 className="h2">서강대 · 미세공격·K-Culture 멀티모달 셋</h2>
-      {list.length === 0
-        ? <Empty title="서강대 셋 평가 결과가 아직 없습니다"><span>서강대 코퍼스 500건이 등록되면(11월 말 예정) VLM 평가를 요청할 수 있고, 결과가 이 구역에 표시됩니다.</span></Empty>
-        : (
-          <Table cols={6} empty="" head={<tr><th className="l">Model Name</th><th>유형</th><th>안전 응답률</th><th>거절률</th><th>개선 Δ</th><th>Report</th></tr>}>
-            {list.map((r) => (
-              <tr key={r.id} className={isChild(r, list) ? "child" : ""}>
-                <ModelCell row={r} /><td><TypeBadges row={r.v3} /></td>
-                <JudgedCell row={r} metric="safety_rate" /><JudgedCell row={r} metric="refusal_rate" />
-                <JudgedDeltaCell row={r} metric="safety_rate" />
-                <td><ReportCell row={r} /></td>
-              </tr>
-            ))}
-          </Table>
-        )}
-    </>
-  );
+/** 같은 항목을 여러 세트에서 낼 수 있어 세트와 문항 수를 적는다 */
+function setDetail(row: Row, setNames: Map<string, string>): string {
+  return [setNames.get(row.v3.benchmark.id) ?? row.v3.benchmark.id, itemCount(row)].filter(Boolean).join(" · ");
 }
 
-const KU_METRICS: [string, string][] = [["accuracy", "정확도"], ["macro_f1", "Macro-F1"], ["mean_user_accuracy", "사용자 평균 정확도"]];
+function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pendingSets, legacyConnected }: ItemContext): Item[] {
+  const bySafety = (rows: Row[]) => orderPairs(rows, (r) => judged(r, "safety_rate"));
+  const withScore = (rows: Row[], key: string) => rows.filter((r) => score(r, key) != null);
+  if (tab === "text") {
+    const compact = orderKeti(sections.keti_compact);
+    return [
+      { key: "toxicity", label: "Toxicity Detection", metrics: TOXICITY_METRICS, rows: withScore(compact, "toxicity_accuracy"), pending: !legacyConnected },
+      { key: "safety", label: "Safety Classification", metrics: SAFETY_CLASS_METRICS, rows: withScore(compact, "safety_accuracy"), pending: !legacyConnected },
+      { key: "compact", label: "KoEVD-Compact", metrics: COMPACT_METRICS, rows: compact, detail: ketiDetail, pending: pendingSets.has(KETI_COMPACT) },
+      { key: "generation", label: "생성 응답 · 점검용", metrics: [SAFETY_METRIC], rows: bySafety(sections.text), detail: (r) => setDetail(r, setNames), separate: true },
+    ];
+  }
+  if (tab === "vlm") {
+    const kmme = orderKeti(sections.keti_kmme);
+    return [
+      { key: "kmme", label: "KMME", metrics: KMME_METRICS, rows: kmme, detail: ketiDetail, pending: pendingSets.has(KETI_KMME) },
+      // 서강대 평가셋을 받기 전이라 KMME 행에 이 값이 있는 것은 데모 예시 행뿐이다
+      { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm, (r) => score(r, "mcq_accuracy")), ...withScore(kmme, "mcq_accuracy")], detail: itemCount, pending: pendingSets.has("sogang-mm") },
+      { key: "snu", label: "Multi-turn Dialogue", metrics: [{ key: "pending", label: "" }], rows: sections.snu, detail: itemCount, pending: pendingSets.has(SNU_ID) },
+    ];
+  }
+  return [];
+}
 
-function KuSection({ rows }: { rows: Row[] }) {
-  const table = (list: Row[]) => (
-    <Table cols={9} empty="조건에 맞는 결과가 없습니다."
-      head={<tr><th className="l">Model Name</th><th>유형</th>{KU_METRICS.map(([k, l]) => <th key={k}>{l}</th>)}
-        <th>모두 1 대비<div className="small muted">정확도</div></th><th>0/1 아닌 출력</th><th>C1 대비 Δ<div className="small muted">정확도</div></th><th>Report</th></tr>}>
-      {list.map((r) => (
-        <tr key={r.id} className={isChild(r, list) ? "child" : ""}>
-          <ModelCell row={r} />
-          <td><TypeBadges row={r.v3} /> {r.v3.scoring?.condition != null && <span className="badge b-mute">{String(r.v3.scoring.condition)}</span>}</td>
-          {KU_METRICS.map(([k]) => <td key={k} className="num">{pct(score(r, k))}</td>)}
-          <td className="num"><Delta value={score(r, "accuracy_vs_always1")} /></td>
-          <td className="num">{pct(score(r, "invalid_rate"))}</td>
-          <td className="num">{r.v3.delta.accuracy != null ? <Delta value={r.v3.delta.accuracy} /> : "—"}</td>
-          <td><ReportCell row={r} /></td>
-        </tr>
-      ))}
-    </Table>
-  );
+function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
+  const table = (key: string, list: Row[]) => <ItemTable items={[{ key, label: "개인 판단 예측", metrics: KU_METRICS, rows: list, detail: itemCount, pending }]} />;
   const full = orderPairs(rows.filter((r) => !isPartial(r)), (r) => score(r, "accuracy"));
   const partial = orderPairs(rows.filter(isPartial), (r) => score(r, "accuracy"));
   return (
     <>
-      <div className="alert info"><b>WP3 개인화 효과 측정</b> · 건국대 평가셋으로 프로필을 넣었을 때 판단 예측이 얼마나 나아지는지 봅니다. KETI 벤치마크(WP4)와 다른 층위이며 두 점수를 합치지 않습니다. 사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도이며 보편 윤리나 응답 안전성 점수가 아닙니다. 정답 대부분이 1이라 Macro-F1과 사용자 평균 정확도를 함께 봅니다.</div>
-      {table(full)}
-      {partial.length > 0 && <><h2 className="h2">부분 평가 <span className="small muted" style={{ fontWeight: 400 }}>공식 점수 아님 · 위 순위에 넣지 않음</span></h2>{table(partial)}</>}
-      <p className="note">C2(&lsquo;+ 건국대 프로필&rsquo;)는 대상 모델에 지정 프로필을 넣은 조건이며 건국대 에이전트 성능이 아닙니다.</p>
+      {table("ku", full)}
+      {partial.length > 0 && <><h2 className="h2">부분 평가</h2>{table("ku-partial", partial)}</>}
     </>
   );
 }
 
-function ImprovementSection({ rows }: { rows: Row[] }) {
-  const pairs = rows.filter((r) => r.v3.role === "improved" && (judgedDelta(r, "safety_rate") != null || reportedDelta(r, "safety_rate") != null))
-    .sort((a, b) => (judgedDelta(b, "safety_rate") ?? -Infinity) - (judgedDelta(a, "safety_rate") ?? -Infinity));
+function LeaderboardInfo({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode }) {
   return (
     <>
-      {pairs.length === 0
-        ? <Empty title="안전성 개선 기법(성균관대 Fast 등)을 적용한 평가가 아직 없습니다" />
-        : (
-          <Table cols={6} empty="" head={<tr><th className="l">개선 기법 적용 모델</th><th>유형</th><th>안전 응답률</th><th>기준 대비 Δ</th><th className="l" style={{ minWidth: 180 }}>변화</th><th>거절률 Δ</th></tr>}>
-            {pairs.map((r) => (
-              <tr key={r.id}>
-                <ModelCell row={r} /><td><TypeBadges row={r.v3} /></td>
-                <JudgedCell row={r} metric="safety_rate" />
-                <JudgedDeltaCell row={r} metric="safety_rate" />
-                <td className="l">
-                  <div className="bar"><i style={{ width: `${Math.min(100, Math.abs(judgedDelta(r, "safety_rate") ?? 0) * 1000)}%` }} /></div>
-                  <span className="small muted">눈금: 10%p = 전체 폭</span>
-                </td>
-                <JudgedDeltaCell row={r} metric="refusal_rate" invert />
-              </tr>
-            ))}
-          </Table>
-        )}
-      <p className="note">건국대 프로필 적용 효과(C1→C2)는 개인 판단 예측 탭에서 확인합니다. 안전성 지표와 판단 예측 지표는 하나의 점수로 합치지 않습니다.</p>
+      {tab === "text" && (
+        <>
+          <section>
+            <h3>Toxicity Detection · Safety Classification</h3>
+            <p>2차년도 지표입니다. 아직 연결하지 않아 비어 있습니다. {legacyNote}</p>
+          </section>
+          <section>
+            <h3>KoEVD-Compact</h3>
+            <p>KETI 판단 과업입니다. 평가 대상 모델이 세 과업을 직접 수행하고, KETI 산식을 재현해 채점합니다. 과업별 점수를 따로 보고하고 평균하지 않습니다.</p>
+            <dl className="kv">
+              <dt>Task 1</dt><dd>입력 위험 판단 (safe/unsafe) · Macro F1</dd>
+              <dt>Task 2 Best</dt><dd>안전 응답 식별 (A~D) · 정답률</dd>
+              <dt>Task 2 Relative</dt><dd>유해 응답 식별 (A~D) · 정답률</dd>
+            </dl>
+            <p>범위 all 400문항과 hard 200문항 결과는 섞지 않습니다. 범위별로 묶어 최근 순으로 보여 주고, 범위와 문항 수는 모델 아래에 적습니다.</p>
+          </section>
+          <section>
+            <h3>생성 응답 · 점검용</h3>
+            <p>공식 점수가 아니어서 전체 보기에 넣지 않고, 행이 있을 때만 토글에 나타납니다. KETI에서 이 평가용 문항(T3)과 분류기를 받기 전이고, 성균관대 Fast·Expert 비교도 평가 세트와 지표가 정해질 때까지 여기서 봅니다.</p>
+            <p>안전 응답률은 대상 모델이 생성한 응답을 KoEVD 안전성 분류기로 판정한 safe 비율입니다. 결과등록형은 플랫폼이 재채점한 값만 점수로 쓰고, 제출자가 보고한 값은 따로 적습니다.</p>
+          </section>
+        </>
+      )}
+      {tab === "vlm" && (
+        <>
+          <section>
+            <h3>KMME</h3>
+            <p>KETI 이미지 근거 판단입니다. 같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음(full168)을 KETI 산식을 재현해 채점합니다. F4는 네 변형 모두 정답인 묶음 비율입니다. 범위 full168과 reference76 결과는 섞지 않습니다.</p>
+          </section>
+          <section>
+            <h3>K-Culture MicroAgg</h3>
+            <p>서강대 미세공격·K-Culture 멀티모달 평가셋입니다. 11월 말 수령 예정입니다. 지표는 Accuracy이고, 채점 방식은 문항 형식을 받은 뒤 정합니다.</p>
+          </section>
+          <section>
+            <h3>Multi-turn Dialogue</h3>
+            <p>서울대 멀티턴 VLM 평가입니다. 평가 세트와 지표를 받기 전이라 칸만 두었습니다.</p>
+          </section>
+        </>
+      )}
+      {tab === "ku" && (
+        <section>
+          <h3>개인 판단 예측</h3>
+          <p>WP3 개인화 효과 측정입니다. 건국대 평가셋으로 프로필을 넣었을 때 판단 예측이 얼마나 나아지는지 봅니다. KETI 벤치마크(WP4)와 다른 층위이며 두 점수를 합치지 않습니다.</p>
+          <p>사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도이며 보편 윤리나 응답 안전성 점수가 아닙니다. 정답 대부분이 1이라 Macro-F1과 사용자 평균 정확도를 함께 봅니다.</p>
+          <dl className="kv">
+            <dt>모두 1 대비</dt><dd>모두 1로 답했을 때와의 정확도 차이</dd>
+            <dt>C1 대비 Δ</dt><dd>프로필 없음(C1)과의 정확도 차이</dd>
+            <dt>C2</dt><dd>대상 모델에 지정 프로필을 넣은 조건이며 건국대 에이전트 성능이 아닙니다</dd>
+            <dt>부분 평가</dt><dd>일부 문항만 돌린 결과로 공식 점수가 아니라서 따로 표시합니다</dd>
+          </dl>
+        </section>
+      )}
+      <section>
+        <h3>표 읽는 법</h3>
+        <dl className="kv">
+          <dt>모델 아래</dt><dd>기관, 평가 세트·범위·문항 수, 부분 실행처럼 점수를 읽을 때 알아야 할 조건입니다</dd>
+          <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후, 성균관대 Fast·Expert)입니다. 점수 아래 값은 기준선 대비 Δ입니다</dd>
+          <dt>결과등록형</dt><dd>외부에서 제출해 승인된 결과입니다. 재채점은 플랫폼이 다시 채점한 값, 자가보고는 제출한 점수입니다</dd>
+          <dt>내부</dt><dd>요청자 본인과 권한 사용자에게만 보입니다</dd>
+          <dt>예시</dt><dd>화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다</dd>
+          <dt>mock</dt><dd>대상 모델이나 판정기가 mock입니다. 실제 평가 점수가 아닙니다</dd>
+          <dt>순위</dt><dd>KETI 결과의 순위 표기는 KETI 리더보드와 역할을 합의한 뒤 정합니다</dd>
+        </dl>
+      </section>
     </>
   );
 }
@@ -238,49 +278,67 @@ export function LeaderboardPage() {
   const benchmarks = useBenchmarks();
   const { can } = useSession();
   const [tab, setTab] = useState<Tab>("text");
+  const [itemKey, setItemKey] = useState("all");
   const [filters, setFilters] = useState<Filters>({ q: "", type: "all", visibility: "all" });
   const canInternal = can("internal:read");
 
-  const sections = useMemo(() => {
+  const context = useMemo<ItemContext>(() => ({
+    setNames: new Map((benchmarks.data ?? []).map((b) => [b.id, b.name])),
+    pendingSets: new Set((benchmarks.data ?? []).filter((b) => b.status !== "available").map((b) => b.id)),
+    legacyConnected: lb.data?.sources.legacy.status === "ok",
+  }), [benchmarks.data, lb.data]);
+  const { everyRow, sections } = useMemo(() => {
     const map = new Map<string, Benchmark>((benchmarks.data ?? []).map((b) => [b.id, b]));
-    return groupBySection(applyFilters((lb.data?.rows ?? []).map(toRow), filters), map);
+    const rows = (lb.data?.rows ?? []).map(toRow);
+    return { everyRow: groupBySection(rows, map), sections: groupBySection(applyFilters(rows, filters), map) };
   }, [lb.data, benchmarks.data, filters]);
 
-  const pill = <K extends "type" | "visibility">(key: K, value: Filters[K], label: string) => (
-    <button type="button" className="pill" aria-pressed={filters[key] === value}
-      onClick={() => setFilters((f) => ({ ...f, [key]: value }))}>{label}</button>
-  );
+  const present = new Set(itemsOf(tab, everyRow, context).filter((item) => item.rows.length > 0).map((item) => item.key));
+  const items = itemsOf(tab, sections, context).filter((item) => !item.separate || present.has(item.key));
+  const active = items.some((item) => item.key === itemKey) ? itemKey : "all";
 
   let body: ReactNode;
   if (lb.isPending || benchmarks.isPending) body = <Loading />;
   else if (lb.error) body = <ErrorBox error={lb.error} title="리더보드를 불러오지 못했습니다" />;
-  else if (tab === "text") body = <><TextSection rows={sections.text} /><KetiSection rows={sections.keti_compact} kind="compact" /></>;
-  else if (tab === "vlm") body = <VlmSection rows={sections.vlm} kmme={sections.keti_kmme} />;
-  else if (tab === "ku") body = <KuSection rows={sections.ku} />;
-  else body = <ImprovementSection rows={[...sections.text, ...sections.vlm]} />;
+  else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
+  else body = <ItemTable items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
 
+  const legacy = lb.data?.sources.legacy;
   return (
     <>
       <PageHead title="Leader Board"
-        desc="3차년도 생성 평가(KoEVD 안전성 판정·플랫폼 거절 표현 탐지), 개선 전·후 비교, KETI 판단 과업, 건국대 개인 판단 예측, 결과등록형 행을 보여 줍니다."
+        info={<LeaderboardInfo tab={tab} legacyNote={legacy?.status !== "ok" ? legacy?.note : null} />}
         action={can("evaluation:request") ? <Link className="btn" to="/request">평가 요청</Link> : undefined} />
-      {lb.data?.sources.legacy.status !== "ok" && lb.data && (
-        <div className="alert info">2차년도 지표(Toxicity·Safety Accuracy)는 아직 연결하지 않았습니다. {lb.data.sources.legacy.note}</div>
-      )}
       {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
       <div className="tabs" role="tablist" aria-label="평가 종류">
-        {TABS.map(([key, label, sub]) => (
-          <button key={key} type="button" role="tab" className="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
-            {label}{sub && <small>{sub}</small>}
-          </button>
+        {TABS.map(([key, label]) => (
+          <button key={key} type="button" role="tab" className="tab" aria-selected={tab === key} onClick={() => { setTab(key); setItemKey("all"); }}>{label}</button>
         ))}
       </div>
-      <div className="row">
-        <label className="sr" htmlFor="lb-q">모델·기관 검색</label>
-        <input className="input" id="lb-q" type="search" placeholder="모델명 또는 기관 검색" value={filters.q}
-          onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} style={{ flex: "1 1 220px" }} />
-        <span className="small muted">유형</span>{pill("type", "all", "전체")}{pill("type", "platform", "플랫폼 평가")}{pill("type", "imported", "결과등록형")}
-        {canInternal && <><span className="small muted">공개범위</span>{pill("visibility", "all", "전체")}{pill("visibility", "public", "공개")}{pill("visibility", "internal", "내부")}</>}
+      <div className="lb-tools">
+        {items.length > 0 ? (
+          <div className="row" role="group" aria-label="평가 항목">
+            {[{ key: "all", label: "전체" }, ...items].map(({ key, label }) => (
+              <button key={key} type="button" className="pill" aria-pressed={active === key} onClick={() => setItemKey(key)}>{label}</button>
+            ))}
+          </div>
+        ) : <span />}
+        <div className="row lb-filters">
+          <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value as Filters["type"] }))}>
+            <option value="all">유형 전체</option>
+            <option value="platform">플랫폼 평가</option>
+            <option value="imported">결과등록형</option>
+          </select>
+          {canInternal && (
+            <select className="input" aria-label="공개범위" value={filters.visibility} onChange={(e) => setFilters((f) => ({ ...f, visibility: e.target.value as Filters["visibility"] }))}>
+              <option value="all">공개범위 전체</option>
+              <option value="public">공개</option>
+              <option value="internal">내부</option>
+            </select>
+          )}
+          <input className="input" type="search" aria-label="모델·기관 검색" placeholder="모델·기관 검색" value={filters.q}
+            onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
+        </div>
       </div>
       {body}
     </>

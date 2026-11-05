@@ -29,12 +29,7 @@ export function LoginPage() {
 
   return (
     <div className="login panel">
-      <div className="head">
-        <div>
-          <h1 className="h1">개발용 로그인</h1>
-          <p>LUXIA 로그인을 연결하기 전까지 쓰는 임시 인증입니다. 역할에 따라 볼 수 있는 결과와 할 수 있는 작업이 달라집니다.</p>
-        </div>
-      </div>
+      <h1 className="h1">개발용 로그인</h1>
       {users.isPending && <Loading />}
       {users.error && <ErrorBox error={users.error} title="사용자 목록을 불러오지 못했습니다" />}
       {error != null && <ErrorBox error={error} title="로그인하지 못했습니다" />}

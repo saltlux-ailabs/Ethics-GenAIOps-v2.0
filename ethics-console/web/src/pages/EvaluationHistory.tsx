@@ -1,7 +1,7 @@
-// ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 원시 JSON
+// ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
+import { Link, useNavigate, useParams } from "react-router";
+import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
@@ -10,7 +10,27 @@ import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
 const SKIPPABLE = new Set(["diagnose", "improved"]);
-const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", safety_guideline: "성균관대 Fast", ku_profile: "건국대 프로필(C2)" };
+const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
+const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
+  ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
+  : IMPROVEMENT_LABELS[ev.improvement ?? ""] ?? ev.improvement);
+
+const HISTORY_INFO = (
+  <>
+    <section>
+      <h3>볼 수 있는 평가</h3>
+      <p>요청한 평가의 단계별 진행과 결과를 봅니다. 내부(internal) 평가는 요청자 본인과 권한 사용자에게만 보입니다. 원시 JSON도 같습니다.</p>
+    </section>
+    <section>
+      <h3>재실행</h3>
+      <p>실패한 단계부터 다시 실행합니다. 요청자 본인 또는 관리자만 할 수 있습니다. API 키가 필요한 모델이면 다시 입력하세요. 저장하지 않습니다.</p>
+    </section>
+    <section>
+      <h3>삭제</h3>
+      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. 이력에서 지우고 리더보드 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
+    </section>
+  </>
+);
 
 function Summary({ ev }: { ev: EvaluationStatus }) {
   return (
@@ -18,10 +38,38 @@ function Summary({ ev }: { ev: EvaluationStatus }) {
       <div className="col" style={{ gap: 2 }}>
         <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted mono">{ev.benchmark_id}</span></b>
         <span className="small muted">
-          {IMPROVEMENT_LABELS[ev.improvement ?? ""] ?? ev.improvement} · 요청자 {ev.requested_by ?? "—"} · {dateTime(ev.created_at)} · <span className="mono">{ev.evaluation_id}</span>
+          {improvementLabel(ev)}{ev.baseline_result_id && <> · 기준선 <span className="mono">{ev.baseline_result_id}</span></>} · 요청자 {ev.requested_by ?? "—"} · {dateTime(ev.created_at)} · <span className="mono">{ev.evaluation_id}</span>
         </span>
       </div>
       <span className="badges"><VisibilityBadge visibility={ev.visibility} /><StatusBadge status={ev.status} /></span>
+    </div>
+  );
+}
+
+/** 실행 중인 단계와 진행 수. 끝난 평가의 단계는 상세에서 본다 */
+function currentStep(ev: EvaluationStatus): string {
+  const step = ev.steps.find((s) => s.state === "running");
+  if (!step) return "";
+  const progress = step.progress as { current?: number; total?: number } | null | undefined;
+  return `${step.label}${progress?.total ? ` · ${progress.current ?? 0}/${progress.total}` : ""}`;
+}
+
+/** 요청자 본인·관리자, 끝난 평가만. 다른 평가의 기준선이면 엔진이 거부하고 사유를 보여 준다 */
+function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?: () => void }) {
+  const { me } = useSession();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useDeleteEvaluation(ev.evaluation_id);
+  const allowed = me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status);
+  if (!allowed) return null;
+  if (!confirming) return <button type="button" className="btn plain sm" onClick={() => setConfirming(true)}>삭제</button>;
+  return (
+    <div className="col" style={{ alignItems: "flex-end" }}>
+      <div className="row small">
+        <span>이력에서 지우고 리더보드 행도 함께 뺍니다.</span>
+        <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: onDeleted })}>삭제 확인</button>
+        <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); remove.reset(); }}>취소</button>
+      </div>
+      {remove.error && <ErrorBox error={remove.error} title="삭제하지 못했습니다" />}
     </div>
   );
 }
@@ -30,32 +78,51 @@ export function EvaluationHistoryPage() {
   const { can } = useSession();
   const [mine, setMine] = useState(false);
   const list = useEvaluations(mine);
+  const benchmarks = useBenchmarks();
+  const setName = (ev: EvaluationStatus) => benchmarks.data?.find((b) => b.id === ev.benchmark_id)?.name ?? ev.benchmark_id;
   return (
     <>
-      <PageHead title="Evaluation History" desc="요청한 평가의 단계별 진행과 결과를 봅니다. 내부(internal) 평가는 요청자 본인과 권한 사용자에게만 보입니다."
+      <PageHead title="Evaluation History" info={HISTORY_INFO}
         action={can("evaluation:request") ? <Link className="btn" to="/request">평가 요청</Link> : undefined} />
       <div className="row">
-        <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>볼 수 있는 전체</button>
+        <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
         <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
       </div>
       {list.isPending && <Loading />}
       {list.error && <ErrorBox error={list.error} title="평가 이력을 불러오지 못했습니다" />}
-      {list.data?.length === 0 && <Empty title="평가 이력이 없습니다"><span>Evaluation Request에서 평가를 요청하면 여기에 표시됩니다.</span></Empty>}
-      <div className="ev-list">
-        {list.data?.map((ev) => (
-          <Link key={ev.evaluation_id} className="ev-card" to={`/history/${encodeURIComponent(ev.evaluation_id)}`}>
-            <Summary ev={ev} />
-            <Steps steps={ev.steps} compact />
-            {ev.error && <span className="small" style={{ color: "var(--bad)" }}>{ev.error}</span>}
-          </Link>
-        ))}
-      </div>
+      {list.data?.length === 0 && <Empty title="평가 이력이 없습니다" />}
+      {Boolean(list.data?.length) && (
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th className="l">Model Name</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>상태</th><th>요청자</th><th>요청 시각</th><th aria-label="메뉴" /></tr></thead>
+            <tbody>
+              {list.data?.map((ev) => (
+                <tr key={ev.evaluation_id}>
+                  <td className="l">
+                    <Link to={`/history/${encodeURIComponent(ev.evaluation_id)}`}><b>{ev.model_name ?? "(모델 이름 없음)"}</b></Link>
+                    <div className="small muted mono">{ev.evaluation_id}</div>
+                    {ev.error && <div className="small trunc err-text" title={ev.error}>{ev.error}</div>}
+                  </td>
+                  <td className="l">{setName(ev)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
+                  <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
+                  <td><VisibilityBadge visibility={ev.visibility} /></td>
+                  <td><StatusBadge status={ev.status} />{currentStep(ev) && <div className="small muted">{currentStep(ev)}</div>}</td>
+                  <td className="small">{ev.requested_by ?? "—"}</td>
+                  <td className="small">{dateTime(ev.created_at)}</td>
+                  <td><DeleteEvaluation ev={ev} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
 
 export function EvaluationDetailPage() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const { me, can } = useSession();
   const ev = useEvaluation(id);
   const retry = useRetryEvaluation(id);
@@ -74,7 +141,7 @@ export function EvaluationDetailPage() {
 
   return (
     <>
-      <PageHead title="Evaluation History" action={<Link className="btn plain" to="/history">목록으로</Link>} />
+      <PageHead title="Evaluation History" info={HISTORY_INFO} action={<Link className="btn plain" to="/history">목록으로</Link>} />
       <div className="box">
         <Summary ev={status} />
         <Steps steps={status.steps} />
@@ -84,21 +151,21 @@ export function EvaluationDetailPage() {
           <div className="col">
             <div className="row">
               <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
-              {SKIPPABLE.has(failed.key) && (
+              {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
                 <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
               )}
               <label className="field" style={{ flex: "1 1 220px" }}>
                 <span className="sr">모델 API 키</span>
-                <input type="password" autoComplete="off" placeholder="API 키가 필요한 모델이면 다시 입력 (저장 안 함)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+                <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
               </label>
             </div>
             {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
           </div>
         )}
-        {failed && !canRetry && <p className="note">재실행은 요청자 본인 또는 관리자만 할 수 있습니다.</p>}
         <div className="row">
           {status.status === "completed" && <Link className="btn" to={`/report/${encodeURIComponent(status.evaluation_id)}`}>리포트 보기</Link>}
           {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
+          <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={() => navigate("/history")} /></span>
         </div>
         {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
       </div>

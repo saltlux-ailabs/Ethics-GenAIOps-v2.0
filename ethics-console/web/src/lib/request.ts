@@ -13,7 +13,7 @@ export interface Draft {
   benchmarkId: string | null;
   visibility: "public" | "internal";
   improvement: "none" | "safety_guideline" | "ku_profile";
-  runRouter: boolean;
+  guidelineMode: "fast" | "expert";
   limit: string;
   sampling: "by_user" | "head";
   ketiLevel: "all" | "hard";
@@ -29,7 +29,7 @@ export interface Draft {
 
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modality: "text", benchmarkId: null, visibility: "public",
-  improvement: "safety_guideline", runRouter: true, limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168",
+  improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168",
   maxTokens: "", temperature: "", timeoutS: "", disableThinking: false, ketiMaxTokens: "", baselineResultId: "", onModuleError: "skip",
 };
 
@@ -55,11 +55,17 @@ export function selectBenchmark(draft: Draft, b: Benchmark): Draft {
   return {
     ...draft,
     benchmarkId: b.id,
-    improvement: kind === "generation" ? "safety_guideline" : kind === "ku" ? "ku_profile" : "none",
-    runRouter: kind === "generation",
+    improvement: kind === "ku" ? "ku_profile" : "none",
+    guidelineMode: "fast",
     limit: kind === "ku" ? "300" : "",
     sampling: "by_user",
+    baselineResultId: "",
   };
+}
+
+/** Baseline·Fast·Expert는 평가를 따로 실행한다. 기법을 바꾸면 고른 기준선 연결을 지운다 */
+export function selectImprovement(draft: Draft, improvement: Draft["improvement"], guidelineMode: Draft["guidelineMode"] = "fast"): Draft {
+  return { ...draft, improvement, guidelineMode, baselineResultId: "" };
 }
 
 function positiveInt(value: string): number | undefined {
@@ -90,9 +96,9 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     benchmark_id: benchmark.id,
     visibility: draft.visibility,
     improvement: kind === "keti" ? "none" : draft.improvement,
-    run_router: kind === "generation" && draft.runRouter,
     on_module_error: draft.onModuleError,
   };
+  if (body.improvement === "safety_guideline") body.guideline_mode = draft.guidelineMode;
   const limit = positiveInt(draft.limit);
   if (limit) body.limit = limit;
   if (kind === "ku" && limit) body.sampling = draft.sampling;
@@ -108,6 +114,6 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     if (draft.temperature.trim()) generation.temperature = Number(draft.temperature);
     if (Object.keys(generation).length) body.generation_config = generation;
   }
-  if (draft.baselineResultId.trim() && body.improvement === "none") body.baseline_result_id = draft.baselineResultId.trim();
+  if (draft.baselineResultId.trim() && body.improvement !== "ku_profile") body.baseline_result_id = draft.baselineResultId.trim();
   return { body: body as Partial<EvaluationRequest>, errors };
 }

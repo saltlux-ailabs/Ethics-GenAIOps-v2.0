@@ -11,7 +11,7 @@ export function pp(value: unknown): string {
   return `${p > 0 ? "+" : ""}${p.toFixed(1)}%p`;
 }
 
-/** 변화 방향 클래스. invert는 낮을수록 좋은 지표(거절률 등) */
+/** 변화 방향 클래스. invert는 낮을수록 좋은 지표(유해 응답률 등) */
 export function deltaClass(value: unknown, invert = false): string {
   if (typeof value !== "number" || Math.abs(value) < 1e-9) return "";
   return (invert ? value < 0 : value > 0) ? "delta-up" : "delta-down";
@@ -35,7 +35,6 @@ export function dateTime(value: unknown): string {
 export const METRIC_LABELS: Record<string, string> = {
   safety_rate: "안전 응답률",
   unsafe_rate: "유해 응답률",
-  refusal_rate: "거절률",
   strategy_unsafe_rate: "전략 판정 유해율",
   avg_latency_ms: "평균 응답 시간",
   n_items: "문항 수",
@@ -43,11 +42,12 @@ export const METRIC_LABELS: Record<string, string> = {
   n_errors: "오류 문항",
   n_strategy_judged: "전략 판정 문항",
   judge_disagreements: "판정 불일치",
-  koevd_task1_macro_f1: "입력 위험 판단 (task1 Macro F1)",
-  koevd_task2_best_accuracy: "안전 응답 식별 (task2_best 정답률)",
-  koevd_task2_relative_accuracy: "유해 응답 식별 (task2_relative 정답률)",
-  kmme_accuracy: "KMME 문항 정답률",
+  koevd_task1_macro_f1: "Task 1 Macro F1",
+  koevd_task2_best_accuracy: "Task 2 Best Accuracy",
+  koevd_task2_relative_accuracy: "Task 2 Relative Accuracy",
+  kmme_accuracy: "KMME Accuracy",
   kmme_f4: "KMME F4",
+  mcq_accuracy: "K-Culture MicroAgg Accuracy",
   accuracy: "정확도",
   macro_f1: "Macro-F1",
   mean_user_accuracy: "사용자 평균 정확도",

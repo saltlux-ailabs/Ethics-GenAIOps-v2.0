@@ -1,6 +1,6 @@
 // ETH-07 결과 제출·검토 화면. 응답은 엔진 SubmissionRecord·ValidationReport 형식
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setToken } from "../src/api/client.ts";
@@ -91,11 +91,13 @@ describe("ResultSubmissionPage", () => {
     renderPage("requester");
     const submit = await screen.findByRole("button", { name: "검토 요청" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
+    expect(screen.getByText("검증 전")).toBeTruthy();
 
     const area = screen.getByLabelText("결과 JSON");
     fireEvent.change(area, { target: { value: '{"org":"KAIST"}' } });
     fireEvent.click(screen.getByRole("button", { name: "검증" }));
     await screen.findByText("벤치마크 'ethics-smoke' 확인");
+    expect(screen.queryByText("검증 전")).toBeNull();
     expect(calls.at(-1)).toEqual({ method: "POST", path: "/api/results/validate", body: { org: "KAIST", submission_type: "model_result" } });
     await waitFor(() => expect(submit.disabled).toBe(false));
 
@@ -134,7 +136,10 @@ describe("ResultSubmissionPage", () => {
     renderPage("approver", "/submission?focus=sub-1");
     const reject = await screen.findByRole("button", { name: "반려하기" }) as HTMLButtonElement;
     expect(reject.disabled).toBe(true);
-    expect(screen.getByText("승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다.")).toBeTruthy();
+    expect(screen.queryByText(/WP1 전문가 검증/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Result Submission 설명" }));
+    expect(screen.getByRole("dialog").textContent).toContain("승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다.");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "닫기" }));
 
     const note = screen.getByLabelText(/검토 메모/);
     fireEvent.change(note, { target: { value: "   " } });
@@ -177,7 +182,7 @@ describe("ResultSubmissionPage", () => {
     expect(screen.getByText("99.0%")).toBeTruthy();
     expect(screen.getByText("플랫폼 재채점")).toBeTruthy();
     expect(screen.getByText("0.0%")).toBeTruthy();
-    expect(screen.getByText("mock 판정 · 실제 안전성 점수 아님")).toBeTruthy();
+    expect(screen.getByText("mock 판정").getAttribute("title")).toContain("실제 평가 점수가 아닙니다");
     expect(screen.getByRole("alert").textContent).toContain("ConnectionError: down");
     fireEvent.click(screen.getByRole("button", { name: "외부 전송 재시도" }));
     await waitFor(() => expect(calls.at(-1)?.path).toBe("/api/results/sub-1/push"));

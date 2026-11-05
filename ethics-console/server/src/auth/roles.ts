@@ -17,8 +17,6 @@ export const PERMISSIONS = {
   "registry:hidden": [],
   "evaluation:read": ["viewer", "requester", "approver"],
   "evaluation:request": ["requester"],
-  "dataops:read": ["viewer", "requester", "approver"],
-  "dataops:submit": ["requester"],
   "result:read": ["viewer", "requester", "approver"],
   "result:submit": ["requester"],
   "result:review": ["approver"],

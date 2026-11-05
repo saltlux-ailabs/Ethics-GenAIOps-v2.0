@@ -53,4 +53,8 @@ export interface EthicsV3 {
   provenance?: Record<string, unknown>;
   scoring?: Record<string, unknown> | null;
   registered_at?: string;
+  /** 화면 확인용 더미 행. 실제 평가 결과가 아니다 (데모 시드에서만 만든다) */
+  example?: boolean;
+  /** 모델 아래 설명을 직접 지정한 행 */
+  description?: string | null;
 }

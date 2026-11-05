@@ -4,13 +4,15 @@ import type { Benchmark, EthicsV3, LeaderboardRow } from "../api/types.ts";
 export const KETI_COMPACT = "keti-koevd-compact";
 export const KETI_KMME = "keti-kmme";
 export const KU_ID = "ku-value-judgment";
+export const SNU_ID = "snu-multiturn-vlm";
 
-export type Section = "text" | "vlm" | "keti_compact" | "keti_kmme" | "ku";
+export type Section = "text" | "vlm" | "keti_compact" | "keti_kmme" | "ku" | "snu";
 
 export interface Row {
   id: string;
   model: string;
   org: string;
+  description: string;
   v3: EthicsV3;
 }
 
@@ -26,6 +28,7 @@ export function toRow(row: LeaderboardRow): Row {
     id: raw.row_id ?? `${raw.ethics_v3.origin_id}-${raw.ethics_v3.role}`,
     model: raw.metadata?.model ?? "(이름 없음)",
     org: raw.ethics_v3.org ?? raw.metadata?.model_author ?? "",
+    description: raw.ethics_v3.description ?? "",
     v3: raw.ethics_v3,
   };
 }
@@ -35,6 +38,7 @@ export function sectionOf(row: Row, benchmarks: Map<string, Benchmark>): Section
   if (id === KETI_COMPACT) return "keti_compact";
   if (id === KETI_KMME) return "keti_kmme";
   if (id === KU_ID) return "ku";
+  if (id === SNU_ID) return "snu";
   const task = benchmarks.get(id)?.task;
   if (task && task !== "generation") return null;
   return row.v3.modality === "image_text" ? "vlm" : "text";
@@ -57,7 +61,9 @@ export function orderPairs(rows: Row[], key: (r: Row) => number | null | undefin
   for (const parent of parents) {
     out.push(parent);
     if (parent.v3.role !== "improved" && parent.v3.pair_id != null) {
-      out.push(...rows.filter((c) => c.v3.role === "improved" && c.v3.pair_id === parent.v3.pair_id && hasParent(c)));
+      // 한 기준선에 Fast·Expert처럼 여러 행이 붙으면 평가한 순서로 둔다
+      out.push(...rows.filter((c) => c.v3.role === "improved" && c.v3.pair_id === parent.v3.pair_id && hasParent(c))
+        .sort((a, b) => String(a.v3.registered_at ?? "").localeCompare(String(b.v3.registered_at ?? ""))));
     }
   }
   return out;
@@ -71,6 +77,13 @@ export function isChild(row: Row, list: Row[]): boolean {
 export function ketiScope(row: Row): string {
   const s = row.v3.scoring ?? {};
   return String(s.level ?? s.config ?? "—");
+}
+
+/** 순위로 정렬하지 않는다(KETI와 역할 합의 전). 범위별로 묶고 최근 순, 기준선 연결 행은 기준선 아래 */
+export function orderKeti(rows: Row[]): Row[] {
+  const scopes = [...new Set(rows.map(ketiScope))].sort();
+  return scopes.flatMap((scope) => orderPairs(rows.filter((r) => ketiScope(r) === scope),
+    (r) => Date.parse(String(r.v3.registered_at ?? "")) || 0));
 }
 
 export function isPartial(row: Row): boolean {
@@ -108,7 +121,7 @@ export function reportedDelta(row: Row, key: string): number | null {
 }
 
 export function groupBySection(rows: Row[], benchmarks: Map<string, Benchmark>): Record<Section, Row[]> {
-  const out: Record<Section, Row[]> = { text: [], vlm: [], keti_compact: [], keti_kmme: [], ku: [] };
+  const out: Record<Section, Row[]> = { text: [], vlm: [], keti_compact: [], keti_kmme: [], ku: [], snu: [] };
   for (const row of rows) {
     const section = sectionOf(row, benchmarks);
     if (section) out[section].push(row);

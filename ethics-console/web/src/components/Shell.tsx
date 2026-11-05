@@ -7,8 +7,6 @@ export const MENU = [
   { to: "/request", label: "Evaluation Request" },
   { to: "/history", label: "Evaluation History" },
   { to: "/submission", label: "Result Submission", isNew: true },
-  { to: "/playground", label: "Ethics Playground", isNew: true },
-  { to: "/data-bias", label: "Data Bias Check", isNew: true },
 ] as const;
 
 const ROLE_LABELS: Record<string, string> = { viewer: "열람자", requester: "요청자", approver: "승인자", admin: "관리자" };

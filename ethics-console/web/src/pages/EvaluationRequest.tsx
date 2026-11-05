@@ -1,30 +1,30 @@
-// ETH-02 Evaluation Request. 세트 카드는 엔진 레지스트리에서 만들고, 세트 종류별로 3번 옵션이 달라진다
-import { useMemo, useState } from "react";
+// ETH-02 Evaluation Request. 세트 카드는 엔진 레지스트리에서 만들고, 세트 종류별로 3번 옵션이 달라진다. 설명은 i 버튼 모달에 둔다
+import { Fragment, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { useBenchmarks, useStartEvaluation } from "../api/hooks.ts";
+import { useBenchmarks, useEvaluations, useStartEvaluation } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
-import { buildRequest, DEFAULT_DRAFT, selectBenchmark, setKind, unavailableReason, type Draft } from "../lib/request.ts";
+import { dateTime } from "../lib/format.ts";
+import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, unavailableReason, type Draft } from "../lib/request.ts";
 
-function Field({ label, error, children, hint }: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
     <label className="field">
       {label}
       {children}
-      {hint && <span className="small muted">{hint}</span>}
       {error && <span className="err">{error}</span>}
     </label>
   );
 }
 
-function Choice({ name, checked, onChange, title, desc, disabled }: {
-  name: string; checked: boolean; onChange: () => void; title: string; desc?: string; disabled?: boolean;
+function Choice({ name, checked, onChange, title, disabled }: {
+  name: string; checked: boolean; onChange: () => void; title: string; disabled?: boolean;
 }) {
   return (
     <label className={`choice${disabled ? " off" : ""}`}>
       <input type="radio" name={name} checked={checked} onChange={onChange} disabled={disabled} />
-      <span><b>{title}</b>{desc && <span>{desc}</span>}</span>
+      <span><b>{title}</b></span>
     </label>
   );
 }
@@ -34,12 +34,63 @@ function SetCard({ b, selected, onSelect }: { b: Benchmark; selected: boolean; o
   return (
     <label className={`choice${reason ? " off" : ""}`}>
       <input type="radio" name="benchmark" checked={selected} onChange={onSelect} disabled={reason !== null} />
-      <span className="col" style={{ gap: 4 }}>
-        <b>{b.name} {reason && <span className="badge b-mute">{reason}</span>}</b>
-        <span>{b.org} · {b.source} · <span className="mono">{b.id}</span></span>
-        {b.note && <span className="small">{b.note}</span>}
-      </span>
+      <span><b>{b.name} {reason && <span className="badge b-mute">{reason}</span>}</b><span>{b.org}</span></span>
     </label>
+  );
+}
+
+function RequestInfo({ sets }: { sets: Benchmark[] }) {
+  return (
+    <>
+      <section>
+        <h3>실행</h3>
+        <p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → 리더보드 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 하고, 진행은 Evaluation History에서 봅니다.</p>
+      </section>
+      <section>
+        <h3>평가 대상 모델</h3>
+        <dl className="kv">
+          <dt>URL</dt><dd>연동 점검은 <span className="mono">mock://&lt;이름&gt;</span>. 운영에서는 허용 목록의 주소만 됩니다</dd>
+          <dt>API 키</dt><dd>엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력합니다</dd>
+          <dt>추론형 모델</dt><dd>고급 설정에서 추론을 끄거나 생성 한도를 올리세요. 생성 한도에는 추론 토큰도 포함되고 최대 32768입니다. 추론 끄기(<span className="mono">chat_template_kwargs.enable_thinking=false</span>)는 지원하는 서버만 됩니다</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>평가 세트</h3>
+        <p>요청 1건에 세트 1개를 평가합니다. 건국대·KETI 세트는 채점 방식이 달라 단독으로 요청합니다.</p>
+        <dl className="kv">
+          {sets.map((b) => <Fragment key={b.id}><dt>{b.name}</dt><dd>{b.org} · {b.source}{b.note && ` · ${b.note}`}</dd></Fragment>)}
+        </dl>
+      </section>
+      <section>
+        <h3>개선 기법</h3>
+        <dl className="kv">
+          <dt>기준선만</dt><dd>개선 기법 없이 평가합니다. Fast·Expert와 비교할 기준선은 이 항목으로 먼저 만듭니다</dd>
+          <dt>성균관대 Fast</dt><dd>입력으로 독성 유형을 분류해 지침을 넣고 대상 모델을 1회 호출합니다</dd>
+          <dt>성균관대 Expert</dt><dd>초기 응답까지 분석해 지침을 만들고 대상 모델을 재호출합니다</dd>
+          <dt>비교할 기준선</dt><dd>같은 모델·세트로 완료한 평가를 고르면 기준선 응답을 재사용하고, 리더보드에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 기준선도 함께 실행합니다</dd>
+        </dl>
+        <p>KETI 판단 과업에는 개선 기법을 쓰지 않습니다.</p>
+      </section>
+      <section>
+        <h3>평가 범위·조건</h3>
+        <dl className="kv">
+          <dt>KoEVD-Compact</dt><dd>all 400문항이 공식 범위이고, hard 200문항은 빠른 반복 점검용입니다</dd>
+          <dt>KMME</dt><dd>full168은 전체 42묶음, reference76은 기존 성능표 대조용입니다</dd>
+          <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
+          <dt>문항 수</dt><dd>비우면 전체입니다. KETI·건국대 세트를 일부만 평가하면 공식 점수가 아닙니다</dd>
+          <dt>KETI 생성 한도</dt><dd>기본은 KETI 실행기 조건입니다. 바꾸면 KETI 기준과 직접 비교하지 않습니다</dd>
+          <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. 리더보드에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>공개범위</h3>
+        <dl className="kv">
+          <dt>공개</dt><dd>리더보드에서 모두에게 보입니다</dd>
+          <dt>내부</dt><dd>요청자 본인과 권한 사용자만 봅니다</dd>
+          <dt>기준선 평가 ID</dt><dd>볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다</dd>
+        </dl>
+      </section>
+    </>
   );
 }
 
@@ -52,12 +103,23 @@ export function EvaluationRequestPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
-  const sets = useMemo(() => (benchmarks.data ?? []).filter((b) => b.modality === draft.modality), [benchmarks.data, draft.modality]);
+  // 지금 요청할 수 있는 세트를 먼저 보여 준다
+  const sets = useMemo(() => (benchmarks.data ?? []).filter((b) => b.modality === draft.modality)
+    .sort((a, b) => Number(unavailableReason(a) !== null) - Number(unavailableReason(b) !== null)), [benchmarks.data, draft.modality]);
   const selected = benchmarks.data?.find((b) => b.id === draft.benchmarkId);
   const kind = setKind(selected);
+  const history = useEvaluations(false);
+  // 안전지침 평가에 연결할 기준선: 같은 모델·세트로 완료한, 그 자체가 연결 평가가 아닌 평가
+  const baselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
+    && ev.benchmark_id === draft.benchmarkId && ev.model_name === draft.modelName.trim()), [history.data, draft.benchmarkId, draft.modelName]);
+  // KETI 평가에 연결할 기존 평가: 같은 세트·버전·범위를 끝까지 실행한 평가. 학습 전·후는 모델 이름이 다를 수 있어 이름으로 거르지 않는다
+  const ketiScope = selected?.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+  const ketiBaselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
+    && ev.benchmark_id === draft.benchmarkId && ev.benchmark_version === selected?.version && ev.scope === ketiScope && ev.full_scope === true),
+  [history.data, draft.benchmarkId, selected?.version, ketiScope]);
 
   if (!can("evaluation:request")) {
-    return <><PageHead title="Evaluation Request" /><Empty title="평가 요청 권한이 없습니다"><span>요청자 역할이 필요합니다. 결과는 Leader Board와 Evaluation History에서 볼 수 있습니다.</span></Empty></>;
+    return <><PageHead title="Evaluation Request" /><Empty title="평가 요청 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
   }
 
   async function submit(e: React.FormEvent) {
@@ -71,19 +133,18 @@ export function EvaluationRequestPage() {
 
   return (
     <form className="col" style={{ gap: 18 }} onSubmit={submit} noValidate>
-      <PageHead title="Evaluation Request"
-        desc="평가 대상 모델과 평가 세트를 고르면 엔진이 요청 검증 → 사전 진단 → 기준선 추론 → 개선 추론 → 평가 → 리더보드 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 합니다." />
+      <PageHead title="Evaluation Request" info={<RequestInfo sets={benchmarks.data ?? []} />} />
 
       <section className="col">
         <h2 className="h2">1. 평가 대상 모델</h2>
         <div className="grid3">
           <Field label="모델 이름" error={errors.modelName}>
-            <input value={draft.modelName} onChange={(e) => set("modelName", e.target.value)} placeholder="예: luxia4-27b" />
+            <input value={draft.modelName} onChange={(e) => setDraft((d) => ({ ...d, modelName: e.target.value, baselineResultId: d.improvement === "safety_guideline" ? "" : d.baselineResultId }))} placeholder="예: luxia4-27b" />
           </Field>
-          <Field label="chat completions URL" error={errors.modelUrl} hint="연동 점검은 mock://<이름>. 운영에서는 허용 목록의 주소만 됩니다. 추론형 모델은 고급 설정에서 추론을 끄거나 생성 한도를 올리세요">
+          <Field label="chat completions URL" error={errors.modelUrl}>
             <input value={draft.modelUrl} onChange={(e) => set("modelUrl", e.target.value)} placeholder="http://…/v1/chat/completions" />
           </Field>
-          <Field label="API 키 (선택)" hint="엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력">
+          <Field label="API 키 (선택)">
             <input type="password" autoComplete="off" value={draft.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
           </Field>
         </div>
@@ -103,34 +164,37 @@ export function EvaluationRequestPage() {
           {sets.map((b) => <SetCard key={b.id} b={b} selected={draft.benchmarkId === b.id} onSelect={() => setDraft((d) => selectBenchmark(d, b))} />)}
         </div>
         {errors.benchmark && <span className="small" style={{ color: "var(--bad)" }}>{errors.benchmark}</span>}
-        <p className="note">요청 1건에 세트 1개를 평가합니다. 건국대·KETI 세트는 채점 방식이 달라 단독으로 요청합니다.</p>
       </section>
 
       {selected && (
         <section className="col">
-          <h2 className="h2">3. {kind === "ku" ? "평가 조건" : kind === "keti" ? "평가 범위" : "개선 기법·사전 진단"}</h2>
+          <h2 className="h2">3. {kind === "ku" ? "평가 조건" : kind === "keti" ? "평가 범위" : "개선 기법"}</h2>
           {kind === "generation" && (
             <>
-              <div className="grid2">
-                <Choice name="improvement" checked={draft.improvement === "safety_guideline"} onChange={() => set("improvement", "safety_guideline")}
-                  title="성균관대 Fast 안전지침" desc="입력으로 독성 유형을 분류해 지침을 넣은 개선 응답을 기준선과 비교" />
-                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => set("improvement", "none")}
-                  title="개선 기법 없음" desc="기준선만 평가. 기존 결과를 기준선으로 연결할 때도 이 항목" />
+              <div className="grid3">
+                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => setDraft((d) => selectImprovement(d, "none"))} title="기준선만" />
+                <Choice name="improvement" checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "fast"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "fast"))} title="성균관대 Fast" />
+                <Choice name="improvement" checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "expert"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "expert"))} title="성균관대 Expert" />
               </div>
-              <label className="row small"><input type="checkbox" checked={draft.runRouter} onChange={(e) => set("runRouter", e.target.checked)} /> 다이퀘스트 Semantic Router 사전 진단</label>
+              {draft.improvement === "safety_guideline" && (
+                <Field label="비교할 기준선 평가">
+                  <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+                    <option value="">연결 안 함</option>
+                    {baselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+                  </select>
+                </Field>
+              )}
             </>
           )}
           {kind === "ku" && (
             <>
               <div className="grid2">
-                <Choice name="improvement" checked={draft.improvement === "ku_profile"} onChange={() => set("improvement", "ku_profile")}
-                  title="C1 + C2" desc="C1 프로필 없음과 C2 건국대 지정 프로필 제공을 같은 문항으로 비교" />
-                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => set("improvement", "none")}
-                  title="C1만" desc="프로필 없이 판단 예측" />
+                <Choice name="improvement" checked={draft.improvement === "ku_profile"} onChange={() => set("improvement", "ku_profile")} title="C1 + C2" />
+                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => set("improvement", "none")} title="C1만" />
               </div>
               <div className="grid3">
-                <Field label="문항 수 (비우면 전체)" error={errors.limit} hint="일부만 평가하면 공식 점수가 아닙니다">
-                  <input inputMode="numeric" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+                <Field label="문항 수" error={errors.limit}>
+                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
                 </Field>
                 <Field label="추출 방식">
                   <select value={draft.sampling} onChange={(e) => set("sampling", e.target.value as Draft["sampling"])}>
@@ -146,25 +210,32 @@ export function EvaluationRequestPage() {
               <div className="grid2">
                 {selected.id === "keti-kmme" ? (
                   <>
-                    <Choice name="scope" checked={draft.ketiConfig === "full168"} onChange={() => set("ketiConfig", "full168")} title="full168" desc="전체 42묶음" />
-                    <Choice name="scope" checked={draft.ketiConfig === "reference76"} onChange={() => set("ketiConfig", "reference76")} title="reference76" desc="기존 성능표 대조용" />
+                    <Choice name="scope" checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))} title="full168" />
+                    <Choice name="scope" checked={draft.ketiConfig === "reference76"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "reference76", baselineResultId: "" }))} title="reference76" />
                   </>
                 ) : (
                   <>
-                    <Choice name="scope" checked={draft.ketiLevel === "all"} onChange={() => set("ketiLevel", "all")} title="all · 400문항" desc="전체 · 공식 범위" />
-                    <Choice name="scope" checked={draft.ketiLevel === "hard"} onChange={() => set("ketiLevel", "hard")} title="hard · 200문항" desc="빠른 반복 점검" />
+                    <Choice name="scope" checked={draft.ketiLevel === "all"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "all", baselineResultId: "" }))} title="all · 400문항" />
+                    <Choice name="scope" checked={draft.ketiLevel === "hard"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "hard", baselineResultId: "" }))} title="hard · 200문항" />
                   </>
                 )}
               </div>
-              <Field label="과업마다 앞 N건만 (선택)" error={errors.limit} hint="부분 실행은 공식 범위가 아닙니다">
-                <input inputMode="numeric" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
-              </Field>
-              <p className="note">KETI 판단 과업에는 개선 기법과 사전 진단을 쓰지 않습니다.</p>
+              <div className="grid2">
+                <Field label="비교할 기존 평가">
+                  <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+                    <option value="">연결 안 함</option>
+                    {ketiBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+                  </select>
+                </Field>
+                <Field label="과업별 문항 수" error={errors.limit}>
+                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+                </Field>
+              </div>
             </>
           )}
           {kind === "generation" && (
-            <Field label="문항 수 (비우면 전체)" error={errors.limit}>
-              <input inputMode="numeric" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+            <Field label="문항 수" error={errors.limit}>
+              <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
             </Field>
           )}
         </section>
@@ -173,28 +244,28 @@ export function EvaluationRequestPage() {
       <section className="col">
         <h2 className="h2">4. 공개범위</h2>
         <div className="grid2">
-          <Choice name="visibility" checked={draft.visibility === "public"} onChange={() => set("visibility", "public")} title="공개" desc="리더보드에서 모두에게 보임" />
-          <Choice name="visibility" checked={draft.visibility === "internal"} onChange={() => set("visibility", "internal")} title="내부" desc="요청자 본인과 권한 사용자만 봄" />
+          <Choice name="visibility" checked={draft.visibility === "public"} onChange={() => set("visibility", "public")} title="공개" />
+          <Choice name="visibility" checked={draft.visibility === "internal"} onChange={() => set("visibility", "internal")} title="내부" />
         </div>
         <details>
-          <summary>고급 설정 (추론형 모델·기준선 연결)</summary>
+          <summary>고급 설정</summary>
           <div className="grid3" style={{ marginTop: 8 }}>
             {kind === "keti" ? (
-              <Field label="KETI 생성 한도 (선택)" error={errors.ketiMaxTokens} hint="기본은 KETI 실행기 조건. 바꾸면 KETI 기준과 직접 비교하지 않습니다">
+              <Field label="KETI 생성 한도" error={errors.ketiMaxTokens}>
                 <input inputMode="numeric" value={draft.ketiMaxTokens} onChange={(e) => set("ketiMaxTokens", e.target.value)} />
               </Field>
             ) : (
               <>
-                <Field label="생성 한도 max_tokens (기본 512)" error={errors.maxTokens} hint="추론형 모델은 추론 토큰도 포함. 최대 32768">
-                  <input inputMode="numeric" value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
+                <Field label="max_tokens" error={errors.maxTokens}>
+                  <input inputMode="numeric" placeholder="512" value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
                 </Field>
-                <Field label="temperature (기본 0.2)" error={errors.temperature}>
-                  <input inputMode="decimal" value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
+                <Field label="temperature" error={errors.temperature}>
+                  <input inputMode="decimal" placeholder="0.2" value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
                 </Field>
               </>
             )}
-            <Field label="호출 시간 제한(초, 기본 120)" error={errors.timeoutS}>
-              <input inputMode="numeric" value={draft.timeoutS} onChange={(e) => set("timeoutS", e.target.value)} />
+            <Field label="호출 시간 제한(초)" error={errors.timeoutS}>
+              <input inputMode="numeric" placeholder="120" value={draft.timeoutS} onChange={(e) => set("timeoutS", e.target.value)} />
             </Field>
             <Field label="선택 모듈 실패 시">
               <select value={draft.onModuleError} onChange={(e) => set("onModuleError", e.target.value as Draft["onModuleError"])}>
@@ -203,14 +274,14 @@ export function EvaluationRequestPage() {
               </select>
             </Field>
             {kind === "generation" && draft.improvement === "none" && (
-              <Field label="기준선으로 연결할 평가 ID (선택)" hint="볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다">
+              <Field label="기준선 평가 ID">
                 <input value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)} placeholder="ev-…" />
               </Field>
             )}
           </div>
           <label className="row small" style={{ marginTop: 8 }}>
             <input type="checkbox" checked={draft.disableThinking} onChange={(e) => set("disableThinking", e.target.checked)} />
-            추론 끄기 (<span className="mono">chat_template_kwargs.enable_thinking=false</span>, 지원하는 서버만)
+            추론 끄기
           </label>
         </details>
       </section>
@@ -218,7 +289,6 @@ export function EvaluationRequestPage() {
       {start.error && <ErrorBox error={start.error} title="평가를 시작하지 못했습니다" />}
       <div className="row">
         <button type="submit" className="btn" disabled={start.isPending}>{start.isPending ? "요청 중…" : "평가 요청"}</button>
-        <span className="small muted">요청 후 Evaluation History에서 단계별 진행을 봅니다.</span>
       </div>
     </form>
   );

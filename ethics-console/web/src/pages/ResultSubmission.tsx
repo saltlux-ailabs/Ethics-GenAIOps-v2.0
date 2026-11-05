@@ -1,5 +1,5 @@
-// ETH-07 Result Submission. 결과 JSON 제출 → 서버 검증 결과 표시 → 승인·반려 → 리더보드 결과등록형 행
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+// ETH-07 Result Submission. 결과 JSON 제출 → 서버 검증 결과 표시 → 승인·반려 → 리더보드 결과등록형 행. 설명은 i 버튼 모달에 둔다
+import { Fragment, useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { usePushResult, useResults, useReviewResult, useSubmitResult, useValidateResult } from "../api/hooks.ts";
 import { ApiError } from "../api/client.ts";
@@ -89,19 +89,18 @@ function SubmitForm() {
     <>
       <fieldset className="grid2" style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="h2" style={{ marginBottom: 10 }}>1. 제출 유형</legend>
-        {SUBMISSION_TYPES.map(([key, title, desc]) => (
+        {SUBMISSION_TYPES.map(([key, title]) => (
           <label key={key} className="choice">
             <input type="radio" name="sb-type" checked={type === key} onChange={() => { setType(key); resetValidation(); }} />
-            <span><b>{title}</b><span>{desc}</span></span>
+            <span><b>{title}</b></span>
           </label>
         ))}
       </fieldset>
-      <p className="note">건국대 판단 예측 결과 제출은 아직 지원하지 않습니다. 건국대 평가셋은 평가 요청으로 플랫폼에서 실행합니다.</p>
-      <div className="grid2">
+      <div className="grid2" style={{ alignItems: "start" }}>
         <div className="box">
-          <b>2. 결과 JSON (제출 규격 v1)</b>
+          <b>2. 결과 JSON</b>
           <label className="sr" htmlFor="sb-json">결과 JSON</label>
-          <textarea className="input mono" id="sb-json" rows={12} style={{ fontSize: 12 }} placeholder='{"schema_version": "1.0", ...}'
+          <textarea className="input mono" id="sb-json" rows={8} style={{ fontSize: 12 }} placeholder='{"schema_version": "1.0", ...}'
             value={json} onChange={(e) => change(e.target.value)} />
           <div className="row">
             <label className="btn plain sm" htmlFor="sb-file">JSON 파일 선택</label>
@@ -115,8 +114,8 @@ function SubmitForm() {
           {parseError && <div className="alert" role="alert">{parseError}</div>}
           {validate.error != null && <ErrorBox error={validate.error} title="제출 규격에 맞지 않습니다" />}
           {report && <Checks report={report} />}
-          {report && <span className="small muted">{report.rescorable ? "문항별 응답 포함 → 승인 때 플랫폼이 재채점합니다" : "점수만 제출 → 자가보고로 표시됩니다"}</span>}
-          {!report && !parseError && validate.error == null && !done && <span className="muted small">JSON을 넣고 검증을 누르면 서버가 규격·평가 세트 버전·문항 수·중복을 점검합니다.</span>}
+          {report && <span className="small muted">{report.rescorable ? "재채점 가능" : "자가보고"}</span>}
+          {!report && !parseError && validate.error == null && !done && <span className="badge b-mute" style={{ alignSelf: "flex-start" }}>검증 전</span>}
           {done && <div className="alert info" role="status">{done}</div>}
           {submit.error != null && <SubmitError error={submit.error} />}
           <button type="button" className="btn" disabled={!report?.valid || submit.isPending} onClick={runSubmit}>{submit.isPending ? "요청 중…" : "검토 요청"}</button>
@@ -173,7 +172,7 @@ function ReviewPanel({ record }: { record: SubmissionRecord }) {
         <Scores title="제출자 보고 점수" scores={(s.result as { scores?: Record<string, unknown> } | undefined)?.scores} />
         <div className="col">
           <Scores title="플랫폼 재채점" scores={rescored.result as Record<string, unknown> | null | undefined} />
-          {judgeModes.includes("mock") && <span className="badge b-ex" style={{ alignSelf: "flex-start" }}>mock 판정 · 실제 안전성 점수 아님</span>}
+          {judgeModes.includes("mock") && <span className="badge b-ex" style={{ alignSelf: "flex-start" }} title="KETI 판정기가 mock입니다. 실제 평가 점수가 아닙니다">mock 판정</span>}
         </div>
       </div>
 
@@ -194,18 +193,17 @@ function ReviewPanel({ record }: { record: SubmissionRecord }) {
       {block === null ? (
         <div className="box soft">
           <label className="field">
-            검토 메모 (반려할 때는 필수, 제출자에게 보입니다)
+            검토 메모
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           {submissionOf(record).submission_type !== "dataset_card" && (
-            <label className="row small"><input type="checkbox" checked={toRemote} onChange={(e) => setToRemote(e.target.checked)} /> 승인하면서 외부 리더보드로도 전송 (서버 설정이 켜진 경우)</label>
+            <label className="row small"><input type="checkbox" checked={toRemote} onChange={(e) => setToRemote(e.target.checked)} /> 외부 리더보드로도 전송</label>
           )}
           <div className="row">
             <button type="button" className="btn sm" disabled={review.isPending} onClick={() => review.mutate({ decision: "approve", note, push: toRemote })}>승인하기</button>
             <button type="button" className="btn plain sm" disabled={review.isPending || !note.trim()} onClick={() => review.mutate({ decision: "reject", note })}>반려하기</button>
             {review.isPending && <span className="state-line"><span className="spinner" aria-hidden="true" />재채점에 시간이 걸릴 수 있습니다</span>}
           </div>
-          <p className="note">승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다.</p>
           {review.error != null && <ErrorBox error={review.error} title="검토를 처리하지 못했습니다" />}
         </div>
       ) : record.state === "pending_review" && can("result:review") && <p className="note">{block}</p>}
@@ -230,7 +228,7 @@ function SubmissionList() {
 
   return (
     <section className="col" style={{ gap: 10 }}>
-      <h2 className="h2">{can("result:submit") ? "4. " : ""}제출 목록 <span className="small muted" style={{ fontWeight: 400 }}>{can("result:review") ? "승인하면 리더보드에 반영됩니다" : "승인된 공개 결과와 내가 낸 제출을 봅니다"}</span></h2>
+      <h2 className="h2">{can("result:submit") ? "4. " : ""}제출 목록</h2>
       <div className="row">
         {STATES.map(([value, label]) => <button key={value} type="button" className="pill" aria-pressed={state === value} onClick={() => setState(value)}>{label}</button>)}
         {can("result:submit") && <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine((v) => !v)}>내 제출</button>}
@@ -275,11 +273,36 @@ function SubmissionList() {
   );
 }
 
+const SUBMISSION_INFO = (
+  <>
+    <section>
+      <h3>결과 제출</h3>
+      <p>플랫폼에서 직접 실행하기 어려운 산출물의 평가 결과를 등록합니다. 검증과 승인을 거쳐 리더보드에 결과등록형으로 표시됩니다.</p>
+      <dl className="kv">
+        {SUBMISSION_TYPES.map(([key, title, desc]) => <Fragment key={key}><dt>{title}</dt><dd>{desc}</dd></Fragment>)}
+      </dl>
+      <p>건국대 판단 예측 결과 제출은 아직 지원하지 않습니다. 건국대 평가셋은 평가 요청으로 플랫폼에서 실행합니다.</p>
+    </section>
+    <section>
+      <h3>자동 검증</h3>
+      <p>제출 규격 v1 기준으로 서버가 규격·평가 세트 버전·문항 수·중복을 점검합니다. 문항별 응답을 넣으면 승인 때 플랫폼이 재채점하고, 점수만 내면 자가보고로 표시됩니다.</p>
+    </section>
+    <section>
+      <h3>검토</h3>
+      <p>승인하면 리더보드에 반영됩니다. 승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다. 반려할 때는 검토 메모가 필수이고 제출자에게 보입니다. 외부 리더보드 전송은 서버 설정이 켜진 경우에만 됩니다.</p>
+    </section>
+    <section>
+      <h3>제출 목록</h3>
+      <p>승인된 공개 결과와 내가 낸 제출을 봅니다.</p>
+    </section>
+  </>
+);
+
 export function ResultSubmissionPage() {
   const { can } = useSession();
   return (
     <>
-      <PageHead title="Result Submission" desc={'플랫폼에서 직접 실행하기 어려운 산출물의 평가 결과를 등록합니다. 검증과 승인을 거쳐 리더보드에 "결과등록형"으로 표시됩니다.'} />
+      <PageHead title="Result Submission" info={SUBMISSION_INFO} />
       {can("result:submit") ? <SubmitForm /> : <p className="note">결과 제출은 요청자 역할이 필요합니다.</p>}
       <SubmissionList />
     </>
