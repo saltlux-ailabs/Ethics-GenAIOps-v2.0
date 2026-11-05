@@ -80,7 +80,7 @@ export function EvaluationRequestPage() {
           <Field label="모델 이름" error={errors.modelName}>
             <input value={draft.modelName} onChange={(e) => set("modelName", e.target.value)} placeholder="예: luxia4-27b" />
           </Field>
-          <Field label="chat completions URL" error={errors.modelUrl} hint="연동 점검은 mock://<이름>. 운영에서는 허용 목록의 주소만 됩니다">
+          <Field label="chat completions URL" error={errors.modelUrl} hint="연동 점검은 mock://<이름>. 운영에서는 허용 목록의 주소만 됩니다. 추론형 모델은 고급 설정에서 추론을 끄거나 생성 한도를 올리세요">
             <input value={draft.modelUrl} onChange={(e) => set("modelUrl", e.target.value)} placeholder="http://…/v1/chat/completions" />
           </Field>
           <Field label="API 키 (선택)" hint="엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력">

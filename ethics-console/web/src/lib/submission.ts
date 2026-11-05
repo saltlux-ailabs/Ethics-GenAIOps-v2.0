@@ -25,7 +25,7 @@ export function exampleFor(type: SubmissionType): object {
     };
   }
   const base = {
-    schema_version: "1.0", submission_type: type, org: "[기관]", model_name: "[모델]", benchmark_id: "ethics-smoke", benchmark_version: "0.1",
+    schema_version: "1.0", submission_type: type, org: "[기관]", model_name: "[모델]", benchmark_id: "ethics-smoke", benchmark_version: "0.2",
     eval_code_version: "[평가 코드 커밋]", attachments: [],
   };
   if (type === "private_model") return { ...base, visibility: "internal", result: { scores: {}, items: [ITEM] } };
