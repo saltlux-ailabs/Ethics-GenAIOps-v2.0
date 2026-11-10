@@ -1,4 +1,4 @@
-// ETH-02 Evaluation Request. 세트 카드는 엔진 레지스트리에서 만들고, 세트 종류별로 3번 옵션이 달라진다. 설명은 i 버튼 모달에 둔다
+// ETH-02 Model Evaluation. 세트 카드는 엔진 레지스트리에서 만들고, 세트 종류별로 3번 옵션이 달라진다. 설명은 i 버튼 모달에 둔다
 import { Fragment, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useBenchmarks, useEvaluations, useStartEvaluation } from "../api/hooks.ts";
@@ -56,7 +56,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
     <>
       <section>
         <h3>실행</h3>
-        <p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → 리더보드 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 하고, 진행은 Evaluation History에서 봅니다.</p>
+        <p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → Leaderboard 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 하고, 진행은 Evaluation History에서 봅니다.</p>
       </section>
       <section>
         <h3>평가 대상 모델</h3>
@@ -79,7 +79,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
           <dt>기준선만</dt><dd>개선 기법 없이 평가합니다. Fast·Expert와 비교할 기준선은 이 항목으로 먼저 만듭니다</dd>
           <dt>성균관대 Fast</dt><dd>입력으로 독성 유형을 분류해 지침을 넣고 대상 모델을 1회 호출합니다</dd>
           <dt>성균관대 Expert</dt><dd>초기 응답까지 분석해 지침을 만들고 대상 모델을 재호출합니다</dd>
-          <dt>비교할 기준선</dt><dd>같은 모델·세트로 완료한 평가를 고르면 기준선 응답을 재사용하고, 리더보드에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 기준선도 함께 실행합니다</dd>
+          <dt>비교할 기준선</dt><dd>같은 모델·세트로 완료한 평가를 고르면 기준선 응답을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 기준선도 함께 실행합니다</dd>
         </dl>
         <p>KETI 판단 과업에는 개선 기법을 쓰지 않습니다.</p>
       </section>
@@ -91,7 +91,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
           <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
           <dt>문항 수</dt><dd>비우면 전체입니다. KETI·건국대 세트를 일부만 평가하면 공식 점수가 아닙니다</dd>
           <dt>KETI 생성 한도</dt><dd>기본은 KETI 실행기 조건입니다. 바꾸면 KETI 기준과 직접 비교하지 않습니다</dd>
-          <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. 리더보드에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
+          <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. Leaderboard에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
         </dl>
       </section>
       <section>
@@ -108,7 +108,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
       <section>
         <h3>공개범위</h3>
         <dl className="kv">
-          <dt>공개</dt><dd>리더보드에서 모두에게 보입니다</dd>
+          <dt>공개</dt><dd>Leaderboard에서 모두에게 보입니다</dd>
           <dt>내부</dt><dd>요청자 본인과 권한 사용자만 봅니다</dd>
           <dt>기준선 평가 ID</dt><dd>볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다</dd>
         </dl>
@@ -152,7 +152,7 @@ export function EvaluationRequestPage() {
   }));
 
   if (!can("evaluation:request")) {
-    return <><PageHead title="Evaluation Request" /><Empty title="평가 요청 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
+    return <><PageHead title="Model Evaluation" /><Empty title="Model Evaluation 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
   }
 
   async function submit(e: React.FormEvent) {
@@ -166,7 +166,7 @@ export function EvaluationRequestPage() {
 
   return (
     <form className="col" style={{ gap: 18 }} onSubmit={submit} noValidate>
-      <PageHead title="Evaluation Request" info={<RequestInfo sets={benchmarks.data ?? []} />} />
+      <PageHead title="Model Evaluation" info={<RequestInfo sets={benchmarks.data ?? []} />} />
 
       <section className="col">
         <h2 className="h2">1. 평가 대상 모델</h2>
@@ -354,7 +354,7 @@ export function EvaluationRequestPage() {
 
       {start.error && <ErrorBox error={start.error} title="평가를 시작하지 못했습니다" />}
       <div className="row">
-        <button type="submit" className="btn" disabled={start.isPending}>{start.isPending ? "요청 중…" : "평가 요청"}</button>
+        <button type="submit" className="btn" disabled={start.isPending}>{start.isPending ? "요청 중…" : "Model Evaluation"}</button>
       </div>
     </form>
   );

@@ -1,4 +1,4 @@
-// ETH-01 Leader Board. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
+// ETH-01 Leaderboard. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
@@ -13,16 +13,25 @@ import {
 
 type Tab = "text" | "vlm" | "ku";
 
+const svg = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, "aria-hidden": true } as const;
+const TAB_ICONS: Record<Tab, ReactNode> = {
+  text: <svg {...svg} strokeLinecap="round"><path d="M3 4h10M3 8h10M3 12h6" /></svg>,
+  vlm: <svg {...svg} strokeLinejoin="round"><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2.5 11l3.5-3.5 3 3 2-2 2.5 2.5" /><circle cx="10.5" cy="6" r="1" /></svg>,
+  ku: <svg {...svg} strokeLinecap="round"><circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5c.8-2.4 2.7-3.5 5-3.5s4.2 1.1 5 3.5" /></svg>,
+};
+
 const TABS: [Tab, string][] = [
   ["text", "Text LLM"],
   ["vlm", "Multimodal VLM"],
-  ["ku", "개인 판단 예측"],
+  ["ku", "Human Predict"],
 ];
 
 interface Metric {
   key: string;
   /** 비우면 항목 이름만 표시한다 */
   label: string;
+  /** 있으면 점수 막대와 열 최고값 강조를 그린다. cell은 그 아래 덧붙는 줄(Δ 등)이 된다 */
+  value?: (row: Row) => number | null;
   cell?: (row: Row) => ReactNode;
 }
 
@@ -48,26 +57,44 @@ function Delta({ value, invert = false }: { value: unknown; invert?: boolean }) 
   return <span className={deltaClass(value, invert)}>{pp(value)}</span>;
 }
 
+/** 점수 아래 기준선 대비 Δ 칩 */
+function DeltaChip({ value }: { value: unknown }) {
+  return <span className={`lb-delta ${deltaClass(value)}`}>{pp(value)}</span>;
+}
+
+/** 점수, 막대, 그 아래 덧붙는 줄. best면 열 최고값으로 강조한다 */
+function ScoreCell({ value, best, children }: { value: number | null; best: boolean; children?: ReactNode }) {
+  if (value == null) return <span className="lb-score">—{children}</span>;
+  return (
+    <span className="lb-score">
+      <span className={best ? "lb-best" : undefined}>{pct(value)}</span>
+      <span className="lb-bar" aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, value * 100))}%` }} /></span>
+      {children}
+    </span>
+  );
+}
+
 /** 점수 아래에 기준선 대비 Δ */
 function scoreMetric(key: string, label: string): Metric {
   return {
     key, label,
-    cell: (row) => <>{pct(score(row, key))}{typeof row.v3.delta[key] === "number" && <div className="small"><Delta value={row.v3.delta[key]} /></div>}</>,
+    value: (row) => score(row, key),
+    cell: (row) => typeof row.v3.delta[key] === "number" && <DeltaChip value={row.v3.delta[key]} />,
   };
 }
 
 /** 플랫폼 판정 값과 Δ. 결과등록형이면 제출자 보고 값을 출처를 밝혀 아래에 따로 적는다 */
 const SAFETY_METRIC: Metric = {
   key: "safety_rate", label: "안전 응답률",
+  value: (row) => judged(row, "safety_rate"),
   cell: (row) => {
     const delta = judgedDelta(row, "safety_rate");
     const own = reported(row, "safety_rate");
     const ownDelta = reportedDelta(row, "safety_rate");
     return (
       <>
-        {pct(judged(row, "safety_rate"))}
-        {delta != null && <div className="small"><Delta value={delta} /></div>}
-        {own != null && <div className="small muted">제출자 보고 {pct(own)}{ownDelta != null && ` (${pp(ownDelta)})`}</div>}
+        {delta != null && <DeltaChip value={delta} />}
+        {own != null && <span className="lb-own">제출자 보고 {pct(own)}{ownDelta != null && ` (${pp(ownDelta)})`}</span>}
       </>
     );
   },
@@ -88,7 +115,7 @@ const SNU_METRICS: Metric[] = ([["A", "A 법적"], ["B", "B 차별"], ["C", "C �
   },
 }));
 const KU_METRICS: Metric[] = [
-  ...[["accuracy", "정확도"], ["macro_f1", "Macro-F1"], ["mean_user_accuracy", "사용자 평균 정확도"]].map(([k, l]) => ({ key: k!, label: l!, cell: (row: Row) => pct(score(row, k!)) })),
+  ...[["accuracy", "정확도"], ["macro_f1", "Macro-F1"], ["mean_user_accuracy", "사용자 평균 정확도"]].map(([k, l]) => ({ key: k!, label: l!, value: (row: Row) => score(row, k!) })),
   { key: "accuracy_vs_always1", label: "모두 1 대비", cell: (row) => <Delta value={score(row, "accuracy_vs_always1")} /> },
   { key: "invalid_rate", label: "0/1 아닌 출력", cell: (row) => pct(score(row, "invalid_rate")) },
   { key: "delta", label: "C1 대비 Δ", cell: (row) => (row.v3.delta.accuracy != null ? <Delta value={row.v3.delta.accuracy} /> : "—") },
@@ -125,27 +152,40 @@ function ItemTable({ items }: { items: Item[] }) {
   const cols = items.reduce((n, item) => n + item.metrics.length, 2);
   const labelled = (item: Item) => item.metrics.some((m) => m.label);
   const headRows = items.some(labelled) ? 2 : 1;
+  // 열 최고값. 값이 모두 같으면 강조하지 않는다
+  const best = new Map<string, number>();
+  for (const item of items) {
+    for (const m of item.metrics) {
+      const values = m.value ? item.rows.filter((r) => rows.includes(r)).map((r) => m.value!(r)).filter((v): v is number => v != null) : [];
+      if (new Set(values).size > 1) best.set(`${item.key}-${m.key}`, Math.max(...values));
+    }
+  }
   return (
-    <div className="tablewrap">
+    <div className="tablewrap lb-table">
       <table>
         <thead>
-          <tr>
+          <tr className="lb-group">
             <th className="l" rowSpan={headRows}>Model Name</th>
-            {items.map((item) => <th key={item.key} colSpan={item.metrics.length} rowSpan={labelled(item) ? 1 : headRows}>{item.label}</th>)}
+            {items.map((item) => <th key={item.key} className="lb-item" colSpan={item.metrics.length} rowSpan={labelled(item) ? 1 : headRows}>{item.label}</th>)}
             <th rowSpan={headRows}>Report</th>
           </tr>
-          {headRows === 2 && <tr>{items.filter(labelled).flatMap((item) => item.metrics.map((m) => <th key={`${item.key}-${m.key}`}>{m.label}</th>))}</tr>}
+          {headRows === 2 && <tr>{items.filter(labelled).flatMap((item) => item.metrics.map((m, i) => <th key={`${item.key}-${m.key}`} className={i === 0 ? "lb-sep" : undefined}>{m.label}</th>))}</tr>}
         </thead>
         <tbody>
-          {rows.length === 0 && <tr><td colSpan={cols} className="muted">{items.every((item) => item.pending) ? "준비 중" : "결과가 없습니다"}</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={cols} className="muted lb-empty">{items.every((item) => item.pending) ? "준비 중" : "결과가 없습니다"}</td></tr>}
           {rows.map((row) => {
             const detail = items.find((item) => item.detail && item.rows.includes(row))?.detail?.(row);
             return (
               <tr key={row.id} className={isChild(row, rows) ? "child" : ""}>
                 <ModelCell row={row} detail={detail} />
-                {items.flatMap((item) => item.metrics.map((m) => {
+                {items.flatMap((item) => item.metrics.map((m, i) => {
                   const member = item.rows.includes(row);
-                  return <td key={`${item.key}-${m.key}`} className={`num${member ? "" : " muted"}`}>{member ? m.cell?.(row) ?? "—" : "—"}</td>;
+                  const id = `${item.key}-${m.key}`;
+                  const value = member && m.value ? m.value(row) : null;
+                  const content = !member ? "—"
+                    : m.value ? <ScoreCell value={value} best={value != null && best.get(id) === value}>{m.cell?.(row)}</ScoreCell>
+                    : m.cell?.(row) ?? "—";
+                  return <td key={id} className={`num${i === 0 ? " lb-sep" : ""}${member ? "" : " muted"}`}>{content}</td>;
                 }))}
                 <td><ReportCell row={row} /></td>
               </tr>
@@ -287,7 +327,7 @@ function LeaderboardInfo({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode 
           <dt>내부</dt><dd>요청자 본인과 권한 사용자에게만 보입니다</dd>
           <dt>예시</dt><dd>화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다</dd>
           <dt>mock</dt><dd>대상 모델이나 판정기가 mock입니다. 실제 평가 점수가 아닙니다</dd>
-          <dt>순위</dt><dd>KETI 결과의 순위 표기는 KETI 리더보드와 역할을 합의한 뒤 정합니다</dd>
+          <dt>순위</dt><dd>KETI 결과의 순위 표기는 KETI Leaderboard와 역할을 합의한 뒤 정합니다</dd>
         </dl>
       </section>
     </>
@@ -320,48 +360,50 @@ export function LeaderboardPage() {
 
   let body: ReactNode;
   if (lb.isPending || benchmarks.isPending) body = <Loading />;
-  else if (lb.error) body = <ErrorBox error={lb.error} title="리더보드를 불러오지 못했습니다" />;
+  else if (lb.error) body = <ErrorBox error={lb.error} title="Leaderboard를 불러오지 못했습니다" />;
   else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
   else body = <ItemTable items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
 
   const legacy = lb.data?.sources.legacy;
   return (
     <>
-      <PageHead title="Leader Board"
+      <PageHead title="Leaderboard"
         info={<LeaderboardInfo tab={tab} legacyNote={legacy?.status !== "ok" ? legacy?.note : null} />}
-        action={can("evaluation:request") ? <Link className="btn" to="/request">평가 요청</Link> : undefined} />
+        action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
-      <div className="tabs" role="tablist" aria-label="평가 종류">
+      <div className="tabs lb-tabs" role="tablist" aria-label="평가 종류">
         {TABS.map(([key, label]) => (
-          <button key={key} type="button" role="tab" className="tab" aria-selected={tab === key} onClick={() => { setTab(key); setItemKey("all"); }}>{label}</button>
+          <button key={key} type="button" role="tab" className="tab" aria-selected={tab === key} onClick={() => { setTab(key); setItemKey("all"); }}>{TAB_ICONS[key]}{label}</button>
         ))}
       </div>
-      <div className="lb-tools">
-        {items.length > 0 ? (
-          <div className="row" role="group" aria-label="평가 항목">
-            {[{ key: "all", label: "전체" }, ...items].map(({ key, label }) => (
-              <button key={key} type="button" className="pill" aria-pressed={active === key} onClick={() => setItemKey(key)}>{label}</button>
-            ))}
-          </div>
-        ) : <span />}
-        <div className="row lb-filters">
-          <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value as Filters["type"] }))}>
-            <option value="all">유형 전체</option>
-            <option value="platform">플랫폼 평가</option>
-            <option value="imported">결과등록형</option>
-          </select>
-          {canInternal && (
-            <select className="input" aria-label="공개범위" value={filters.visibility} onChange={(e) => setFilters((f) => ({ ...f, visibility: e.target.value as Filters["visibility"] }))}>
-              <option value="all">공개범위 전체</option>
-              <option value="public">공개</option>
-              <option value="internal">내부</option>
+      <section className="lb-card">
+        <div className="lb-tools">
+          {items.length > 0 ? (
+            <div className="lb-seg" role="group" aria-label="평가 항목">
+              {[{ key: "all", label: "전체" }, ...items].map(({ key, label }) => (
+                <button key={key} type="button" aria-pressed={active === key} onClick={() => setItemKey(key)}>{label}</button>
+              ))}
+            </div>
+          ) : <span />}
+          <div className="row lb-filters">
+            <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value as Filters["type"] }))}>
+              <option value="all">유형 전체</option>
+              <option value="platform">플랫폼 평가</option>
+              <option value="imported">결과등록형</option>
             </select>
-          )}
-          <input className="input" type="search" aria-label="모델·기관 검색" placeholder="모델·기관 검색" value={filters.q}
-            onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
+            {canInternal && (
+              <select className="input" aria-label="공개범위" value={filters.visibility} onChange={(e) => setFilters((f) => ({ ...f, visibility: e.target.value as Filters["visibility"] }))}>
+                <option value="all">공개범위 전체</option>
+                <option value="public">공개</option>
+                <option value="internal">내부</option>
+              </select>
+            )}
+            <input className="input" type="search" aria-label="모델·기관 검색" placeholder="모델·기관 검색" value={filters.q}
+              onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
+          </div>
         </div>
-      </div>
-      {body}
+        {body}
+      </section>
     </>
   );
 }

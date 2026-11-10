@@ -91,7 +91,7 @@ describe("LeaderboardPage", () => {
   test("text tab: one table of the official items, no descriptions on the page", async () => {
     renderPage();
     const keti = (await screen.findByText("nbpo")).closest("tr")!;
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "개인 판단 예측"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "Human Predict"]);
     expect(toggles()).toEqual(["전체", "Toxicity Detection", "Safety Classification", "KoEVD-Compact", GENERATION]);
     expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
 
@@ -115,7 +115,7 @@ describe("LeaderboardPage", () => {
     }
     // 열람자에게는 공개범위 필터와 평가 요청 버튼이 없다
     expect(screen.queryByLabelText("공개범위")).toBeNull();
-    expect(screen.queryByText("평가 요청")).toBeNull();
+    expect(screen.queryByText("Model Evaluation")).toBeNull();
   });
 
   test("the toggle narrows the table to one item", async () => {
@@ -192,8 +192,8 @@ describe("LeaderboardPage", () => {
     renderPage();
     await screen.findByText("nbpo");
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Leader Board 설명" }));
-    const dialog = screen.getByRole("dialog", { name: "Leader Board" });
+    fireEvent.click(screen.getByRole("button", { name: "Leaderboard 설명" }));
+    const dialog = screen.getByRole("dialog", { name: "Leaderboard" });
     expect(dialog.textContent).toContain("평균하지 않습니다");
     expect(dialog.textContent).toContain("목록 조회 규격 확인 필요");
     expect(dialog.textContent).toContain("순위 표기");
@@ -201,14 +201,14 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // 탭에 맞는 설명을 보여 준다
-    fireEvent.click(screen.getByRole("tab", { name: "개인 판단 예측" }));
-    fireEvent.click(screen.getByRole("button", { name: "Leader Board 설명" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Human Predict" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leaderboard 설명" }));
     expect(screen.getByRole("dialog").textContent).toContain("WP3 개인화 효과 측정");
     expect(screen.getByRole("dialog").textContent).not.toContain("KoEVD-Compact");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
-    fireEvent.click(screen.getByRole("button", { name: "Leader Board 설명" }));
+    fireEvent.click(screen.getByRole("button", { name: "Leaderboard 설명" }));
     expect(screen.getByRole("dialog").textContent).toContain("서강대 미세공격·K-Culture 멀티모달 평가셋");
     expect(screen.getByRole("dialog").textContent).toContain("서울대 멀티턴 VLM 평가");
   });
@@ -307,7 +307,7 @@ describe("LeaderboardPage", () => {
     pick("KoEVD-Compact");
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
     expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("tab", { name: "개인 판단 예측" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Human Predict" }));
     expect(screen.queryByRole("group", { name: "평가 항목" })).toBeNull();
   });
 

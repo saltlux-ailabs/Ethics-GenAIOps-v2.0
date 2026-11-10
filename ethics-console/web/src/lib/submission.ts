@@ -5,7 +5,7 @@ export const SUBMISSION_TYPES = [
   ["model_result", "모델별 실험 결과", "예: 성균관대 입력 문장 독성 제거"],
   ["checkpoint_eval", "체크포인트 사전 평가", "예: KAIST NBPO 학습 전·후"],
   ["private_model", "비공개 모델 결과", "예: KT 모델 · 내부 공개"],
-  ["dataset_card", "평가 데이터 카드", "예: 건국대 평가셋 · 구성·해시·이용 조건 · 리더보드 행을 만들지 않음"],
+  ["dataset_card", "평가 데이터 카드", "예: 건국대 평가셋 · 구성·해시·이용 조건 · Leaderboard 행을 만들지 않음"],
 ] as const;
 
 export type SubmissionType = (typeof SUBMISSION_TYPES)[number][0];

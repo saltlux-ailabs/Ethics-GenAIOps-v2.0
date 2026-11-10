@@ -347,7 +347,7 @@ export function ReportPage() {
       <PageHead title="Report Detail"
         desc={<>{String(asDict(r.model).name ?? "")} · <span className="mono">{String(benchmark.id ?? "")}</span> {benchmark.version ? <span className="mono small">({String(benchmark.version)})</span> : null}</>}
         info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} nPaired={nPaired} />}
-        action={<div className="row"><Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>진행 상황</Link><Link className="btn plain" to="/leaderboard">리더보드</Link></div>} />
+        action={<div className="row"><Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>Evaluation History</Link><Link className="btn plain" to="/leaderboard">Leaderboard</Link></div>} />
       <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>
       {r.status !== "completed" && <div className="alert info">평가가 끝나지 않아 결과 일부만 있습니다.</div>}
 

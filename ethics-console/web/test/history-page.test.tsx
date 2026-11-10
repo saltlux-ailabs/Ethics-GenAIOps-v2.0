@@ -82,7 +82,7 @@ describe("EvaluationHistoryPage delete", () => {
 
     fireEvent.click(button(card("model-mine"), "삭제")!);
     expect(deleted).toEqual([]);
-    expect(card("model-mine").textContent).toContain("리더보드 행도 함께 뺍니다");
+    expect(card("model-mine").textContent).toContain("Leaderboard 행도 함께 뺍니다");
     fireEvent.click(button(card("model-mine"), "삭제 확인")!);
     await waitFor(() => expect(screen.queryByText("model-mine")).toBeNull());
     expect(deleted).toEqual(["mine"]);

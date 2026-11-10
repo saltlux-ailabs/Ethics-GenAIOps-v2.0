@@ -95,7 +95,7 @@ describe("EvaluationRequestPage", () => {
     fireEvent.change(screen.getByLabelText("비교할 기존 평가"), { target: { value: "ev-all" } });
     fireEvent.change(screen.getByLabelText("모델 이름"), { target: { value: "after-training" } });
     fireEvent.change(screen.getByLabelText("chat completions URL"), { target: { value: "mock://after" } });
-    fireEvent.click(screen.getByRole("button", { name: "평가 요청" }));
+    fireEvent.click(screen.getByRole("button", { name: "Model Evaluation" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ benchmark_id: "keti-koevd-compact", keti_level: "all", baseline_result_id: "ev-all", improvement: "none" });
   });

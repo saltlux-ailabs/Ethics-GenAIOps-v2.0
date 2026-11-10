@@ -27,7 +27,7 @@ const HISTORY_INFO = (
     </section>
     <section>
       <h3>삭제</h3>
-      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. 이력에서 지우고 리더보드 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
+      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
     </section>
   </>
 );
@@ -65,7 +65,7 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
   return (
     <div className="col" style={{ alignItems: "flex-end" }}>
       <div className="row small">
-        <span>이력에서 지우고 리더보드 행도 함께 뺍니다.</span>
+        <span>Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다.</span>
         <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: onDeleted })}>삭제 확인</button>
         <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); remove.reset(); }}>취소</button>
       </div>
@@ -83,14 +83,14 @@ export function EvaluationHistoryPage() {
   return (
     <>
       <PageHead title="Evaluation History" info={HISTORY_INFO}
-        action={can("evaluation:request") ? <Link className="btn" to="/request">평가 요청</Link> : undefined} />
+        action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       <div className="row">
         <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
         <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
       </div>
       {list.isPending && <Loading />}
-      {list.error && <ErrorBox error={list.error} title="평가 이력을 불러오지 못했습니다" />}
-      {list.data?.length === 0 && <Empty title="평가 이력이 없습니다" />}
+      {list.error && <ErrorBox error={list.error} title="Evaluation History를 불러오지 못했습니다" />}
+      {list.data?.length === 0 && <Empty title="Evaluation History에 평가가 없습니다" />}
       {Boolean(list.data?.length) && (
         <div className="tablewrap">
           <table>
