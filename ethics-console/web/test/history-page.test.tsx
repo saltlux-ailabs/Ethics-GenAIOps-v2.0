@@ -34,7 +34,8 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (path === "/api/me") return Response.json({ id: "dev-requester", name: "요청자", roles: ["requester"], permissions: ["evaluation:read", "evaluation:request"] });
-    if (path.startsWith("/api/evaluations")) return Response.json(list);
+    if (path === "/api/evaluations?mine=true") return Response.json(list.filter((e) => e.requested_by === "dev-requester"));
+    if (path === "/api/evaluations") return Response.json(list);
     if (path === "/api/benchmarks") return Response.json([{ id: "ethics-smoke", name: "스모크 세트" }]);
     return Response.json({ error: { code: "not_found", message: path } }, { status: 404 });
   }));
@@ -61,15 +62,47 @@ const button = (el: HTMLElement, name: string) => [...el.querySelectorAll("butto
 
 describe("EvaluationHistoryPage list", () => {
   test("one line per evaluation: steps stay in the detail, a running one shows its current step", async () => {
+    list.push(evaluation("failed", "dev-requester", "failed", [{ key: "judge", label: "평가 채점", state: "failed" }]));
+    list.push({ ...evaluation("internal", "dev-requester"), benchmark_id: "archived-set", visibility: "internal" });
     renderPage();
     await screen.findByText("model-mine");
+    expect(screen.getByRole("heading", { name: "Evaluation History" }).nextElementSibling)
+      .toBe(screen.getByRole("button", { name: "Evaluation History 설명" }));
     expect(document.querySelector(".steps")).toBeNull();
+    expect(screen.getAllByRole("columnheader").map((header) => header.getAttribute("aria-label") ?? header.textContent))
+      .toEqual(["Model Name", "상태", "평가 세트", "방식", "공개범위", "요청자", "요청 시각", "메뉴"]);
     const mine = card("model-mine");
     expect(mine.querySelector("a")!.getAttribute("href")).toBe("/history/mine");
     expect(mine.textContent).toContain("스모크 세트");
     expect(mine.textContent).toContain("개선 없음");
     expect(mine.textContent).toContain("dev-requester");
-    expect(card("model-running").textContent).toContain("기준선 추론 · 3/30");
+    expect(card("model-running").children[1]?.textContent).toContain("기준선 추론 · 3/30");
+    const filter = screen.getByLabelText("평가 상태");
+    fireEvent.change(filter, { target: { value: "running" } });
+    expect(screen.queryByText("model-mine")).toBeNull();
+    expect(screen.getByText("model-running")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "failed" } });
+    expect(card("model-failed").children[1]?.textContent).toContain("평가 채점");
+    fireEvent.change(filter, { target: { value: "queued" } });
+    expect(screen.getByText("선택한 필터에 맞는 평가가 없습니다")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "completed" } });
+    fireEvent.change(screen.getByLabelText("평가 세트"), { target: { value: "archived-set" } });
+    fireEvent.change(screen.getByLabelText("공개 범위"), { target: { value: "public" } });
+    expect(screen.getByText("선택한 필터에 맞는 평가가 없습니다")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("공개 범위"), { target: { value: "internal" } });
+    expect(screen.getByText("model-internal")).toBeTruthy();
+    expect(screen.queryByText("model-mine")).toBeNull();
+    const group = screen.getByRole("group", { name: "평가 필터" });
+    const mineButton = screen.getByRole("button", { name: "내 요청" });
+    expect(group.querySelectorAll("select")).toHaveLength(3);
+    expect(group.contains(mineButton)).toBe(false);
+    fireEvent.click(mineButton);
+    await screen.findByText("model-internal");
+    expect(screen.getByLabelText<HTMLSelectElement>("평가 세트").value).toBe("archived-set");
+    fireEvent.change(screen.getByLabelText("평가 세트"), { target: { value: "ethics-smoke" } });
+    fireEvent.change(screen.getByLabelText("공개 범위"), { target: { value: "public" } });
+    expect(screen.getByText("model-mine")).toBeTruthy();
+    expect(screen.queryByText("model-other")).toBeNull();
   });
 });
 

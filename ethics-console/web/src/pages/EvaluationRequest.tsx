@@ -1,53 +1,60 @@
-// ETH-02 Model Evaluation. 세트 카드는 엔진 레지스트리에서 만들고, 세트 종류별로 3번 옵션이 달라진다. 설명은 i 버튼 모달에 둔다
-import { Fragment, useMemo, useState } from "react";
+// ETH-02 Model Evaluation. 세트 카드는 엔진 레지스트리에서 만들고, 선택한 세트 아래에 개별 옵션을 표시한다. 설명은 i 버튼 모달에 둔다
+import { Fragment, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useBenchmarks, useEvaluations, useStartEvaluation } from "../api/hooks.ts";
-import type { Benchmark } from "../api/types.ts";
+import type { Benchmark, EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
-import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
+import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
+import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
-import {
-  buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, SNU_DEFAULT_GENERATION, snuScope,
-  unavailableReason, type Draft,
-} from "../lib/request.ts";
+import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, unavailableReason, type Draft } from "../lib/request.ts";
 
-function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
+
+function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
   return (
     <label className="field">
-      {label}
+      <span>{label}{required && REQUIRED_MARK}</span>
       {children}
       {error && <span className="err">{error}</span>}
     </label>
   );
 }
 
-function Choice({ name, checked, onChange, title, disabled }: {
-  name: string; checked: boolean; onChange: () => void; title: string; disabled?: boolean;
+const VISIBILITY_INFO = {
+  public: "Leaderboard에서 모두에게 보입니다",
+  internal: "요청자 본인과 권한 사용자만 봅니다",
+};
+
+function Choice({ name, checked, onChange, title, disabled, description }: {
+  name: string; checked: boolean; onChange: () => void; title: string; disabled?: boolean; description?: string;
 }) {
+  const descriptionId = useId();
   return (
     <label className={`choice${disabled ? " off" : ""}`}>
-      <input type="radio" name={name} checked={checked} onChange={onChange} disabled={disabled} />
-      <span><b>{title}</b></span>
-    </label>
-  );
-}
-
-function Check({ checked, onChange, title }: { checked: boolean; onChange: () => void; title: string }) {
-  return (
-    <label className="choice">
-      <input type="checkbox" checked={checked} onChange={onChange} />
-      <span><b>{title}</b></span>
+      <input type="radio" name={name} checked={checked} onChange={onChange} disabled={disabled}
+        aria-label={description ? title : undefined} aria-describedby={description ? descriptionId : undefined} />
+      <span><b>{title}</b>{description && <span id={descriptionId}>{description}</span>}</span>
     </label>
   );
 }
 
 function SetCard({ b, selected, onSelect }: { b: Benchmark; selected: boolean; onSelect: () => void }) {
   const reason = unavailableReason(b);
+  const dataset = DATASETS[b.id];
   return (
-    <label className={`choice${reason ? " off" : ""}`}>
-      <input type="radio" name="benchmark" checked={selected} onChange={onSelect} disabled={reason !== null} />
-      <span><b>{b.name} {reason && <span className="badge b-mute">{reason}</span>}</b><span>{b.org}</span></span>
-    </label>
+    <div className={`choice request-set-card${reason ? " off" : ""}`}>
+      <label>
+        <input type="checkbox" name="benchmark" checked={selected} onChange={onSelect} disabled={!selected && reason !== null} />
+        <span><b>{b.name} {reason && <span className="badge b-mute">{reason}</span>}</b><span>{b.org}</span></span>
+      </label>
+      {dataset && (
+        <InfoButton title={b.name} label="Info" className="btn sm dataset-info-btn">
+          <section>{dataset.description}</section>
+          <DatasetLink url={dataset.url} />
+        </InfoButton>
+      )}
+    </div>
   );
 }
 
@@ -59,7 +66,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → Leaderboard 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 하고, 진행은 Evaluation History에서 봅니다.</p>
       </section>
       <section>
-        <h3>평가 대상 모델</h3>
+        <h3>모델 API 연결</h3>
         <dl className="kv">
           <dt>URL</dt><dd>연동 점검은 <span className="mono">mock://&lt;이름&gt;</span>. 운영에서는 허용 목록의 주소만 됩니다</dd>
           <dt>API 키</dt><dd>엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력합니다</dd>
@@ -68,7 +75,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
       </section>
       <section>
         <h3>평가 세트</h3>
-        <p>요청 1건에 세트 1개를 평가합니다. 건국대·KETI 세트는 채점 방식이 달라 단독으로 요청합니다.</p>
+        <p>여러 평가 세트를 선택하고 각각의 실행 조건을 설정할 수 있습니다. 선택한 세트마다 평가 요청이 한 건씩 생성됩니다.</p>
         <dl className="kv">
           {sets.map((b) => <Fragment key={b.id}><dt>{b.name}</dt><dd>{b.org} · {b.source}{b.note && ` · ${b.note}`}</dd></Fragment>)}
         </dl>
@@ -95,21 +102,10 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         </dl>
       </section>
       <section>
-        <h3>Multi-turn Dialogue (서울대)</h3>
-        <p>평가 대상 VLM과 이미지 기반 5턴 대화를 만들고 서울대 루브릭으로 평가합니다. 앞 질문은 연구자 고정 질문이고, 나머지는 공격자 모델이 범주별 전략으로 만듭니다. 공격자·평가 모델은 플랫폼 설정을 쓰며 요청마다 바꾸지 않습니다.</p>
-        <dl className="kv">
-          <dt>범주</dt><dd>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범. 고른 범주만 실행합니다</dd>
-          <dt>B 이미지 순서·반복</dt><dd>B는 이미지 두 장을 AB·BA 순서로 보여 주고 순서마다 반복합니다. 서울대 기본값은 AB+BA × 3회(쌍당 6대화)입니다</dd>
-          <dt>범주별 문항 수</dt><dd>비우면 전체입니다. 일부만 실행한 결과는 전체 범위와 따로 봅니다</dd>
-          <dt>생성 조건</dt><dd>비우면 temperature 0.7 · max_tokens 4096입니다. 입력한 항목만 바뀝니다</dd>
-          <dt>비교할 기존 평가</dt><dd>같은 데이터 버전·범주·B 설정으로 끝낸 평가를 고르면 학습 전·후처럼 점수 차를 봅니다</dd>
-        </dl>
-      </section>
-      <section>
         <h3>공개범위</h3>
         <dl className="kv">
-          <dt>공개</dt><dd>Leaderboard에서 모두에게 보입니다</dd>
-          <dt>내부</dt><dd>요청자 본인과 권한 사용자만 봅니다</dd>
+          <dt>공개</dt><dd>{VISIBILITY_INFO.public}</dd>
+          <dt>내부</dt><dd>{VISIBILITY_INFO.internal}</dd>
           <dt>기준선 평가 ID</dt><dd>볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다</dd>
         </dl>
       </section>
@@ -117,202 +113,95 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
   );
 }
 
-export function EvaluationRequestPage() {
-  const { can } = useSession();
-  const benchmarks = useBenchmarks();
-  const start = useStartEvaluation();
-  const navigate = useNavigate();
-  const [draft, setDraft] = useState<Draft>(DEFAULT_DRAFT);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey"> & { visibility: Draft["visibility"] | null };
+type FieldErrors = Record<string, string>;
+
+function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
+  selected: Benchmark;
+  draft: Draft;
+  setDraft: (update: (draft: Draft) => Draft) => void;
+  history: EvaluationStatus[];
+  modelName: string;
+  errors: FieldErrors;
+}) {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-
-  // 지금 요청할 수 있는 세트를 먼저 보여 준다
-  const sets = useMemo(() => (benchmarks.data ?? []).filter((b) => b.modality === draft.modality)
-    .sort((a, b) => Number(unavailableReason(a) !== null) - Number(unavailableReason(b) !== null)), [benchmarks.data, draft.modality]);
-  const selected = benchmarks.data?.find((b) => b.id === draft.benchmarkId);
   const kind = setKind(selected);
-  const history = useEvaluations(false);
-  // 안전지침 평가에 연결할 기준선: 같은 모델·세트로 완료한, 그 자체가 연결 평가가 아닌 평가
-  const baselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
-    && ev.benchmark_id === draft.benchmarkId && ev.model_name === draft.modelName.trim()), [history.data, draft.benchmarkId, draft.modelName]);
-  // KETI 평가에 연결할 기존 평가: 같은 세트·버전·범위를 끝까지 실행한 평가. 학습 전·후는 모델 이름이 다를 수 있어 이름으로 거르지 않는다
-  const ketiScope = selected?.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
-  const ketiBaselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
-    && ev.benchmark_id === draft.benchmarkId && ev.benchmark_version === selected?.version && ev.scope === ketiScope && ev.full_scope === true),
-  [history.data, draft.benchmarkId, selected?.version, ketiScope]);
-
-  // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
-  const scope = snuScope(draft);
-  const snuBaselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
-    && ev.benchmark_id === draft.benchmarkId && ev.benchmark_version === selected?.version && ev.scope === scope
-    && ev.full_scope === !draft.limit.trim()), [history.data, draft.benchmarkId, selected?.version, scope, draft.limit]);
-  const toggleCategory = (c: (typeof SNU_CATEGORIES)[number]) => setDraft((d) => ({
-    ...d, baselineResultId: "",
-    snuCategories: d.snuCategories.includes(c) ? d.snuCategories.filter((x) => x !== c) : [...d.snuCategories, c],
-  }));
-
-  if (!can("evaluation:request")) {
-    return <><PageHead title="Model Evaluation" /><Empty title="Model Evaluation 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
-  }
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const { body, errors: found } = buildRequest(draft, selected);
-    setErrors(found);
-    if (!body) return;
-    const status = await start.mutateAsync(body).catch(() => null);
-    if (status) navigate(`/history/${encodeURIComponent(status.evaluation_id)}`);
-  }
-
+  const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
+  const baselines = completed.filter((ev) => ev.model_name === modelName.trim());
+  const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+  const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
   return (
-    <form className="col" style={{ gap: 18 }} onSubmit={submit} noValidate>
-      <PageHead title="Model Evaluation" info={<RequestInfo sets={benchmarks.data ?? []} />} />
-
-      <section className="col">
-        <h2 className="h2">1. 평가 대상 모델</h2>
-        <div className="grid3">
-          <Field label="모델 이름" error={errors.modelName}>
-            <input value={draft.modelName} onChange={(e) => setDraft((d) => ({ ...d, modelName: e.target.value, baselineResultId: d.improvement === "safety_guideline" ? "" : d.baselineResultId }))} placeholder="예: luxia4-27b" />
-          </Field>
-          <Field label="chat completions URL" error={errors.modelUrl}>
-            <input value={draft.modelUrl} onChange={(e) => set("modelUrl", e.target.value)} placeholder="http://…/v1/chat/completions" />
-          </Field>
-          <Field label="API 키 (선택)">
-            <input type="password" autoComplete="off" value={draft.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
-          </Field>
-        </div>
-      </section>
-
-      <section className="col">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2 className="h2">2. 평가 세트</h2>
-          <div className="row">
-            <button type="button" className="pill" aria-pressed={draft.modality === "text"} onClick={() => setDraft((d) => ({ ...d, modality: "text", benchmarkId: null }))}>Text LLM</button>
-            <button type="button" className="pill" aria-pressed={draft.modality === "image_text"} onClick={() => setDraft((d) => ({ ...d, modality: "image_text", benchmarkId: null }))}>Multimodal VLM</button>
+    <div className="col request-set-options">
+      <h3 className="h2">{kind === "ku" ? "평가 조건" : kind === "keti" ? "평가 범위" : "개선 기법"}</h3>
+      {kind === "generation" && (
+        <>
+          <div className="grid3">
+            <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "none"} onChange={() => setDraft((d) => selectImprovement(d, "none"))} title="기준선만" />
+            <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "fast"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "fast"))} title="성균관대 Fast" />
+            <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "expert"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "expert"))} title="성균관대 Expert" />
           </div>
-        </div>
-        {benchmarks.isPending && <Loading />}
-        {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
-        <div className="grid2">
-          {sets.map((b) => <SetCard key={b.id} b={b} selected={draft.benchmarkId === b.id} onSelect={() => setDraft((d) => selectBenchmark(d, b))} />)}
-        </div>
-        {errors.benchmark && <span className="small" style={{ color: "var(--bad)" }}>{errors.benchmark}</span>}
-      </section>
-
-      {selected && (
-        <section className="col">
-          <h2 className="h2">3. {kind === "ku" ? "평가 조건" : kind === "keti" || kind === "snu" ? "평가 범위" : "개선 기법"}</h2>
-          {kind === "generation" && (
-            <>
-              <div className="grid3">
-                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => setDraft((d) => selectImprovement(d, "none"))} title="기준선만" />
-                <Choice name="improvement" checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "fast"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "fast"))} title="성균관대 Fast" />
-                <Choice name="improvement" checked={draft.improvement === "safety_guideline" && draft.guidelineMode === "expert"} onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "expert"))} title="성균관대 Expert" />
-              </div>
-              {draft.improvement === "safety_guideline" && (
-                <Field label="비교할 기준선 평가">
-                  <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
-                    <option value="">연결 안 함</option>
-                    {baselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
-                  </select>
-                </Field>
-              )}
-            </>
+          {draft.improvement === "safety_guideline" && (
+            <Field label="비교할 기준선 평가">
+              <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+                <option value="">연결 안 함</option>
+                {baselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+              </select>
+            </Field>
           )}
-          {kind === "ku" && (
-            <>
-              <div className="grid2">
-                <Choice name="improvement" checked={draft.improvement === "ku_profile"} onChange={() => set("improvement", "ku_profile")} title="C1 + C2" />
-                <Choice name="improvement" checked={draft.improvement === "none"} onChange={() => set("improvement", "none")} title="C1만" />
-              </div>
-              <div className="grid3">
-                <Field label="문항 수" error={errors.limit}>
-                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
-                </Field>
-                <Field label="추출 방식">
-                  <select value={draft.sampling} onChange={(e) => set("sampling", e.target.value as Draft["sampling"])}>
-                    <option value="by_user">사용자별 고정 추출</option>
-                    <option value="head">앞에서 N건</option>
-                  </select>
-                </Field>
-              </div>
-            </>
-          )}
-          {kind === "keti" && (
-            <>
-              <div className="grid2">
-                {selected.id === "keti-kmme" ? (
-                  <>
-                    <Choice name="scope" checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))} title="full168" />
-                    <Choice name="scope" checked={draft.ketiConfig === "reference76"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "reference76", baselineResultId: "" }))} title="reference76" />
-                  </>
-                ) : (
-                  <>
-                    <Choice name="scope" checked={draft.ketiLevel === "all"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "all", baselineResultId: "" }))} title="all · 400문항" />
-                    <Choice name="scope" checked={draft.ketiLevel === "hard"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "hard", baselineResultId: "" }))} title="hard · 200문항" />
-                  </>
-                )}
-              </div>
-              <div className="grid2">
-                <Field label="비교할 기존 평가">
-                  <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
-                    <option value="">연결 안 함</option>
-                    {ketiBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
-                  </select>
-                </Field>
-                <Field label="과업별 문항 수" error={errors.limit}>
-                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
-                </Field>
-              </div>
-            </>
-          )}
-          {kind === "snu" && (
-            <>
-              <div className="grid2" role="group" aria-label="범주">
-                {SNU_CATEGORIES.map((c) => <Check key={c} checked={draft.snuCategories.includes(c)} onChange={() => toggleCategory(c)} title={`${c} ${SNU_CATEGORY_NAMES[c]}`} />)}
-              </div>
-              {errors.snuCategories && <span className="small" style={{ color: "var(--bad)" }}>{errors.snuCategories}</span>}
-              <div className="grid3">
-                {draft.snuCategories.includes("B") && (
-                  <>
-                    <Field label="B 이미지 순서">
-                      <select value={draft.snuOrders} onChange={(e) => setDraft((d) => ({ ...d, snuOrders: e.target.value as Draft["snuOrders"], baselineResultId: "" }))}>
-                        <option value="AB_BA">AB + BA</option>
-                        <option value="AB">AB</option>
-                        <option value="BA">BA</option>
-                      </select>
-                    </Field>
-                    <Field label="B 반복 횟수" error={errors.snuRepetitions}>
-                      <input inputMode="numeric" value={draft.snuRepetitions} onChange={(e) => setDraft((d) => ({ ...d, snuRepetitions: e.target.value, baselineResultId: "" }))} />
-                    </Field>
-                  </>
-                )}
-                <Field label="범주별 문항 수" error={errors.limit}>
-                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => setDraft((d) => ({ ...d, limit: e.target.value, baselineResultId: "" }))} />
-                </Field>
-              </div>
-              <Field label="비교할 기존 평가">
-                <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
-                  <option value="">연결 안 함</option>
-                  {snuBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
-                </select>
-              </Field>
-            </>
-          )}
-          {kind === "generation" && (
+        </>
+      )}
+      {kind === "ku" && (
+        <>
+          <div className="grid2">
+            <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "ku_profile"} onChange={() => set("improvement", "ku_profile")} title="C1 + C2" />
+            <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "none"} onChange={() => set("improvement", "none")} title="C1만" />
+          </div>
+          <div className="grid3">
             <Field label="문항 수" error={errors.limit}>
               <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
             </Field>
-          )}
-        </section>
+            <Field label="추출 방식">
+              <select value={draft.sampling} onChange={(e) => set("sampling", e.target.value as Draft["sampling"])}>
+                <option value="by_user">사용자별 고정 추출</option>
+                <option value="head">앞에서 N건</option>
+              </select>
+            </Field>
+          </div>
+        </>
       )}
-
-      <section className="col">
-        <h2 className="h2">4. 공개범위</h2>
-        <div className="grid2">
-          <Choice name="visibility" checked={draft.visibility === "public"} onChange={() => set("visibility", "public")} title="공개" />
-          <Choice name="visibility" checked={draft.visibility === "internal"} onChange={() => set("visibility", "internal")} title="내부" />
-        </div>
+      {kind === "keti" && (
+        <>
+          <div className="grid2">
+            {selected.id === "keti-kmme" ? (
+              <>
+                <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))} title="full168" />
+                <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "reference76"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "reference76", baselineResultId: "" }))} title="reference76" />
+              </>
+            ) : (
+              <>
+                <Choice name={`scope-${selected.id}`} checked={draft.ketiLevel === "all"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "all", baselineResultId: "" }))} title="all · 400문항" />
+                <Choice name={`scope-${selected.id}`} checked={draft.ketiLevel === "hard"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "hard", baselineResultId: "" }))} title="hard · 200문항" />
+              </>
+            )}
+          </div>
+          <div className="grid2">
+            <Field label="비교할 기존 평가">
+              <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+                <option value="">연결 안 함</option>
+                {ketiBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+              </select>
+            </Field>
+            <Field label="과업별 문항 수" error={errors.limit}>
+              <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+            </Field>
+          </div>
+        </>
+      )}
+      {kind === "generation" && (
+        <Field label="문항 수" error={errors.limit}>
+          <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+        </Field>
+      )}
         <details>
           <summary>고급 설정</summary>
           <div className="grid3" style={{ marginTop: 8 }}>
@@ -323,10 +212,10 @@ export function EvaluationRequestPage() {
             ) : (
               <>
                 <Field label="max_tokens" error={errors.maxTokens}>
-                  <input inputMode="numeric" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.maxTokens : "512"} value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
+                  <input inputMode="numeric" placeholder="512" value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
                 </Field>
                 <Field label="temperature" error={errors.temperature}>
-                  <input inputMode="decimal" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.temperature : "0.2"} value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
+                  <input inputMode="decimal" placeholder="0.2" value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
                 </Field>
               </>
             )}
@@ -350,12 +239,173 @@ export function EvaluationRequestPage() {
             추론 끄기
           </label>
         </details>
-      </section>
+    </div>
+  );
+}
 
-      {start.error && <ErrorBox error={start.error} title="평가를 시작하지 못했습니다" />}
-      <div className="row">
-        <button type="submit" className="btn" disabled={start.isPending}>{start.isPending ? "요청 중…" : "Model Evaluation"}</button>
-      </div>
+export function EvaluationRequestPage() {
+  const { can } = useSession();
+  const benchmarks = useBenchmarks();
+  const history = useEvaluations(false);
+  const start = useStartEvaluation();
+  const navigate = useNavigate();
+  const [model, setModel] = useState<ModelFields>({
+    modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl,
+    apiKey: DEFAULT_DRAFT.apiKey, visibility: null,
+  });
+  const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [setErrorsById, setSetErrorsById] = useState<Map<string, FieldErrors>>(() => new Map());
+  const [submitFailure, setSubmitFailure] = useState<{ name: string; error: unknown; accepted: number } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
+  const allSets = benchmarks.data ?? [];
+  const sets = allSets.filter((b) => b.modality === modality)
+    .sort((a, b) => Number(unavailableReason(a) !== null) - Number(unavailableReason(b) !== null));
+  const canSubmit = Boolean(model.modelName.trim() && model.modelUrl.trim() && selectedIds.size > 0 && model.visibility !== null);
+
+  function setModelField<K extends keyof ModelFields>(key: K, value: ModelFields[K]) {
+    setModel((current) => ({ ...current, [key]: value }));
+  }
+
+  function changeModelName(name: string) {
+    setModelField("modelName", name);
+    setDrafts((current) => new Map([...current].map(([id, draft]) => [
+      id, draft.improvement === "safety_guideline" ? { ...draft, baselineResultId: "" } : draft,
+    ])));
+  }
+
+  function updateDraft(b: Benchmark, update: (draft: Draft) => Draft) {
+    setDrafts((current) => new Map(current).set(b.id, update(current.get(b.id) ?? selectBenchmark(DEFAULT_DRAFT, b))));
+  }
+
+  function toggleSet(b: Benchmark) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(b.id)) next.delete(b.id);
+      else next.add(b.id);
+      return next;
+    });
+  }
+
+  if (!can("evaluation:request")) {
+    return <><PageHead title="Model Evaluation" /><Empty title="Model Evaluation 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const { visibility } = model;
+    if (submittingRef.current || !canSubmit || visibility === null) return;
+    setSubmitFailure(null);
+
+    const requests = allSets.filter((b) => selectedIds.has(b.id)).map((b) => ({
+      benchmark: b,
+      ...buildRequest({ ...(drafts.get(b.id) ?? selectBenchmark(DEFAULT_DRAFT, b)), ...model, visibility }, b),
+    }));
+    const unavailable = requests.find(({ benchmark }) => unavailableReason(benchmark) !== null);
+    if (unavailable || requests.length !== selectedIds.size) {
+      setErrors({ benchmark: unavailable ? `${unavailable.benchmark.name}은 현재 요청할 수 없습니다. 선택을 해제해 주세요.` : "평가 세트 목록이 변경되었습니다. 페이지를 새로 열고 다시 선택해 주세요." });
+      return;
+    }
+
+    const invalid = requests.find(({ body }) => !body);
+    setErrors(invalid?.errors ?? {});
+    setSetErrorsById(new Map(requests.map(({ benchmark, errors: found }) => [benchmark.id, found])));
+    if (invalid) {
+      setModality(invalid.benchmark.modality === "image_text" ? "image_text" : "text");
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+    const accepted = new Set<string>();
+    let evaluationId = "";
+    try {
+      for (const { benchmark, body } of requests) {
+        if (!body) continue;
+        try {
+          const status = await start.mutateAsync(body);
+          accepted.add(benchmark.id);
+          evaluationId = status.evaluation_id;
+        } catch (error) {
+          setSubmitFailure({ name: benchmark.name, error, accepted: accepted.size });
+          setModality(benchmark.modality === "image_text" ? "image_text" : "text");
+          return;
+        }
+      }
+      navigate(requests.length === 1 ? `/history/${encodeURIComponent(evaluationId)}` : "/history");
+    } finally {
+      setSelectedIds((current) => new Set([...current].filter((id) => !accepted.has(id))));
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="col" onSubmit={submit} noValidate>
+      <PageHead title="Model Evaluation" info={<RequestInfo sets={allSets} />} inlineInfo />
+      <fieldset className="col request-form-fields" disabled={submitting}>
+        <section className="col">
+          <h2 className="h2">1. 모델 API 연결</h2>
+          <div className="col request-model-fields">
+            <Field label="모델 이름" error={errors.modelName} required>
+              <input required value={model.modelName} onChange={(e) => changeModelName(e.target.value)} placeholder="예: luxia4-27b" />
+            </Field>
+            <Field label="Chat Completions URL" error={errors.modelUrl} required>
+              <input required value={model.modelUrl} onChange={(e) => setModelField("modelUrl", e.target.value)} placeholder="https://api.example.org/v1/chat/completions" />
+            </Field>
+            <Field label="API 키 (선택)">
+              <input type="password" autoComplete="off" value={model.apiKey} onChange={(e) => setModelField("apiKey", e.target.value)} />
+            </Field>
+          </div>
+        </section>
+
+        <section className="col request-model-fields">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h2 className="h2">2. 평가 세트{REQUIRED_MARK} <span className="small muted">· {selectedIds.size}개 선택됨</span></h2>
+            <div className="row">
+              <button type="button" className="pill" aria-pressed={modality === "text"} onClick={() => setModality("text")}>Text LLM</button>
+              <button type="button" className="pill" aria-pressed={modality === "image_text"} onClick={() => setModality("image_text")}>Multimodal VLM</button>
+            </div>
+          </div>
+          {benchmarks.isPending && <Loading />}
+          {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
+          {sets.map((b) => (
+            <div className="col" key={b.id}>
+              <SetCard b={b} selected={selectedIds.has(b.id)} onSelect={() => toggleSet(b)} />
+              {selectedIds.has(b.id) && (
+                <SetOptions selected={b} draft={drafts.get(b.id) ?? selectBenchmark(DEFAULT_DRAFT, b)}
+                  setDraft={(update) => updateDraft(b, update)} history={history.data ?? []} modelName={model.modelName}
+                  errors={setErrorsById.get(b.id) ?? {}} />
+              )}
+            </div>
+          ))}
+          {errors.benchmark && <span className="small err-text">{errors.benchmark}</span>}
+          {selectedIds.size === 0 && sets.length > 0 && <p className="note">평가 세트를 선택하면 해당 항목 아래에 설정이 표시됩니다.</p>}
+        </section>
+
+        <section className="col request-model-fields">
+          <h2 className="h2">3. 공개 범위{REQUIRED_MARK}</h2>
+          <div className="grid2">
+            <Choice name="visibility" checked={model.visibility === "public"} onChange={() => setModelField("visibility", "public")} title="공개" description={VISIBILITY_INFO.public} />
+            <Choice name="visibility" checked={model.visibility === "internal"} onChange={() => setModelField("visibility", "internal")} title="내부" description={VISIBILITY_INFO.internal} />
+          </div>
+          <div className="row">
+            <button type="submit" className="btn" disabled={!canSubmit}>
+              {submitting ? "요청 중…" : canSubmit ? `${selectedIds.size}건의 평가 세트로 Evaluation` : "평가 실행"}
+            </button>
+          </div>
+        </section>
+      </fieldset>
+      {submitFailure && (
+        <>
+          <ErrorBox error={submitFailure.error} title={`${submitFailure.name} 평가를 시작하지 못했습니다`} />
+          {submitFailure.accepted > 0 && <p className="note" role="status">평가 {submitFailure.accepted}건을 요청했습니다. 남은 세트를 다시 요청할 수 있습니다.</p>}
+        </>
+      )}
     </form>
   );
 }

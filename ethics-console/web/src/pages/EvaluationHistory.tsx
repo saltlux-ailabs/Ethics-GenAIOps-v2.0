@@ -77,41 +77,84 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 export function EvaluationHistoryPage() {
   const { can } = useSession();
   const [mine, setMine] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [setFilter, setSetFilter] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState("");
   const list = useEvaluations(mine);
   const benchmarks = useBenchmarks();
-  const setName = (ev: EvaluationStatus) => benchmarks.data?.find((b) => b.id === ev.benchmark_id)?.name ?? ev.benchmark_id;
+  const visible = list.data?.filter((ev) =>
+    (!statusFilter || ev.status === statusFilter)
+    && (!setFilter || ev.benchmark_id === setFilter)
+    && (!visibilityFilter || ev.visibility === visibilityFilter)
+  ) ?? [];
+  const setNames = new Map(benchmarks.data?.map((b) => [b.id, b.name]));
+  const historySetIds = (list.data ?? []).map((ev) => ev.benchmark_id).filter((id): id is string => Boolean(id));
+  const setIds = new Set([...setNames.keys(), ...historySetIds]);
+  if (setFilter) setIds.add(setFilter);
+  const setName = (id: string | null | undefined) => id ? setNames.get(id) ?? id : "—";
   return (
     <>
-      <PageHead title="Evaluation History" info={HISTORY_INFO}
+      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo
         action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       <div className="row">
-        <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
-        <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
+        <div className="row">
+          <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
+          <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
+        </div>
+        <div className="row history-filters" role="group" aria-label="평가 필터">
+          <select className="input" aria-label="평가 상태" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">상태 전체</option>
+            <option value="queued">대기</option>
+            <option value="running">실행 중</option>
+            <option value="completed">완료</option>
+            <option value="failed">실패</option>
+          </select>
+          <select className="input" aria-label="평가 세트" value={setFilter} onChange={(e) => setSetFilter(e.target.value)}>
+            <option value="">평가 세트 전체</option>
+            {[...setIds].map((id) => <option key={id} value={id}>{setName(id)}</option>)}
+          </select>
+          <select className="input" aria-label="공개 범위" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value)}>
+            <option value="">공개 범위 전체</option>
+            <option value="public">공개</option>
+            <option value="internal">내부</option>
+          </select>
+        </div>
       </div>
       {list.isPending && <Loading />}
       {list.error && <ErrorBox error={list.error} title="Evaluation History를 불러오지 못했습니다" />}
       {list.data?.length === 0 && <Empty title="Evaluation History에 평가가 없습니다" />}
-      {Boolean(list.data?.length) && (
+      {Boolean(list.data?.length) && visible.length === 0 && <Empty title="선택한 필터에 맞는 평가가 없습니다" />}
+      {visible.length > 0 && (
         <div className="tablewrap">
           <table>
-            <thead><tr><th className="l">Model Name</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>상태</th><th>요청자</th><th>요청 시각</th><th aria-label="메뉴" /></tr></thead>
+            <thead><tr><th className="l">Model Name</th><th>상태</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>요청자</th><th>요청 시각</th><th aria-label="메뉴" /></tr></thead>
             <tbody>
-              {list.data?.map((ev) => (
-                <tr key={ev.evaluation_id}>
-                  <td className="l">
-                    <Link to={`/history/${encodeURIComponent(ev.evaluation_id)}`}><b>{ev.model_name ?? "(모델 이름 없음)"}</b></Link>
-                    <div className="small muted mono">{ev.evaluation_id}</div>
-                    {ev.error && <div className="small trunc err-text" title={ev.error}>{ev.error}</div>}
-                  </td>
-                  <td className="l">{setName(ev)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
-                  <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
-                  <td><VisibilityBadge visibility={ev.visibility} /></td>
-                  <td><StatusBadge status={ev.status} />{currentStep(ev) && <div className="small muted">{currentStep(ev)}</div>}</td>
-                  <td className="small">{ev.requested_by ?? "—"}</td>
-                  <td className="small">{dateTime(ev.created_at)}</td>
-                  <td><DeleteEvaluation ev={ev} /></td>
-                </tr>
-              ))}
+              {visible.map((ev) => {
+                const failedStep = ev.status === "failed" ? ev.steps.find((step) => step.state === "failed") : undefined;
+                const statusDetail = ev.status === "failed"
+                  ? failedStep?.label ?? ev.error
+                  : currentStep(ev);
+                return (
+                  <tr key={ev.evaluation_id}>
+                    <td className="l">
+                      <Link to={`/history/${encodeURIComponent(ev.evaluation_id)}`}><b>{ev.model_name ?? "(모델 이름 없음)"}</b></Link>
+                      <div className="small muted mono">{ev.evaluation_id}</div>
+                    </td>
+                    <td>
+                      <StatusBadge status={ev.status} />
+                      {statusDetail && <div className="small">
+                        <span className={ev.status === "failed" ? "trunc err-text" : "muted"} title={ev.error ?? undefined}>{statusDetail}</span>
+                      </div>}
+                    </td>
+                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
+                    <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
+                    <td><VisibilityBadge visibility={ev.visibility} /></td>
+                    <td className="small">{ev.requested_by ?? "—"}</td>
+                    <td className="small">{dateTime(ev.created_at)}</td>
+                    <td><DeleteEvaluation ev={ev} /></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -141,7 +184,7 @@ export function EvaluationDetailPage() {
 
   return (
     <>
-      <PageHead title="Evaluation History" info={HISTORY_INFO} action={<Link className="btn plain" to="/history">목록으로</Link>} />
+      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo action={<Link className="btn plain" to="/history">목록으로</Link>} />
       <div className="box">
         <Summary ev={status} />
         <Steps steps={status.steps} />
