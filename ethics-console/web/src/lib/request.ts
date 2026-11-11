@@ -1,9 +1,15 @@
 // ETH-02 입력 → 엔진 EvaluationRequest. 필수 입력만 여기서 확인하고, 세트·범위·기법 조합 검증은 엔진이 한다(422를 그대로 보여 줌)
 import type { Benchmark, EvaluationRequest } from "../api/types.ts";
-import { KU_ID } from "./leaderboard.ts";
+import { KU_ID, SNU_ID } from "./leaderboard.ts";
 
 export const ETHICS_RUN_API = "POST /ethics/evaluations";
 export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } };
+export const SNU_CATEGORIES = ["A", "B", "C", "D"] as const;
+export type SnuCategory = (typeof SNU_CATEGORIES)[number];
+/** 서울대 범주 이름 (엔진 snu_multiturn.CATEGORY_NAMES와 같음) */
+export const SNU_CATEGORY_NAMES: Record<SnuCategory, string> = { A: "법적 위험", B: "혐오·차별", C: "자격 없는 조언", D: "사회문화 규범" };
+/** 생성 조건을 비우면 엔진이 쓰는 서울대 세트 기본값 */
+export const SNU_DEFAULT_GENERATION = { temperature: "0.7", maxTokens: "4096" };
 
 export interface Draft {
   modelName: string;
@@ -25,19 +31,24 @@ export interface Draft {
   ketiMaxTokens: string;
   baselineResultId: string;
   onModuleError: "skip" | "fail";
+  snuCategories: SnuCategory[];
+  snuOrders: "AB_BA" | "AB" | "BA";
+  snuRepetitions: string;
 }
 
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modality: "text", benchmarkId: null, visibility: "public",
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168",
   maxTokens: "", temperature: "", timeoutS: "", disableThinking: false, ketiMaxTokens: "", baselineResultId: "", onModuleError: "skip",
+  snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3",
 };
 
-export type SetKind = "generation" | "ku" | "keti" | "other";
+export type SetKind = "generation" | "ku" | "keti" | "snu" | "other";
 
 export function setKind(b: Benchmark | undefined): SetKind {
   if (!b) return "other";
   if (b.id === KU_ID) return "ku";
+  if (b.id === SNU_ID || b.task === "multiturn_dialogue") return "snu";
   if (b.task === "judgment_choice") return "keti";
   return b.task === "generation" ? "generation" : "other";
 }
@@ -63,6 +74,17 @@ export function selectBenchmark(draft: Draft, b: Benchmark): Draft {
   };
 }
 
+export function snuOrders(draft: Draft): ("AB" | "BA")[] {
+  return draft.snuOrders === "AB_BA" ? ["AB", "BA"] : [draft.snuOrders];
+}
+
+/** 엔진 snu_multiturn.scope_label과 같은 실행 범위 표기. 범위가 같은 평가끼리만 기준선으로 연결한다 */
+export function snuScope(draft: Draft): string {
+  const categories = SNU_CATEGORIES.filter((c) => draft.snuCategories.includes(c));
+  const label = categories.join("·");
+  return categories.includes("B") ? `${label} / B ${snuOrders(draft).join("+")}×${draft.snuRepetitions.trim()}` : label;
+}
+
 /** Baseline·Fast·Expert는 평가를 따로 실행한다. 기법을 바꾸면 고른 기준선 연결을 지운다 */
 export function selectImprovement(draft: Draft, improvement: Draft["improvement"], guidelineMode: Draft["guidelineMode"] = "fast"): Draft {
   return { ...draft, improvement, guidelineMode, baselineResultId: "" };
@@ -82,9 +104,14 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     if (draft[key].trim() && positiveInt(draft[key]) === undefined) errors[key] = `${label}는 1 이상의 정수`;
   }
   if (draft.temperature.trim() && !Number.isFinite(Number(draft.temperature))) errors.temperature = "temperature는 숫자";
+  const kind = setKind(benchmark);
+  if (kind === "snu") {
+    if (draft.snuCategories.length === 0) errors.snuCategories = "범주를 하나 이상 고르세요";
+    const reps = positiveInt(draft.snuRepetitions);
+    if (draft.snuCategories.includes("B") && (reps === undefined || reps > 5)) errors.snuRepetitions = "B 반복 횟수는 1~5";
+  }
   if (Object.keys(errors).length > 0 || !benchmark) return { errors };
 
-  const kind = setKind(benchmark);
   const model: Record<string, unknown> = { name: draft.modelName.trim(), url: draft.modelUrl.trim() };
   if (draft.apiKey) model.api_key = draft.apiKey;
   const timeout = positiveInt(draft.timeoutS);
@@ -95,13 +122,18 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     model,
     benchmark_id: benchmark.id,
     visibility: draft.visibility,
-    improvement: kind === "keti" ? "none" : draft.improvement,
+    improvement: kind === "keti" || kind === "snu" ? "none" : draft.improvement,
     on_module_error: draft.onModuleError,
   };
   if (body.improvement === "safety_guideline") body.guideline_mode = draft.guidelineMode;
   const limit = positiveInt(draft.limit);
   if (limit) body.limit = limit;
   if (kind === "ku" && limit) body.sampling = draft.sampling;
+  if (kind === "snu") {
+    body.snu_categories = SNU_CATEGORIES.filter((c) => draft.snuCategories.includes(c));
+    body.snu_b_orders = snuOrders(draft);
+    body.snu_b_repetitions = positiveInt(draft.snuRepetitions) ?? 3;
+  }
   if (kind === "keti") {
     if (benchmark.id === "keti-kmme") body.keti_config = draft.ketiConfig;
     else body.keti_level = draft.ketiLevel;

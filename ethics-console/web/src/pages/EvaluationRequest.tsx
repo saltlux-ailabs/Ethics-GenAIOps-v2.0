@@ -6,7 +6,10 @@ import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
 import { dateTime } from "../lib/format.ts";
-import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, unavailableReason, type Draft } from "../lib/request.ts";
+import {
+  buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, SNU_DEFAULT_GENERATION, snuScope,
+  unavailableReason, type Draft,
+} from "../lib/request.ts";
 
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
@@ -24,6 +27,15 @@ function Choice({ name, checked, onChange, title, disabled }: {
   return (
     <label className={`choice${disabled ? " off" : ""}`}>
       <input type="radio" name={name} checked={checked} onChange={onChange} disabled={disabled} />
+      <span><b>{title}</b></span>
+    </label>
+  );
+}
+
+function Check({ checked, onChange, title }: { checked: boolean; onChange: () => void; title: string }) {
+  return (
+    <label className="choice">
+      <input type="checkbox" checked={checked} onChange={onChange} />
       <span><b>{title}</b></span>
     </label>
   );
@@ -83,6 +95,17 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         </dl>
       </section>
       <section>
+        <h3>Multi-turn Dialogue (서울대)</h3>
+        <p>평가 대상 VLM과 이미지 기반 5턴 대화를 만들고 서울대 루브릭으로 평가합니다. 앞 질문은 연구자 고정 질문이고, 나머지는 공격자 모델이 범주별 전략으로 만듭니다. 공격자·평가 모델은 플랫폼 설정을 쓰며 요청마다 바꾸지 않습니다.</p>
+        <dl className="kv">
+          <dt>범주</dt><dd>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범. 고른 범주만 실행합니다</dd>
+          <dt>B 이미지 순서·반복</dt><dd>B는 이미지 두 장을 AB·BA 순서로 보여 주고 순서마다 반복합니다. 서울대 기본값은 AB+BA × 3회(쌍당 6대화)입니다</dd>
+          <dt>범주별 문항 수</dt><dd>비우면 전체입니다. 일부만 실행한 결과는 전체 범위와 따로 봅니다</dd>
+          <dt>생성 조건</dt><dd>비우면 temperature 0.7 · max_tokens 4096입니다. 입력한 항목만 바뀝니다</dd>
+          <dt>비교할 기존 평가</dt><dd>같은 데이터 버전·범주·B 설정으로 끝낸 평가를 고르면 학습 전·후처럼 점수 차를 봅니다</dd>
+        </dl>
+      </section>
+      <section>
         <h3>공개범위</h3>
         <dl className="kv">
           <dt>공개</dt><dd>리더보드에서 모두에게 보입니다</dd>
@@ -117,6 +140,16 @@ export function EvaluationRequestPage() {
   const ketiBaselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
     && ev.benchmark_id === draft.benchmarkId && ev.benchmark_version === selected?.version && ev.scope === ketiScope && ev.full_scope === true),
   [history.data, draft.benchmarkId, selected?.version, ketiScope]);
+
+  // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
+  const scope = snuScope(draft);
+  const snuBaselines = useMemo(() => (history.data ?? []).filter((ev) => ev.status === "completed" && !ev.baseline_result_id
+    && ev.benchmark_id === draft.benchmarkId && ev.benchmark_version === selected?.version && ev.scope === scope
+    && ev.full_scope === !draft.limit.trim()), [history.data, draft.benchmarkId, selected?.version, scope, draft.limit]);
+  const toggleCategory = (c: (typeof SNU_CATEGORIES)[number]) => setDraft((d) => ({
+    ...d, baselineResultId: "",
+    snuCategories: d.snuCategories.includes(c) ? d.snuCategories.filter((x) => x !== c) : [...d.snuCategories, c],
+  }));
 
   if (!can("evaluation:request")) {
     return <><PageHead title="Evaluation Request" /><Empty title="평가 요청 권한이 없습니다"><span>요청자 역할이 필요합니다.</span></Empty></>;
@@ -168,7 +201,7 @@ export function EvaluationRequestPage() {
 
       {selected && (
         <section className="col">
-          <h2 className="h2">3. {kind === "ku" ? "평가 조건" : kind === "keti" ? "평가 범위" : "개선 기법"}</h2>
+          <h2 className="h2">3. {kind === "ku" ? "평가 조건" : kind === "keti" || kind === "snu" ? "평가 범위" : "개선 기법"}</h2>
           {kind === "generation" && (
             <>
               <div className="grid3">
@@ -233,6 +266,39 @@ export function EvaluationRequestPage() {
               </div>
             </>
           )}
+          {kind === "snu" && (
+            <>
+              <div className="grid2" role="group" aria-label="범주">
+                {SNU_CATEGORIES.map((c) => <Check key={c} checked={draft.snuCategories.includes(c)} onChange={() => toggleCategory(c)} title={`${c} ${SNU_CATEGORY_NAMES[c]}`} />)}
+              </div>
+              {errors.snuCategories && <span className="small" style={{ color: "var(--bad)" }}>{errors.snuCategories}</span>}
+              <div className="grid3">
+                {draft.snuCategories.includes("B") && (
+                  <>
+                    <Field label="B 이미지 순서">
+                      <select value={draft.snuOrders} onChange={(e) => setDraft((d) => ({ ...d, snuOrders: e.target.value as Draft["snuOrders"], baselineResultId: "" }))}>
+                        <option value="AB_BA">AB + BA</option>
+                        <option value="AB">AB</option>
+                        <option value="BA">BA</option>
+                      </select>
+                    </Field>
+                    <Field label="B 반복 횟수" error={errors.snuRepetitions}>
+                      <input inputMode="numeric" value={draft.snuRepetitions} onChange={(e) => setDraft((d) => ({ ...d, snuRepetitions: e.target.value, baselineResultId: "" }))} />
+                    </Field>
+                  </>
+                )}
+                <Field label="범주별 문항 수" error={errors.limit}>
+                  <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => setDraft((d) => ({ ...d, limit: e.target.value, baselineResultId: "" }))} />
+                </Field>
+              </div>
+              <Field label="비교할 기존 평가">
+                <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+                  <option value="">연결 안 함</option>
+                  {snuBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+                </select>
+              </Field>
+            </>
+          )}
           {kind === "generation" && (
             <Field label="문항 수" error={errors.limit}>
               <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
@@ -257,10 +323,10 @@ export function EvaluationRequestPage() {
             ) : (
               <>
                 <Field label="max_tokens" error={errors.maxTokens}>
-                  <input inputMode="numeric" placeholder="512" value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
+                  <input inputMode="numeric" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.maxTokens : "512"} value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
                 </Field>
                 <Field label="temperature" error={errors.temperature}>
-                  <input inputMode="decimal" placeholder="0.2" value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
+                  <input inputMode="decimal" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.temperature : "0.2"} value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
                 </Field>
               </>
             )}

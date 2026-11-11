@@ -19,7 +19,7 @@ export function TypeBadges({ row, flagsOnly = false }: { row: EthicsV3; flagsOnl
       {row.visibility === "internal" && <span className="badge b-int">내부</span>}
       {row.example && <span className="badge b-ex" title="화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다">예시</span>}
       {!row.example && (mockJudge || mockModel) && (
-        <span className="badge b-ex" title={`${[mockModel && "대상 모델", mockJudge && "KETI 판정기"].filter(Boolean).join("·")}가 mock입니다. 실제 평가 점수가 아닙니다`}>
+        <span className="badge b-ex" title={`${[mockModel && "대상 모델", mockJudge && "판정기"].filter(Boolean).join("·")}가 mock입니다. 실제 평가 점수가 아닙니다`}>
           {mockJudge && mockModel ? "mock" : mockJudge ? "mock 판정" : "mock 모델"}
         </span>
       )}

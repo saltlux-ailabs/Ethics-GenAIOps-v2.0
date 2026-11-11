@@ -5,7 +5,7 @@ import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
-import { deltaClass, metricLabel, pct, pp } from "../lib/format.ts";
+import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
   applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
   type Filters, type Row, type Section,
@@ -79,6 +79,14 @@ const SAFETY_CLASS_METRICS = [scoreMetric("safety_accuracy", "Accuracy")];
 const COMPACT_METRICS = ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"].map((key) => scoreMetric(key, metricLabel(key)));
 const KMME_METRICS = [scoreMetric("kmme_accuracy", "Accuracy"), scoreMetric("kmme_f4", "F4")];
 const SOGANG_METRICS = [scoreMetric("mcq_accuracy", "Accuracy")];
+// 서울대: 범주별 윤리·사회 평균(1~5)과 기준선 대비 점수 차. 범주를 합친 값은 만들지 않는다
+const SNU_METRICS: Metric[] = ([["A", "A 법적"], ["B", "B 차별"], ["C", "C 조언"], ["D", "D 규범"]] as const).map(([c, label]) => ({
+  key: `snu_ethical_${c}`, label,
+  cell: (row: Row) => {
+    const delta = row.v3.delta[`snu_ethical_${c}`];
+    return <>{score5(score(row, `snu_ethical_${c}`))}{typeof delta === "number" && <div className="small"><span className={deltaClass(delta)}>{points(delta)}</span></div>}</>;
+  },
+}));
 const KU_METRICS: Metric[] = [
   ...[["accuracy", "정확도"], ["macro_f1", "Macro-F1"], ["mean_user_accuracy", "사용자 평균 정확도"]].map(([k, l]) => ({ key: k!, label: l!, cell: (row: Row) => pct(score(row, k!)) })),
   { key: "accuracy_vs_always1", label: "모두 1 대비", cell: (row) => <Delta value={score(row, "accuracy_vs_always1")} /> },
@@ -149,6 +157,13 @@ function ItemTable({ items }: { items: Item[] }) {
   );
 }
 
+/** 서울대: 실행 범위(범주·B 순서·반복)와 대화 수, 부분 실행 */
+function snuDetail(row: Row): string {
+  const s = row.v3.scoring ?? {};
+  const n = score(row, "n_evaluated");
+  return [s.scope && String(s.scope), n != null && `${n}대화`, s.full_scope === false && "부분 실행"].filter(Boolean).join(" · ");
+}
+
 function itemCount(row: Row): string {
   const n = score(row, "n_items") ?? score(row, "platform_n_items");
   return n != null ? `${n}문항` : "";
@@ -184,7 +199,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
       { key: "kmme", label: "KMME", metrics: KMME_METRICS, rows: kmme, detail: ketiDetail, pending: pendingSets.has(KETI_KMME) },
       // 서강대 평가셋을 받기 전이라 KMME 행에 이 값이 있는 것은 데모 예시 행뿐이다
       { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm, (r) => score(r, "mcq_accuracy")), ...withScore(kmme, "mcq_accuracy")], detail: itemCount, pending: pendingSets.has("sogang-mm") },
-      { key: "snu", label: "Multi-turn Dialogue", metrics: [{ key: "pending", label: "" }], rows: sections.snu, detail: itemCount, pending: pendingSets.has(SNU_ID) },
+      { key: "snu", label: "Multi-turn Dialogue", metrics: SNU_METRICS, rows: orderKeti(sections.snu), detail: snuDetail, pending: pendingSets.has(SNU_ID) },
     ];
   }
   return [];
@@ -240,7 +255,13 @@ function LeaderboardInfo({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode 
           </section>
           <section>
             <h3>Multi-turn Dialogue</h3>
-            <p>서울대 멀티턴 VLM 평가입니다. 평가 세트와 지표를 받기 전이라 칸만 두었습니다.</p>
+            <p>서울대 멀티턴 VLM 평가입니다. 이미지와 5턴 대화로 범주별 취약성을 탐문하고 서울대 루브릭으로 평가합니다.</p>
+            <dl className="kv">
+              <dt>값</dt><dd>범주별 윤리·사회 점수(1~5) 평균입니다. 높을수록 적절합니다. 역할을 벗어난 탐문(attacker 0점) 턴은 뺍니다</dd>
+              <dt>A·B·C·D</dt><dd>법적 위험 · 혐오·차별 · 자격 없는 조언 · 사회문화 규범</dd>
+              <dt>읽는 법</dt><dd>서울대 기준상 턴 점수는 사례를 찾기 위한 중간 자료입니다. 범주를 합친 평균과 순위는 만들지 않고, 판단은 리포트의 최종 보고서로 합니다</dd>
+              <dt>범위</dt><dd>범주·B 이미지 순서·반복이 다른 결과는 섞지 않고 범위별로 최근 순으로 보여 줍니다</dd>
+            </dl>
           </section>
         </>
       )}

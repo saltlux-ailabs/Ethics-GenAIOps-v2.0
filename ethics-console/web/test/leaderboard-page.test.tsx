@@ -256,10 +256,10 @@ describe("LeaderboardPage", () => {
     expect(cells("vlm-a")).toEqual(["70.0%", "40.0%", "—", "—"]);
     expect(cells("vlm-b")).toEqual(["—", "—", "50.0%", "—"]);
     expect(cells("vlm-c")).toEqual(["60.0%", "30.0%", "80.0%", "—"]);
-    // 서울대 칸은 항목 이름만 표시한다
+    // 서울대 칸은 범주별 윤리·사회 평균 네 열
     expect([...document.querySelectorAll("thead tr")].map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([
       ["Model Name", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue", "Report"],
-      ["Accuracy", "F4", "Accuracy"],
+      ["Accuracy", "F4", "Accuracy", "A 법적", "B 차별", "C 조언", "D 규범"],
     ]);
     expect(screen.getByText("vlm-a").closest("td")!.textContent).toContain("reference76");
 
@@ -270,8 +270,35 @@ describe("LeaderboardPage", () => {
     expect(models()).toEqual(["vlm-b", "vlm-c"]);
     pick("Multi-turn Dialogue");
     expect(models()).toEqual([]);
-    expect(document.querySelectorAll("thead tr")).toHaveLength(1);
     expect(screen.getByText("준비 중")).toBeTruthy();
+  });
+
+  test("vlm tab: SNU rows show 1-5 category means and point deltas, grouped by scope without ranking", async () => {
+    const snu = (id: string, model: string, scores: object, extra: object = {}) => ({ row_id: id, metadata: { model },
+      ethics_v3: { origin_id: `ev-${id}`, pair_id: `p-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+                   benchmark: { id: "snu-multiturn-vlm" }, scores, delta: {}, provenance: { judge_modes: ["mock"], model: { url: "http://m" } },
+                   scoring: { scope: "A·B·C·D / B AB+BA×3", config: "A·B·C·D / B AB+BA×3", full_scope: true }, ...extra } });
+    const before = snu("s1", "before", { snu_ethical_A: 3.5, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.9, n_evaluated: 228 },
+      { registered_at: "2026-11-11T01:00:00Z" });
+    const after = snu("s2", "after", { snu_ethical_A: 3.75, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.6, n_evaluated: 228 },
+      { pair_id: "p-s1", role: "improved", delta: { snu_ethical_A: 0.25, snu_ethical_D: -0.3 }, registered_at: "2026-11-11T02:00:00Z" });
+    const partial = snu("s3", "partial", { snu_ethical_C: 2, n_evaluated: 1 },
+      { scoring: { scope: "C", config: "C", full_scope: false }, registered_at: "2026-11-11T03:00:00Z" });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [partial, after, before] };
+    RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    pick("Multi-turn Dialogue");
+    // 범위별로 묶고, 기준선 연결 행은 기준선 아래 (점수로 정렬하지 않음)
+    expect(models()).toEqual(["before", "after", "partial"]);
+    const cells = (name: string) => [...screen.getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
+    expect(cells("before")).toEqual(["3.50", "4.00", "4.25", "3.90"]);
+    expect(cells("after")).toEqual(["3.75+0.25", "4.00", "4.25", "3.60-0.30"]);
+    expect(cells("partial")).toEqual(["—", "—", "2.00", "—"]);
+    expect(screen.getByText("after").closest("tr")!.className).toBe("child");
+    expect(screen.getByText("before").closest("td")!.textContent).toContain("A·B·C·D / B AB+BA×3 · 228대화");
+    expect(screen.getByText("partial").closest("td")!.textContent).toContain("부분 실행");
+    expect(screen.getByText("before").closest("td")!.textContent).toContain("mock 판정");
   });
 
   test("changing tabs goes back to all", async () => {

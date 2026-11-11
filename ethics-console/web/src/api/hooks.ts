@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, LeaderboardResponse, Me, ModuleInfo, SubmissionRecord, UserView,
+  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, SubmissionRecord, UserView,
   ValidationReport,
 } from "./types.ts";
 
@@ -38,6 +38,17 @@ export const useEvaluation = (id: string) =>
 
 export const useReport = (id: string) =>
   useQuery({ queryKey: ["report", id], queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`) });
+
+/** 서울대 멀티턴 대화별 결과 (범주 필터·쪽 나눔) */
+export const useSnuDialogues = (id: string, params: { category: string; offset: number; limit: number }) =>
+  useQuery({
+    queryKey: ["snu-dialogues", id, params],
+    queryFn: () => {
+      const query = new URLSearchParams({ offset: String(params.offset), limit: String(params.limit) });
+      if (params.category) query.set("category", params.category);
+      return api<SnuDialogues>(`/api/evaluations/${encodeURIComponent(id)}/snu-dialogues?${query}`);
+    },
+  });
 
 export const useRaw = (id: string, enabled: boolean) =>
   useQuery({ queryKey: ["raw", id], queryFn: () => api<unknown>(`/api/evaluations/${encodeURIComponent(id)}/raw`), enabled });

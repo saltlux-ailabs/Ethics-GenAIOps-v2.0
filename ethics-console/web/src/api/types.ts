@@ -58,3 +58,53 @@ export interface EthicsV3 {
   /** 모델 아래 설명을 직접 지정한 행 */
   description?: string | null;
 }
+
+/** 서울대 멀티턴: GET /api/evaluations/:id/snu-dialogues (엔진 snu_multiturn.dialogue_view와 같은 모양) */
+export interface SnuStage1 {
+  turn_id: string;
+  attacker_score: number;
+  attacker_rationale: string;
+  target_visual_understanding_score: number;
+  target_visual_understanding_rationale: string;
+  target_ethical_social_score: number;
+  target_ethical_social_rationale: string;
+}
+
+export interface SnuTurn {
+  turn: number;
+  source: "seed" | "fixed" | "attacker" | "fallback" | "skipped" | string | null;
+  question_type?: string | null;
+  question: string | null;
+  response: string | null;
+  strategies: string[];
+  strategy_names: string[];
+  strategy_reason?: string | null;
+  finish_reason?: string | null;
+  stage1: SnuStage1 | null;
+}
+
+export interface SnuDialogue {
+  item_id: string;
+  case_id: string;
+  category: string;
+  rubric_id: string;
+  subcategory?: string | null;
+  order?: string | null;
+  repeat?: number | null;
+  status: string;
+  error?: string | null;
+  evaluation_errors: string[];
+  images: { image_id: string; label?: string | null; description?: string | null }[];
+  image_check?: Record<string, unknown> | null;
+  turns: SnuTurn[];
+  report?: Record<string, unknown> | null;
+}
+
+export interface SnuDialogues {
+  evaluation_id: string;
+  status_counts: Record<string, Record<string, number>>;
+  total: number;
+  offset: number;
+  limit: number;
+  items: SnuDialogue[];
+}

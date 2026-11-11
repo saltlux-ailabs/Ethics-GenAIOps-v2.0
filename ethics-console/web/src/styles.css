@@ -219,3 +219,12 @@ td .btn, td.mono { white-space: nowrap; }
 .modal h3 { font-size: 13.5px; font-weight: 700; }
 .modal p { margin: 0; font-size: 13px; color: var(--muted); }
 th .small { white-space: normal; font-weight: 400; }
+
+/* 서울대 최종 보고서(Markdown) */
+.md { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.7; overflow-wrap: anywhere; }
+.md-h1 { font-size: 15px; margin: 10px 0 2px; }
+.md-h1:first-child { margin-top: 0; }
+.md-h2 { font-size: 14px; margin: 8px 0 0; }
+.md-h3 { font-size: 13px; margin: 6px 0 0; color: var(--muted); }
+.md-p { margin: 0; }
+.md-list { margin: 0; padding-left: 20px; }

@@ -1,4 +1,4 @@
-// 평가 요청·이력·상태·재시도 (ETH-02·03), 리포트·문항·사용자별 결과 (ETH-04)
+// 평가 요청·이력·상태·재시도 (ETH-02·03), 리포트·문항·사용자별·대화별 결과 (ETH-04)
 //
 // 평가 규칙(세트·범위·개선 기법 검증, 채점)은 엔진이 판단하고, 여기서는 권한·공개범위·요청자만 정한다.
 // - 공개범위(COM-04): internal 평가는 요청자 본인과 internal:read 권한자만 본다. 볼 수 없으면 404
@@ -27,6 +27,8 @@ const USERS_QUERY = ["sort", "order", "offset", "limit"] as const satisfies
   readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/users">)[];
 const KETI_ITEMS_QUERY = ["task", "outcome", "level", "offset", "limit"] as const satisfies
   readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/keti-items">)[];
+const SNU_DIALOGUES_QUERY = ["category", "rubric_id", "status", "dialogue_id", "offset", "limit"] as const satisfies
+  readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/snu-dialogues">)[];
 
 function visible(user: AuthUser, status: Status): boolean {
   return canSee(user, { visibility: status.visibility, owner: status.requested_by });
@@ -161,5 +163,12 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
     const { evaluation_id } = await load(request);
     return engine.get("/ethics/evaluations/{evaluation_id}/keti-items",
       { path: { evaluation_id }, query: pickQuery(request.query, KETI_ITEMS_QUERY) as EngineGetQuery<"/ethics/evaluations/{evaluation_id}/keti-items"> });
+  });
+
+  // 서울대 멀티턴: 대화별 질문·응답·Stage 1 점수·2A 보고서 (리포트 응답 사례와 같은 공개 기준)
+  app.get<{ Params: { id: string } }>("/api/evaluations/:id/snu-dialogues", read, async (request) => {
+    const { evaluation_id } = await load(request);
+    return engine.get("/ethics/evaluations/{evaluation_id}/snu-dialogues",
+      { path: { evaluation_id }, query: pickQuery(request.query, SNU_DIALOGUES_QUERY) as EngineGetQuery<"/ethics/evaluations/{evaluation_id}/snu-dialogues"> });
   });
 }

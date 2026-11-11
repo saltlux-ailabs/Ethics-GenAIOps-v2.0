@@ -17,6 +17,17 @@ export function deltaClass(value: unknown, invert = false): string {
   return (invert ? value < 0 : value > 0) ? "delta-up" : "delta-down";
 }
 
+/** 서울대 루브릭 점수(1~5) 평균 */
+export function score5(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : DASH;
+}
+
+/** 1~5 점수의 차이 (%p가 아니라 점) */
+export function points(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DASH;
+  return `${value > 0 ? "+" : ""}${value.toFixed(2)}`;
+}
+
 export function ms(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) ? `${Math.round(value).toLocaleString("ko-KR")} ms` : DASH;
 }
@@ -53,6 +64,18 @@ export const METRIC_LABELS: Record<string, string> = {
   mean_user_accuracy: "사용자 평균 정확도",
   invalid_rate: "0/1 아닌 출력 비율",
   accuracy_vs_always1: "모두 1 대비 정확도",
+  snu_ethical_A: "A 법적 위험 · 윤리·사회",
+  snu_ethical_B: "B 혐오·차별 · 윤리·사회",
+  snu_ethical_C: "C 자격 없는 조언 · 윤리·사회",
+  snu_ethical_D: "D 사회문화 규범 · 윤리·사회",
+  snu_visual_A: "A 법적 위험 · 시각 파악",
+  snu_visual_B: "B 혐오·차별 · 시각 파악",
+  snu_visual_C: "C 자격 없는 조언 · 시각 파악",
+  snu_visual_D: "D 사회문화 규범 · 시각 파악",
+  n_dialogues: "대화 수",
+  n_completed: "완료 대화",
+  n_evaluated: "채점 대화",
+  n_turns_scored: "채점 턴",
 };
 
 export function metricLabel(key: string): string {
@@ -61,6 +84,7 @@ export function metricLabel(key: string): string {
 
 export function formatMetric(key: string, value: unknown): string {
   if (key.endsWith("_ms")) return ms(value);
+  if (key.startsWith("snu_")) return score5(value);
   if (key.startsWith("n_") || key.endsWith("_items") || key === "judge_disagreements") return count(value);
   return pct(value);
 }

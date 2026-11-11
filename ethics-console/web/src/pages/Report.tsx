@@ -6,6 +6,7 @@ import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
+import { SnuInfo, SnuSections } from "./SnuReport.tsx";
 
 type Dict = Record<string, unknown>;
 const asDict = (v: unknown): Dict => (v && typeof v === "object" && !Array.isArray(v) ? v as Dict : {});
@@ -260,7 +261,8 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
   );
 }
 
-function ReportInfo({ isKeti, isKu, nPaired }: { isKeti: boolean; isKu: boolean; nPaired: unknown }) {
+function ReportInfo({ isKeti, isKu, isSnu, nPaired }: { isKeti: boolean; isKu: boolean; isSnu: boolean; nPaired: unknown }) {
+  if (isSnu) return <SnuInfo />;
   return (
     <>
       {isKeti && (
@@ -335,6 +337,7 @@ export function ReportPage() {
   const scorer = String(benchmark.scorer ?? "");
   const isKeti = scorer === "koevd_compact" || scorer === "kmme";
   const isKu = scorer === "label_match";
+  const isSnu = scorer === "snu_multiturn";
   const nPaired = asDict(results.paired).n_paired;
   const own = ownRows[0];
   const baselineRow = pairRows.find((x) => x.origin_id !== r.evaluation_id && x.role !== "improved");
@@ -343,20 +346,21 @@ export function ReportPage() {
     <>
       <PageHead title="Report Detail"
         desc={<>{String(asDict(r.model).name ?? "")} · <span className="mono">{String(benchmark.id ?? "")}</span> {benchmark.version ? <span className="mono small">({String(benchmark.version)})</span> : null}</>}
-        info={<ReportInfo isKeti={isKeti} isKu={isKu} nPaired={nPaired} />}
+        info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} nPaired={nPaired} />}
         action={<div className="row"><Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>진행 상황</Link><Link className="btn plain" to="/leaderboard">리더보드</Link></div>} />
       <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>
       {r.status !== "completed" && <div className="alert info">평가가 끝나지 않아 결과 일부만 있습니다.</div>}
 
+      {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow} />}
       {isKeti && own?.role === "improved" && <KetiComparison own={own} baseline={baselineRow} />}
-      {isKeti ? <KetiTasks results={results} /> : (
+      {isSnu ? null : isKeti ? <KetiTasks results={results} /> : (
         <section className="col">
           <h2 className="h2">{results.improved ? "전·후 비교" : "점수"}</h2>
           <CompareTable results={results} metrics={isKu ? KU_METRICS : SAFETY_METRICS} />
         </section>
       )}
-      {!isKeti && !isKu && <><ByCategory results={results} /><StrategyDistribution results={results} /><GuidelineSummary results={results} /></>}
-      {isKeti
+      {!isKeti && !isKu && !isSnu && <><ByCategory results={results} /><StrategyDistribution results={results} /><GuidelineSummary results={results} /></>}
+      {isSnu ? null : isKeti
         ? <KetiFailures rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />
         : <Samples rows={ownRows.length ? sampleRows : pairRows} />}
       <Provenance row={rows[0]} />

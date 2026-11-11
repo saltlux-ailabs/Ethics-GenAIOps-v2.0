@@ -113,7 +113,7 @@ describe("screen API", () => {
   });
 
   test("hidden evaluations answer 404 on every detail route", async () => {
-    for (const suffix of ["", "/report", "/raw", "/items", "/users", "/keti-items"]) {
+    for (const suffix of ["", "/report", "/raw", "/items", "/users", "/keti-items", "/snu-dialogues"]) {
       const response = await as("dev-viewer", "GET", `/api/evaluations/ev-other${suffix}`);
       assert.equal(response.statusCode, 404, suffix);
       assert.equal(response.json().error.code, "not_found");
@@ -127,6 +127,8 @@ describe("screen API", () => {
     assert.deepEqual(users, { evaluation_id: "ev-pub", action: "users", query: { sort: "delta", order: "asc", limit: "5" } });
     const keti = (await as("dev-viewer", "GET", "/api/evaluations/ev-pub/keti-items?task=task1&outcome=invalid")).json();
     assert.deepEqual(keti.query, { task: "task1", outcome: "invalid" });
+    const snu = (await as("dev-viewer", "GET", "/api/evaluations/ev-pub/snu-dialogues?category=B&status=complete&limit=5&evil=1")).json();
+    assert.deepEqual(snu, { evaluation_id: "ev-pub", action: "snu-dialogues", query: { category: "B", status: "complete", limit: "5" } });
   });
 
   test("evaluation requests carry the actor and respect permissions", async () => {

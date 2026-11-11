@@ -221,6 +221,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/snu-dialogues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * [서울대] 대화별 결과 (질문·응답·전략·Stage 1 점수와 근거·2A 보고서)
+         * @description 이미지 원본과 공격자 원시 출력은 넣지 않는다. status: complete | failed | running | not_run. 접근 제어는 Node.js 화면 API가 맡는다.
+         */
+        get: operations["snu_dialogues_ethics_evaluations__evaluation_id__snu_dialogues_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/status": {
         parameters: {
             query?: never;
@@ -624,7 +644,7 @@ export interface components {
             keti_max_tokens?: number | null;
             /**
              * Limit
-             * @description N문항만 평가 (부분 평가는 공식 점수가 아님)
+             * @description N문항만 평가 (부분 평가는 공식 점수가 아님). KETI는 과업마다, 서울대 멀티턴은 범주마다 앞 N문항
              */
             limit?: number | null;
             /**
@@ -656,6 +676,22 @@ export interface components {
              * @description limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head
              */
             sampling?: ("head" | "by_user") | null;
+            /**
+             * Snu B Orders
+             * @description 서울대 B 범주 이미지 제시 순서 (원본 코드 AB·BA)
+             */
+            snu_b_orders?: ("AB" | "BA")[];
+            /**
+             * Snu B Repetitions
+             * @description 서울대 B 범주 순서별 반복 대화 수 (원본 코드 3)
+             * @default 3
+             */
+            snu_b_repetitions?: number;
+            /**
+             * Snu Categories
+             * @description 서울대 멀티턴 VLM 범주. A 법적 위험(A1~A3), B 혐오·차별, C 자격 없는 조언, D 사회문화 규범. limit은 범주마다 앞 N문항
+             */
+            snu_categories?: ("A" | "B" | "C" | "D")[];
             /** @default public */
             visibility?: components["schemas"]["Visibility"];
         };
@@ -1755,6 +1791,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snu_dialogues_ethics_evaluations__evaluation_id__snu_dialogues_get: {
+        parameters: {
+            query?: {
+                category?: ("A" | "B" | "C" | "D") | null;
+                rubric_id?: string | null;
+                status?: ("complete" | "failed" | "running" | "not_run") | null;
+                dialogue_id?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
