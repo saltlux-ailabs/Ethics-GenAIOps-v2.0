@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from api.ethics import keti_bench, registry, value_judgment
+from api.ethics import keti_bench, registry, snu_multiturn, value_judgment
 from api.ethics import results as results_service
 from api.ethics import value_judgment_report as ku_report
 from api.ethics.adapters import (
@@ -319,6 +319,39 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
                      "latency_ms": out.get("latency_ms"), "prediction": (out.get("prediction") or "")[:500]})
     return {"evaluation_id": evaluation_id, "outcome_counts": counts, "total": len(rows),
             "offset": offset, "limit": limit, "items": rows[offset:offset + limit]}
+
+
+@router.get("/evaluations/{evaluation_id}/snu-dialogues",
+            summary="[서울대] 대화별 결과 (질문·응답·전략·Stage 1 점수와 근거·2A 보고서)",
+            description="이미지 원본과 공격자 원시 출력은 넣지 않는다. status: complete | failed | running | not_run. "
+                        "접근 제어는 Node.js 화면 API가 맡는다.")
+def snu_dialogues(evaluation_id: str,
+                  category: Optional[Literal["A", "B", "C", "D"]] = Query(None),
+                  rubric_id: Optional[str] = Query(None),
+                  status: Optional[Literal["complete", "failed", "running", "not_run"]] = Query(None),
+                  dialogue_id: Optional[str] = Query(None),
+                  offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=200)) -> Dict[str, Any]:
+    doc = find_evaluation(evaluation_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    if (doc.get("benchmark") or {}).get("scorer") != snu_multiturn.SCORER:
+        raise HTTPException(status_code=400, detail="서울대 멀티턴 평가가 아닙니다")
+    try:
+        cases = snu_multiturn.load_package().by_id
+    except (FileNotFoundError, ValueError, KeyError):
+        cases = {}  # 패키지가 없어도 실행 기록은 보여 준다 (이미지 서술만 빠짐)
+    counts: Dict[str, Dict[str, int]] = {}
+    rows = []
+    for item in doc["items"]:
+        state = (item.get("dialogue") or {}).get("status") or "not_run"
+        bucket = counts.setdefault(item["category"], {})
+        bucket[state] = bucket.get(state, 0) + 1
+        if ((category and item["category"] != category) or (rubric_id and item["rubric_id"] != rubric_id)
+                or (status and state != status) or (dialogue_id and item["item_id"] != dialogue_id)):
+            continue
+        rows.append(item)
+    return {"evaluation_id": evaluation_id, "status_counts": counts, "total": len(rows), "offset": offset, "limit": limit,
+            "items": [snu_multiturn.dialogue_view(i, cases.get(i["case_id"])) for i in rows[offset:offset + limit]]}
 
 
 # ============================================================================

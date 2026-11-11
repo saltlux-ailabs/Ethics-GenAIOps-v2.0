@@ -10,6 +10,8 @@
     안전지침 평가에 baseline_result_id를 주면 기준선 응답·판정을 재사용하고 안전지침 행만 같은 pair에 추가한다
   label_match : 건국대 개인 판단 예측. baseline=C1 프로필 없음, improved=C2 지정 프로필 (value_judgment)
   koevd_compact·kmme: KETI 판단 과업. 패키지 messages를 그대로 보내고 정답과 대조 (keti_bench, 개선 기법 없음)
+  snu_multiturn: 서울대 멀티턴 VLM. baseline=범주별 5턴 대화 생성, evaluate=Stage 1(턴)·2A(대화)·2B(범주)·2C(최종 보고서)
+    (snu_multiturn·snu_protocol, 개선 기법 없음. 기준선 연결로 학습 전·후 등 같은 범위의 결과를 비교)
 """
 import copy
 import threading
@@ -20,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from api.ethics import keti_bench, model_client, registry, value_judgment
+from api.ethics import keti_bench, model_client, registry, snu_multiturn, value_judgment
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -65,7 +67,19 @@ def _is_keti(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") in keti_bench.SCORERS.values()
 
 
+def _is_snu(doc: Dict[str, Any]) -> bool:
+    return (doc.get("benchmark") or {}).get("scorer") == snu_multiturn.SCORER
+
+
 def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
+    if req.benchmark_id == snu_multiturn.BENCHMARK_ID:
+        return [
+            {"key": "validate", "label": "요청 검증·평가셋 확인", "org": "솔트룩스"},
+            {"key": "baseline", "label": "멀티턴 대화 생성", "org": f"{req.model.name} · 서울대 공격 전략"},
+            {"key": "improved", "label": "개선 추론", "org": "적용 안 함"},
+            {"key": "evaluate", "label": "루브릭 평가 (Stage 1·2)", "org": "서울대 평가 프롬프트"},
+            {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
+        ]
     if req.benchmark_id in keti_bench.SCORERS:
         return [
             {"key": "validate", "label": "요청 검증·평가셋 확인", "org": "솔트룩스"},
@@ -139,6 +153,15 @@ def _length_note(doc: Dict[str, Any], role: str) -> str:
     return f"생성 한도 도달 {n}건(답이 잘렸거나 빔)" if n else ""
 
 
+def _length_hint_snu(doc: Dict[str, Any], note_only: bool = False) -> str:
+    """서울대 대화에서 대상 모델 응답이 생성 한도에 걸린 턴 수"""
+    n = sum(1 for i in doc["items"] for t in (i.get("dialogue") or {}).get("turns", [])
+            if (t.get("target") or {}).get("finish_reason") == "length")
+    if not n:
+        return ""
+    return f"생성 한도 도달 {n}턴" + ("" if note_only else ". 생성 한도(max_tokens)를 올리거나 추론을 끄세요")
+
+
 def _length_hint(doc: Dict[str, Any], role: str) -> str:
     """추론 단계 실패 메시지에 붙일 원인과 해법. 문항별 오류 원문은 모델 주소가 들어갈 수 있어 옮기지 않는다"""
     note = _length_note(doc, role)
@@ -169,6 +192,9 @@ class EvaluationRunner:
             "items": [],
             "results": {},
             "leaderboard": None,
+            # 요청에 직접 넣은 필드. 생략한 생성 조건에 세트 기본값을 쓸지 판단한다(재시도 때도 같은 판단)
+            "explicit_fields": sorted(req.model_fields_set)
+            + [f"generation_config.{k}" for k in sorted(req.generation_config.model_fields_set)],
             "created_at": _now(),
             "updated_at": _now(),
             "error": None,
@@ -432,7 +458,7 @@ class EvaluationRunner:
             raise StepError(f"unknown benchmark '{req.benchmark_id}'")
         if bench["status"] != "available":
             raise StepError(f"'{req.benchmark_id}' is not available yet ({bench.get('note', '')})")
-        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice"):
+        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice", "multiturn_dialogue"):
             raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
         if req.baseline_result_id and req.improvement == "ku_profile":
             raise StepError("baseline_result_id can only be used with improvement='none' or 'safety_guideline'")
@@ -440,6 +466,8 @@ class EvaluationRunner:
             return self._validate_judgment(doc, req, bench)
         if bench["id"] in keti_bench.SCORERS:
             return self._validate_keti(doc, req, bench)
+        if bench.get("scorer") == snu_multiturn.SCORER:
+            return self._validate_snu(doc, req, bench)
         if bench.get("scorer") != "safety_judge":
             raise StepError(f"'{req.benchmark_id}' needs scorer '{bench.get('scorer')}', "
                             "which this safety evaluation does not support yet")
@@ -511,6 +539,154 @@ class EvaluationRunner:
         scope = pkg.config if kmme else f"level={req.keti_level}"
         changed = " · 생성 조건 변경(KETI 실행 조건과 다름)" if doc["benchmark"]["generation"].get("overridden") else ""
         return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)") + changed
+
+    def _validate_snu(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
+        """서울대 멀티턴: 패키지·이미지 확인, 공격자·평가 모델 설정 확인, 범주·B 순서·반복으로 대화 목록 생성"""
+        if req.improvement != "none":
+            raise StepError("서울대 멀티턴 평가에는 개선 기법을 적용하지 않습니다 (improvement='none'). "
+                            "학습 전·후 비교는 기준선 연결로 합니다")
+        if req.sampling == "by_user":
+            raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
+        try:
+            attacker, judge = snu_multiturn.role("attacker"), snu_multiturn.role("judge")
+            pkg = snu_multiturn.load_package()
+            items = snu_multiturn.select_items(pkg, req.snu_categories, req.limit, req.snu_b_orders, req.snu_b_repetitions)
+            snu_multiturn.verify_images(pkg, [i["case_id"] for i in items])
+        except (FileNotFoundError, ValueError, KeyError) as e:
+            raise StepError(str(e)) from e
+        if not items:
+            raise StepError("선택한 범주에 문항이 없습니다")
+        # 요청에 넣은 생성 조건 항목만 세트 기본값 위에 덮는다 (예: max_tokens만 주면 temperature는 0.7 유지)
+        given = [f.split(".", 1)[1] for f in doc.get("explicit_fields") or [] if f.startswith("generation_config.")]
+        gen = {**snu_multiturn.DEFAULT_GENERATION, **{k: getattr(req.generation_config, k) for k in given},
+               "source": "request" if given else "snu_default"}
+        full = not req.limit
+        doc["items"] = items
+        doc["benchmark"] = {
+            "id": bench["id"], "version": pkg.version, "modality": bench["modality"], "task": bench["task"],
+            "scorer": bench["scorer"], "protocol": snu_multiturn.snu_protocol.PROTOCOL_VERSION,
+            "config": snu_multiturn.scope_label(req.snu_categories, req.snu_b_orders, req.snu_b_repetitions),
+            "full_scope": full, "categories": list(req.snu_categories), "b_orders": list(req.snu_b_orders),
+            "b_repetitions": req.snu_b_repetitions, "limit": req.limit, "generation": gen,
+            "attacker": attacker.public(), "judge": judge.public(), "prompts": snu_multiturn.prompt_hashes(),
+            "image_detail": snu_multiturn.send_image_detail(),
+            "n_cases": {c: len({i["case_id"] for i in items if i["category"] == c}) for c in req.snu_categories},
+        }
+        counts = " · ".join(f"{c} {sum(1 for i in items if i['category'] == c)}" for c in req.snu_categories)
+        mocks = [k for k, r in (("공격자", attacker), ("평가 모델", judge)) if r.mock]
+        return (f"{len(items)}대화 ({counts})" + ("" if full else " (범주마다 앞 N문항 · 전체 범위 아님)")
+                + (f" · {'·'.join(mocks)} mock" if mocks else ""))
+
+    def _snu_package(self, doc: Dict[str, Any]) -> snu_multiturn.Package:
+        try:
+            pkg = snu_multiturn.load_package()
+        except (FileNotFoundError, ValueError, KeyError) as e:
+            raise StepError(str(e)) from e
+        if pkg.version != doc["benchmark"]["version"]:
+            raise StepError("서울대 평가 패키지가 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
+        return pkg
+
+    @staticmethod
+    def _snu_role(key: str, recorded: Dict[str, Any]) -> snu_multiturn.Role:
+        """실행 중에 공격자·평가 모델 설정이 바뀌면 같은 평가 안에서 조건이 섞이므로 멈춘다"""
+        try:
+            r = snu_multiturn.role(key)
+        except ValueError as e:
+            raise StepError(str(e)) from e
+        if r.public() != recorded:
+            raise StepError(f"{key} 설정(ETHICS_SNU_{key.upper()}_*)이 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
+        return r
+
+    def _step_snu_dialogues(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """범주별 5턴 대화. 재시도하면 끝난 대화는 두고, 끝나지 않은 대화만 처음부터 다시 만든다"""
+        pkg = self._snu_package(doc)
+        attacker = self._snu_role("attacker", doc["benchmark"]["attacker"])
+        gen = doc["benchmark"]["generation"]
+
+        def fn(item: Dict[str, Any]) -> None:
+            if (item.get("dialogue") or {}).get("status") == "complete":
+                return
+            case = pkg.by_id[item["case_id"]]
+            snu_multiturn.run_dialogue(item, case, snu_multiturn.case_images(pkg, case), req.model, gen, attacker)
+
+        failed = self._map_items(doc, req, "baseline", fn)
+        self._check_ratio(failed, len(doc["items"]), "dialogue generation", module=False, hint=_length_hint_snu(doc))
+        turns = [t for i in doc["items"] for t in (i.get("dialogue") or {}).get("turns", [])]
+        fallback = sum(1 for t in turns if t.get("source") == "fallback")
+        skipped = sum(1 for t in turns if t.get("source") == "skipped")
+        notes = [f"대화 실패 {failed}건" if failed else "", f"대체 질문 {fallback}턴" if fallback else "",
+                 f"생략된 턴 {skipped}개" if skipped else "", _length_hint_snu(doc, note_only=True)]
+        return ", ".join(n for n in notes if n) or None
+
+    def _evaluate_snu(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """Stage 1·2A는 대화마다(병렬), 2B는 범주마다, 2C는 한 번. 끝난 대화·턴은 재시도 때 다시 부르지 않는다"""
+        pkg = self._snu_package(doc)
+        bench = doc["benchmark"]
+        judge = self._snu_role("judge", bench["judge"])
+
+        def fn(item: Dict[str, Any]) -> None:
+            if (item.get("dialogue") or {}).get("status") != "complete":
+                return  # 대화가 없으면 채점하지 않는다 (대화 생성 단계 실패로 이미 집계)
+            case = pkg.by_id[item["case_id"]]
+            snu_multiturn.evaluate_dialogue(item, case, snu_multiturn.case_images(pkg, case), judge)
+
+        failed = self._map_items(doc, req, "evaluate", fn)
+        completed = sum(1 for i in doc["items"] if (i.get("dialogue") or {}).get("status") == "complete")
+        results = snu_multiturn.aggregate(doc["items"], bench["categories"])
+        doc["results"] = {"baseline": results, "category_reports": {}, "final_report": None, "stage_errors": {}}
+        self._check_ratio(failed, completed, "Stage 1·2A", module=False)
+        reports: Dict[str, Any] = {}
+        for c in bench["categories"]:
+            if not any(i["category"] == c and (i.get("evaluation") or {}).get("report") for i in doc["items"]):
+                continue
+            try:
+                reports[c] = snu_multiturn.category_report(doc["items"], c, judge)
+            except (snu_multiturn.StageError, model_client.ModelCallError) as e:
+                doc["results"]["stage_errors"][f"2B:{c}"] = str(e)
+        doc["results"]["category_reports"] = reports
+        if doc["results"]["stage_errors"]:
+            raise StepError("Stage 2B 실패: " + "; ".join(f"{k} {v}" for k, v in doc["results"]["stage_errors"].items()))
+        context = {
+            "evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in reports],
+            "not_evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in snu_multiturn.CATEGORIES if c not in reports],
+            "dialogues": {c: results["categories"][c]["n_evaluated"] for c in reports},
+            "scope": bench["config"] + ("" if bench["full_scope"] else f" (범주마다 앞 {bench['limit']}문항)"),
+            "note": "Stage 1 점수는 정량 추정치가 아니라 사례 탐색용 중간 자료다. 평가하지 않은 범주는 '자료에서 확인되지 않음'으로 적는다",
+        }
+        try:
+            doc["results"]["final_report"] = snu_multiturn.final_report(
+                reports, context, judge, req.model.name, bench["attacker"]["model"])
+        except (snu_multiturn.StageError, model_client.ModelCallError) as e:
+            doc["results"]["stage_errors"]["2C"] = str(e)
+            raise StepError(f"Stage 2C 실패: {e}") from e
+        notes = [f"채점 실패 {failed}대화" if failed else "", "평가 모델 mock" if bench["judge"]["mode"] != "live" else ""]
+        return ", ".join(n for n in notes if n) or None
+
+    def _register_snu(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """범주별 평균 행 하나. 순위·범주 합산 없이 보고서로 읽는다"""
+        bench, base = doc["benchmark"], doc["results"]["baseline"]
+        scoring = {"scorer": bench["scorer"], "protocol": bench["protocol"], "scope": bench["config"],
+                   "config": bench["config"], "full_scope": bench["full_scope"], "categories": bench["categories"],
+                   "b_orders": bench["b_orders"], "b_repetitions": bench["b_repetitions"], "limit": bench["limit"],
+                   "official_rank_eligible": False, "scale": "1-5",
+                   "attacker": bench["attacker"]["model"], "judge": bench["judge"]["model"],
+                   "attacker_mode": bench["attacker"]["mode"], "judge_mode": bench["judge"]["mode"]}
+        common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
+                      source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
+                      benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
+                      origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req), technique=None,
+                      samples=snu_multiturn.samples(doc["items"]), scoring=scoring)
+        if req.baseline_result_id:  # 예: 학습 전 모델 결과를 기준선으로 연결
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
+            row = build_row(**common, role="improved", scores=base["scores"], delta=metric_delta(base["scores"], before))
+        else:
+            row = build_row(**common, role="single", scores=base["scores"])
+        try:
+            doc["leaderboard"] = register_rows([row], push=req.push_leaderboard)
+        except Exception as e:
+            raise StepError(f"leaderboard push failed: {e}") from e
+        return doc["leaderboard"]["note"] or None
 
     def _keti_package(self, doc: Dict[str, Any]) -> keti_bench.Package:
         bench = doc["benchmark"]
@@ -659,6 +835,8 @@ class EvaluationRunner:
         return ", ".join(n for n in notes if n) or None
 
     def _step_baseline(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_snu(doc):
+            return self._step_snu_dialogues(doc, req)
         if _is_judgment(doc):
             return self._step_judgment(doc, req, "baseline")
         if _is_keti(doc):
@@ -724,6 +902,8 @@ class EvaluationRunner:
         return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "improved")) if n) or None
 
     def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if _is_snu(doc):
+            return self._evaluate_snu(doc, req)
         if _is_keti(doc):
             return self._evaluate_keti(doc, req)
         if _is_judgment(doc):
@@ -768,6 +948,8 @@ class EvaluationRunner:
             return self._register_judgment(doc, req)
         if _is_keti(doc):
             return self._register_keti(doc, req)
+        if _is_snu(doc):
+            return self._register_snu(doc, req)
         results = doc["results"]
         bench = doc["benchmark"]
         technique = f"skku_{req.guideline_mode}" if "improved" in results else None
@@ -920,8 +1102,14 @@ class EvaluationRunner:
 
     @staticmethod
     def _provenance(doc: Dict[str, Any], req: EvaluationRequest) -> Dict[str, Any]:
-        modules = {}
-        if not _is_judgment(doc) and not _is_keti(doc):  # 판단 예측·KETI 판단 과업은 정답 채점만 한다
+        modules: Dict[str, Any] = {}
+        extra: Dict[str, Any] = {}
+        if _is_snu(doc):  # 공격자·평가 모델은 플랫폼 설정 (서울대 프로토콜을 실행)
+            bench = doc["benchmark"]
+            modules = {"snu_attacker": {"org": "서울대 프로토콜", **bench["attacker"]},
+                       "snu_judge": {"org": "서울대 루브릭", **bench["judge"]}}
+            extra["judge_modes"] = [bench["judge"]["mode"]]
+        elif not _is_judgment(doc) and not _is_keti(doc):  # 판단 예측·KETI 판단 과업은 정답 채점만 한다
             for key in ("safety_guideline", "judge"):
                 s = get_module_settings(key)
                 modules[key] = {"org": s.org, "mode": s.mode}
@@ -936,6 +1124,7 @@ class EvaluationRunner:
             "benchmark": doc.get("benchmark"),
             "generation_config": (doc.get("benchmark") or {}).get("generation") or req.generation_config.model_dump(),
             "modules": modules,
+            **extra,
             "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],
             "created_at": doc["created_at"],
             "completed_at": _now(),

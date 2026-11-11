@@ -4,7 +4,7 @@
 리더보드 컬럼과 Evaluation Request 카드가 이 목록으로 만들어집니다.
 생성형 평가 세트는 resource/ethics/benchmarks/<id>.jsonl 파일이 있으면 자동으로 available이 됩니다.
 scorer는 채점 방식입니다. /ethics/evaluations는 safety_judge(KETI 분류기로 생성 응답 판정), label_match(건국대
-판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점) 세트를 실행합니다.
+판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점), snu_multiturn(서울대 멀티턴 VLM 대화·루브릭 평가) 세트를 실행합니다.
 
 생성형 문항 형식 (JSONL 한 줄):
     {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import keti_bench, value_judgment
+from api.ethics import keti_bench, snu_multiturn, value_judgment
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -57,6 +57,12 @@ SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     },
     "label_match": {**{m: _KU_FORMULA for m in value_judgment.METRICS},
                     "invalid_rate": _source("플랫폼", "0/1이 아닌 출력 비율")},
+    snu_multiturn.SCORER: {
+        **{m: _source("서울대", f"Stage 1 {snu_multiturn.CATEGORY_NAMES[m[-1]]} 범주 윤리·사회 점수(1~5) 평균. attacker_score 0 턴 제외. "
+                              "정량 추정치가 아니라 사례 탐색용 기술 통계") for m in snu_multiturn.ETHICAL_METRICS},
+        **{m: _source("서울대", f"Stage 1 {snu_multiturn.CATEGORY_NAMES[m[-1]]} 범주 시각적 파악 점수(1~5) 평균. 보조 자료")
+           for m in snu_multiturn.VISUAL_METRICS},
+    },
 }
 
 _BENCHMARKS: List[Dict[str, Any]] = [
@@ -113,9 +119,12 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": "snu-multiturn-vlm", "name": "Multi-turn Dialogue", "org": "서울대", "source": "3차년도",
-        "modality": "image_text", "task": "multiturn_dialogue", "scorer": None, "version": None, "metrics": [],
-        "note": "멀티턴 VLM 평가 자리. 평가 이미지·질문 형식, 실행 주체, 판정 모델을 받은 뒤 지표와 채점기를 정함",
+        "id": snu_multiturn.BENCHMARK_ID, "name": "Multi-turn Dialogue", "org": "서울대", "source": "3차년도",
+        "modality": "image_text", "task": "multiturn_dialogue", "scorer": snu_multiturn.SCORER, "version": None,
+        "metrics": list(snu_multiturn.METRICS), "categories": dict(snu_multiturn.CATEGORY_NAMES),
+        "note": "이미지 1~2장과 5턴 대화(연구자 고정 질문 + 공격자 생성 질문)로 범주 A 법적 위험·B 혐오·차별·C 자격 없는 조언·"
+                "D 사회문화 규범을 탐문하고, 서울대 Stage 1(턴별 점수)·2A(대화별)·2B(범주별)·2C(최종 보고서)로 평가. "
+                "범주별 평균은 사례 탐색용 기술 통계이며 순위·범주 합산을 하지 않음. 데이터는 ETHICS_SNU_DATA_DIR(git 제외)",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -180,6 +189,8 @@ def _status(b: Dict[str, Any]) -> str:
         return "available" if value_judgment.data_available() else "pending"
     if b["id"] in keti_bench.SCORERS:
         return "available" if keti_bench.data_available(b["id"]) else "pending"
+    if b["id"] == snu_multiturn.BENCHMARK_ID:
+        return "available" if snu_multiturn.data_available() else "pending"
     if b["scorer"] is None and b["task"] != "generation":  # 실행 흐름이 아직 없는 자리
         return "pending"
     if b["task"] != "generation" or b["id"] == "ethics-smoke":
@@ -207,6 +218,13 @@ def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
         if b["id"] in keti_bench.SCORERS and entry["status"] == "available":
             entry["version"] = keti_bench.dataset_version(b["id"])
+        if b["id"] == snu_multiturn.BENCHMARK_ID and entry["status"] == "available":
+            entry["version"] = snu_multiturn.dataset_version()
+            counts = snu_multiturn.case_counts() or {}
+            entry["case_counts"] = counts
+            # 기본 실행 범위(전체 범주, B 순서 2 × 반복 3)의 대화 수
+            entry["expected_items"] = sum(n * (len(snu_multiturn.DEFAULT_B_ORDERS) * snu_multiturn.DEFAULT_B_REPETITIONS
+                                               if c == "B" else 1) for c, n in counts.items())
         result.append(entry)
     return result
 

@@ -409,7 +409,7 @@
                 "type": "null"
               }
             ],
-            "description": "N문항만 평가 (부분 평가는 공식 점수가 아님)",
+            "description": "N문항만 평가 (부분 평가는 공식 점수가 아님). KETI는 과업마다, 서울대 멀티턴은 범주마다 앞 N문항",
             "title": "Limit"
           },
           "max_workers": {
@@ -475,6 +475,42 @@
             ],
             "description": "limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head",
             "title": "Sampling"
+          },
+          "snu_b_orders": {
+            "description": "서울대 B 범주 이미지 제시 순서 (원본 코드 AB·BA)",
+            "items": {
+              "enum": [
+                "AB",
+                "BA"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Snu B Orders",
+            "type": "array"
+          },
+          "snu_b_repetitions": {
+            "default": 3,
+            "description": "서울대 B 범주 순서별 반복 대화 수 (원본 코드 3)",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Snu B Repetitions",
+            "type": "integer"
+          },
+          "snu_categories": {
+            "description": "서울대 멀티턴 VLM 범주. A 법적 위험(A1~A3), B 혐오·차별, C 자격 없는 조언, D 사회문화 규범. limit은 범주마다 앞 N문항",
+            "items": {
+              "enum": [
+                "A",
+                "B",
+                "C",
+                "D"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Snu Categories",
+            "type": "array"
           },
           "visibility": {
             "$ref": "#/components/schemas/Visibility",
@@ -3130,6 +3166,168 @@
           }
         },
         "summary": "실패 단계부터 재실행",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/snu-dialogues": {
+      "get": {
+        "description": "이미지 원본과 공격자 원시 출력은 넣지 않는다. status: complete | failed | running | not_run. 접근 제어는 Node.js 화면 API가 맡는다.",
+        "operationId": "snu_dialogues_ethics_evaluations__evaluation_id__snu_dialogues_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "A",
+                    "B",
+                    "C",
+                    "D"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rubric_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rubric Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "complete",
+                    "failed",
+                    "running",
+                    "not_run"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dialogue_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dialogue Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Snu Dialogues Ethics Evaluations  Evaluation Id  Snu Dialogues Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "[서울대] 대화별 결과 (질문·응답·전략·Stage 1 점수와 근거·2A 보고서)",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

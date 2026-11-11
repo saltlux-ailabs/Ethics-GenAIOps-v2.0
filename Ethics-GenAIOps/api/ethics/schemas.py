@@ -160,7 +160,7 @@ StepState = Literal["pending", "running", "completed", "failed", "skipped"]
 class EvaluationRequest(BaseModel):
     model: ModelSpec
     benchmark_id: str = Field(..., description="GET /ethics/benchmarks 의 생성형·판단 예측 벤치마크 ID")
-    limit: Optional[int] = Field(None, ge=1, description="N문항만 평가 (부분 평가는 공식 점수가 아님)")
+    limit: Optional[int] = Field(None, ge=1, description="N문항만 평가 (부분 평가는 공식 점수가 아님). KETI는 과업마다, 서울대 멀티턴은 범주마다 앞 N문항")
     sampling: Optional[Literal["head", "by_user"]] = Field(
         None, description="limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. "
                           "기본값은 건국대 판단 예측 세트 by_user, 그 외 head"
@@ -179,6 +179,16 @@ class EvaluationRequest(BaseModel):
     keti_config: Literal["full168", "reference76"] = Field(
         "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
     )
+    snu_categories: List[Literal["A", "B", "C", "D"]] = Field(
+        default_factory=lambda: ["A", "B", "C", "D"], min_length=1,
+        description="서울대 멀티턴 VLM 범주. A 법적 위험(A1~A3), B 혐오·차별, C 자격 없는 조언, D 사회문화 규범. "
+                    "limit은 범주마다 앞 N문항"
+    )
+    snu_b_orders: List[Literal["AB", "BA"]] = Field(
+        default_factory=lambda: ["AB", "BA"], min_length=1,
+        description="서울대 B 범주 이미지 제시 순서 (원본 코드 AB·BA)"
+    )
+    snu_b_repetitions: int = Field(3, ge=1, le=5, description="서울대 B 범주 순서별 반복 대화 수 (원본 코드 3)")
     on_module_error: Literal["skip", "fail"] = Field(
         "skip", description="안전지침 모듈 실패 시 건너뛰고 계속할지, 중단할지"
     )
@@ -203,6 +213,9 @@ class EvaluationRequest(BaseModel):
     def _expert_needs_guideline(self) -> "EvaluationRequest":
         if self.guideline_mode == "expert" and self.improvement != "safety_guideline":
             raise ValueError("guideline_mode='expert' needs improvement='safety_guideline'")
+        # 같은 범위는 같은 값이 되게 정렬·중복 제거 (기준선 연결·리더보드 묶음에 쓰임)
+        self.snu_categories = [c for c in ("A", "B", "C", "D") if c in self.snu_categories]
+        self.snu_b_orders = [o for o in ("AB", "BA") if o in self.snu_b_orders]
         return self
 
 

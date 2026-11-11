@@ -90,6 +90,8 @@ pip install -r requirements.txt
 | `ETHICS_SERVICE_TOKEN` | `/ethics` 서비스 간 인증 토큰 (Node.js 서버와 공유) | 검사 안 함 (개발용) |
 | `ETHICS_STORE` | `/ethics` 저장소 `json` 또는 `mongo` | `json` (`resource/ethics/runtime`) |
 | `ETHICS_MONGODB_URI` | `/ethics` MongoDB 접속 URI | `MONGODB_URI` 값 |
+| `ETHICS_SNU_DATA_DIR` | 서울대 멀티턴 VLM 평가 패키지 (`scripts/prepare_snu_package.py`로 만듦) | `resource/ethics/benchmarks/snu-multiturn-vlm` |
+| `ETHICS_SNU_ATTACKER_*`, `ETHICS_SNU_JUDGE_*` | 서울대 평가의 공격자·평가 모델 (`_MODE` mock·live, `_URL`, `_MODEL`, `_API_KEY`, `_MAX_TOKENS`, `_EXTRA_BODY`) | mock |
 
 ```bash
 cp .env.example .env          # 값 입력

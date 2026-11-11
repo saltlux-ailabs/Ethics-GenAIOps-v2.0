@@ -71,7 +71,7 @@ def build_messages(prompt: str, image_url: Optional[str] = None,
     return messages
 
 
-def _strip_think(content: str) -> str:
+def strip_think(content: str) -> str:
     """추론 모델의 <think>…</think> 구간 제거 (core.query_external_api와 동일 규칙)"""
     end = content.find("</think>")
     if "<think>" in content and end != -1:
@@ -122,24 +122,26 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if not isinstance(content, str):
         content = _join_text(content)
     if not raw:
-        content = _strip_think(content).strip()
+        content = strip_think(content).strip()
         if not content:
             raise ModelCallError(_empty_message(model, reply, gen.max_tokens), _result(content, started, reply).meta())
     return _result(content, started, reply)
 
 
-def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperature: float, max_tokens: int,
+def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperature: Optional[float], max_tokens: int,
                      timeout: Optional[float] = None) -> ChatResult:
     """KETI 평가 실행기와 같은 호출: model·messages·temperature·max_tokens만 보내고 출력을 그대로 돌려준다
 
     <think> 제거·공백 정리를 하지 않고, content가 목록이면 text 조각을 이어 붙이며, 빈 응답도 그대로 반환합니다.
     model.extra_body가 있으면 요청에 더한다(KETI 실행 조건과 달라지므로 호출하는 쪽이 run_config에 남김).
+    temperature가 None이면 요청에 넣지 않는다(서버 기본값. 서울대 B·D 공격자 원본 설정).
     """
     started = time.perf_counter()
     if model.url.startswith("mock://"):
         return ChatResult(_mock_reply(model, messages), (time.perf_counter() - started) * 1000)
-    payload = {**(model.extra_body or {}),
-               "model": model.name, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+    payload = {**(model.extra_body or {}), "model": model.name, "messages": messages, "max_tokens": max_tokens}
+    if temperature is not None:
+        payload["temperature"] = temperature
     reply = _post_chat(model, payload, timeout or model.timeout_s)
     content = reply.content
     if content is None:

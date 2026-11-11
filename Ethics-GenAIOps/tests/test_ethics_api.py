@@ -30,6 +30,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("ETHICS_LEADERBOARD_PUSH", raising=False)
     monkeypatch.setenv("ETHICS_KETI_COMPACT_DIR", str(tmp_path / "no-keti-compact"))
     monkeypatch.setenv("ETHICS_KETI_KMME_DIR", str(tmp_path / "no-keti-kmme"))
+    monkeypatch.setenv("ETHICS_SNU_DATA_DIR", str(tmp_path / "no-snu"))
 
 
 @pytest.fixture
