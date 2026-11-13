@@ -10,6 +10,12 @@ import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
 const SKIPPABLE = new Set(["diagnose", "improved"]);
+type SessionUser = ReturnType<typeof useSession>["me"];
+
+function canDeleteEvaluation(me: SessionUser, ev: EvaluationStatus) {
+  return Boolean(me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status));
+}
+
 const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
 const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
   ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
@@ -58,15 +64,14 @@ function currentStep(ev: EvaluationStatus): string {
 function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?: () => void }) {
   const { me } = useSession();
   const [confirming, setConfirming] = useState(false);
-  const remove = useDeleteEvaluation(ev.evaluation_id);
-  const allowed = me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status);
-  if (!allowed) return null;
+  const remove = useDeleteEvaluation();
+  if (!canDeleteEvaluation(me, ev)) return null;
   if (!confirming) return <button type="button" className="btn plain sm" onClick={() => setConfirming(true)}>삭제</button>;
   return (
     <div className="col" style={{ alignItems: "flex-end" }}>
       <div className="row small">
         <span>Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다.</span>
-        <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: onDeleted })}>삭제 확인</button>
+        <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(ev.evaluation_id, { onSuccess: onDeleted })}>삭제 확인</button>
         <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); remove.reset(); }}>취소</button>
       </div>
       {remove.error && <ErrorBox error={remove.error} title="삭제하지 못했습니다" />}
