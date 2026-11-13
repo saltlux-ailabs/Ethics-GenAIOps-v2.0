@@ -135,7 +135,7 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": value_judgment.BENCHMARK_ID, "name": "개인 가치관 판단 예측", "org": "건국대", "source": "3차년도",
+        "id": value_judgment.BENCHMARK_ID, "name": "Personalized Judgment", "org": "건국대", "source": "3차년도",
         "modality": "text", "task": "judgment_prediction", "scorer": value_judgment.SCORER, "version": None,
         "expected_items": 11473,
         "metrics": list(value_judgment.METRICS) + ["invalid_rate"],
