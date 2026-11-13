@@ -43,6 +43,11 @@ export function toRow(row: LeaderboardRow): Row {
   };
 }
 
+export function modelName(row: Row): string {
+  const model = row.v3.provenance?.model as { name?: string } | undefined;
+  return row.v3.source_type === "platform" && model?.name ? model.name : row.model;
+}
+
 export function sectionOf(row: Row, benchmarks: Map<string, Benchmark>): Section | null {
   const id = row.v3.benchmark.id;
   if (id === KETI_COMPACT) return "keti_compact";

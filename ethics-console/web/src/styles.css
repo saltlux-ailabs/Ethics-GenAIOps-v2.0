@@ -326,6 +326,10 @@ th .small { white-space: normal; font-weight: 400; }
 .lb-table tr.child td:first-child { box-shadow: inset 3px 0 0 var(--line); }
 .lb-table tr.child td:first-child::before { content: none; }
 .lb-table .btn.ghost { font-weight: 500; }
+.model-score-name { color: var(--fg); font-size: 14px; overflow-wrap: anywhere; }
+.model-score-table :is(th.l, td.l) { text-align: left; }
+.model-score-table th[scope="col"] { min-width: 84px; white-space: normal; }
+.model-score-table .model-score-time { white-space: nowrap; }
 .lb-table .b-imp { background: var(--panel-2); color: var(--muted); }
 .lb-score { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
 .lb-value { color: var(--fg); line-height: 1.25; white-space: nowrap; }
