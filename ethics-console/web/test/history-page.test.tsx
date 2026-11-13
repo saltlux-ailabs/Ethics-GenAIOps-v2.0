@@ -46,12 +46,12 @@ afterEach(() => {
   setToken(null);
 });
 
-function renderPage() {
+function renderPage(path = "/history") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <SessionProvider>
-        <MemoryRouter><EvaluationHistoryPage /></MemoryRouter>
+        <MemoryRouter initialEntries={[path]}><EvaluationHistoryPage /></MemoryRouter>
       </SessionProvider>
     </QueryClientProvider>,
   );
@@ -61,6 +61,25 @@ const card = (name: string) => screen.getByText(name).closest("tr") as HTMLEleme
 const button = (el: HTMLElement, name: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === name);
 
 describe("EvaluationHistoryPage list", () => {
+  test("the model link and search input filter by case-insensitive substring", async () => {
+    renderPage("/history?model=RuNN");
+    expect(await screen.findByText("model-running")).toBeTruthy();
+    expect(screen.queryByText("model-mine")).toBeNull();
+
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "모델명 검색" });
+    expect(search.value).toBe("RuNN");
+    fireEvent.change(search, { target: { value: "  MoDeL-  " } });
+    expect(screen.getByText("model-mine")).toBeTruthy();
+    expect(screen.getByText("model-other")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("평가 상태"), { target: { value: "running" } });
+    expect(screen.queryByText("model-mine")).toBeNull();
+    fireEvent.change(search, { target: { value: "mine" } });
+    expect(screen.getByText("선택한 필터에 맞는 평가가 없습니다")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getByText("model-running")).toBeTruthy();
+  });
+
   test("one line per evaluation: steps stay in the detail, a running one shows its current step", async () => {
     list.push(evaluation("failed", "dev-requester", "failed", [{ key: "judge", label: "평가 채점", state: "failed" }]));
     list.push({ ...evaluation("internal", "dev-requester"), benchmark_id: "archived-set", visibility: "internal" });

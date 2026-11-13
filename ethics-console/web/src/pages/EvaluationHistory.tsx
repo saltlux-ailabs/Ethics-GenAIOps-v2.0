@@ -1,6 +1,6 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -76,6 +76,9 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 
 export function EvaluationHistoryPage() {
   const { can } = useSession();
+  const [params, setParams] = useSearchParams();
+  const modelSearch = params.get("model") ?? "";
+  const modelQuery = modelSearch.trim().toLowerCase();
   const [mine, setMine] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const [setFilter, setSetFilter] = useState("");
@@ -86,12 +89,20 @@ export function EvaluationHistoryPage() {
     (!statusFilter || ev.status === statusFilter)
     && (!setFilter || ev.benchmark_id === setFilter)
     && (!visibilityFilter || ev.visibility === visibilityFilter)
+    && (!modelQuery || ev.model_name?.toLowerCase().includes(modelQuery))
   ) ?? [];
   const setNames = new Map(benchmarks.data?.map((b) => [b.id, b.name]));
   const historySetIds = (list.data ?? []).map((ev) => ev.benchmark_id).filter((id): id is string => Boolean(id));
   const setIds = new Set([...setNames.keys(), ...historySetIds]);
   if (setFilter) setIds.add(setFilter);
   const setName = (id: string | null | undefined) => id ? setNames.get(id) ?? id : "—";
+  function changeModelSearch(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set("model", value);
+    else next.delete("model");
+    setParams(next, { replace: true });
+  }
+
   return (
     <>
       <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo
@@ -102,6 +113,8 @@ export function EvaluationHistoryPage() {
           <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
         </div>
         <div className="row history-filters" role="group" aria-label="평가 필터">
+          <input className="input" type="search" aria-label="모델명 검색" placeholder="모델명 검색"
+            value={modelSearch} onChange={(e) => changeModelSearch(e.target.value)} />
           <select className="input" aria-label="평가 상태" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">상태 전체</option>
             <option value="queued">대기</option>
