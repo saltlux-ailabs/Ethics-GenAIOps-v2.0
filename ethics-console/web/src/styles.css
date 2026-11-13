@@ -315,6 +315,7 @@ th .small { white-space: normal; font-weight: 400; }
 .lb-table th { background: none; vertical-align: bottom; padding: 8px 10px; }
 .lb-table thead td { border-bottom: 1px solid var(--line); }
 .lb-table .model-line { justify-content: center; }
+.lb-model-detail { font-size: 70%; }
 .lb-table tr.lb-group th { color: var(--muted); }
 .lb-table tr.lb-group th.lb-item { text-align: center; color: var(--fg); font-weight: 700; border-bottom: 2px solid var(--accent); border-left: 1px solid var(--line); }
 .lb-table tr.lb-group th:last-child { text-align: center; }
@@ -333,8 +334,12 @@ th .small { white-space: normal; font-weight: 400; }
 .lb-table .b-imp { background: var(--panel-2); color: var(--muted); }
 .lb-score { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; }
 .lb-value { color: var(--fg); line-height: 1.25; white-space: nowrap; }
+.lb-model-link, .lb-value.lb-run-link { color: inherit; text-decoration: none; }
+.lb-model-link:is(:hover, :focus-visible), .lb-value.lb-run-link:is(:hover, :focus-visible) {
+  color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px;
+}
 .lb-best .lb-value { font-weight: 750; }
-.lb-second .lb-value { text-decoration: underline; text-underline-offset: 3px; }
+.lb-second .lb-value, .lb-second .lb-value.lb-run-link { text-decoration: underline; text-underline-offset: 3px; }
 .lb-delta { font-weight: 700; background: var(--panel-2); color: var(--muted); }
 .lb-delta.delta-up { background: var(--ok-soft); }
 .lb-delta.delta-down { background: var(--bad-soft); }

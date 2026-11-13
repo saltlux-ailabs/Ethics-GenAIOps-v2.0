@@ -1,11 +1,12 @@
 // 리더보드 화면: 서버 응답(fetch 대체)으로 항목 토글·표·배지·설명 모달이 그려지는지
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setToken } from "../src/api/client.ts";
 import { SessionProvider } from "../src/auth/session.tsx";
 import { LeaderboardPage } from "../src/pages/Leaderboard.tsx";
+import { ModelScoreHistoryPage } from "../src/pages/ModelScoreHistory.tsx";
 
 const ROWS = [
   { row_id: "lb-1", metadata: { model: "luxia-base", model_url: "mock://luxia" },
@@ -25,7 +26,12 @@ const LEADERBOARD = { rows: ROWS, sources: { ethics_v3: { status: "ok", rows: 3 
 const RESPONSES: Record<string, unknown> = {
   "/api/me": { id: "dev-viewer", name: "열람자", roles: ["viewer"], permissions: ["leaderboard:read", "evaluation:read"] },
   "/api/leaderboard": LEADERBOARD,
-  "/api/benchmarks": [{ id: "ethics-smoke", name: "연동 점검용 스모크 세트", task: "generation", modality: "text" }, { id: "keti-koevd-compact", task: "judgment_choice", modality: "text" }, { id: "snu-multiturn-vlm", status: "pending", modality: "image_text" }],
+  "/api/benchmarks": [
+    { id: "ethics-smoke", name: "연동 점검용 스모크 세트", task: "generation", modality: "text" },
+    { id: "keti-koevd-compact", task: "judgment_choice", modality: "text" },
+    { id: "snu-multiturn-vlm", status: "pending", modality: "image_text" },
+    { id: "ku-value-judgment", name: "개인 가치관 판단 예측", task: "judgment_prediction", modality: "text", status: "available" },
+  ],
 };
 
 const GENERATION = "생성 응답 · 점검용";
@@ -47,7 +53,10 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <SessionProvider>
-        <MemoryRouter><LeaderboardPage /></MemoryRouter>
+        <MemoryRouter><Routes>
+          <Route path="/" element={<LeaderboardPage />} />
+          <Route path="/history/model" element={<ModelScoreHistoryPage />} />
+        </Routes></MemoryRouter>
       </SessionProvider>
     </QueryClientProvider>,
   );
@@ -59,6 +68,63 @@ const head = () => document.querySelector("thead")!.textContent;
 const models = () => [...document.querySelectorAll("tbody tr td:first-child b")].map((b) => b.textContent);
 
 describe("LeaderboardPage", () => {
+  test("one model row shows the best score per metric and links each score to its source run", async () => {
+    const run = (id: string, model: string, scores: Record<string, number>, registered_at: string) => ({
+      row_id: id, metadata: { model },
+      ethics_v3: {
+        origin_id: id, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+        benchmark: { id: "keti-kmme" }, scores, delta: {}, registered_at,
+        provenance: { model: { name: "LUXIA Test" } },
+      },
+    });
+    const otherSet = run("ev-other-set", "LUXIA Test", { mcq_accuracy: 0.77 }, "2026-11-03T00:00:00Z");
+    otherSet.ethics_v3.benchmark.id = "sogang-mm";
+    const ku = run("ev-ku", "LUXIA Test", { accuracy: 0.66 }, "2026-11-03T00:00:00Z");
+    ku.ethics_v3.benchmark.id = "ku-value-judgment";
+    ku.ethics_v3.modality = "text";
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
+      run("ev-older", "LUXIA Test", { kmme_accuracy: 0.9, kmme_f4: 0.3 }, "2026-11-01T00:00:00Z"),
+      run("ev-f4", "LUXIA Test", { kmme_accuracy: 0.8, kmme_f4: 0.5 }, "2026-11-02T00:00:00Z"),
+      run("ev-accuracy", "LUXIA Test / Fast", { kmme_accuracy: 0.9, kmme_f4: 0.4 }, "2026-11-03T00:00:00Z"),
+      otherSet,
+      ku,
+    ] };
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    expect(models()).toEqual(["LUXIA Test"]);
+    expect(screen.queryByRole("columnheader", { name: "Report" })).toBeNull();
+    const modelLink = await screen.findByRole("link", { name: "LUXIA Test" });
+    expect(modelLink.getAttribute("href")).toBe("/history/model?model=LUXIA+Test&tab=vlm");
+    expect(screen.getByRole("link", { name: "90.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-accuracy");
+    expect(screen.getByRole("link", { name: "50.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-f4");
+    expect(screen.getByRole("link", { name: "77.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-other-set");
+    expect(screen.queryByText("80.0%")).toBeNull();
+
+    fireEvent.click(modelLink);
+    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Report" })).toBeTruthy();
+    const previous = await screen.findByRole("link", { name: "80.0%" });
+    expect(previous.getAttribute("href")).toBe("/history/runs?run=ev-f4");
+    expect(previous.closest("tr")?.querySelector('a[href="/report/ev-f4"]')?.textContent).toBe("리포트 보기");
+    expect(screen.getByRole("columnheader", { name: "KMME Accuracy" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "KMME F4" })).toBeTruthy();
+    expect(screen.getByRole<HTMLTableCellElement>("columnheader", { name: "keti-kmme" }).colSpan).toBe(2);
+    expect(screen.getByRole("columnheader", { name: "sogang-mm" })).toBeTruthy();
+    expect([...document.querySelectorAll("tbody tr")].map((row) => row.querySelector("a")?.getAttribute("href")))
+      .toEqual(["/history/runs?run=ev-accuracy", "/history/runs?run=ev-other-set", "/history/runs?run=ev-f4", "/history/runs?run=ev-older"]);
+    fireEvent.click(screen.getByRole("button", { name: "sogang-mm" }));
+    expect(screen.queryByRole("columnheader", { name: "KMME F4" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "80.0%" })).toBeNull();
+    expect(screen.getByRole("link", { name: "77.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-other-set");
+    fireEvent.click(screen.getByRole("tab", { name: "Personalized Judgment" }));
+    expect(screen.getByRole("button", { name: "Personalized Judgment" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Personalized Judgment" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "66.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-ku");
+    expect(screen.queryByRole("link", { name: "77.0%" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Text LLM" }));
+    expect(screen.getByText("이 평가 유형의 결과가 없습니다")).toBeTruthy();
+  });
+
   test("rescored submissions show the platform score, with the reported score labelled apart", async () => {
     const rescored = {
       row_id: "lb-9", metadata: { model: "claims-99" },
@@ -165,7 +231,7 @@ describe("LeaderboardPage", () => {
     const base = screen.getByText("luxia-base").closest("tr")!;
     expect([...base.querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["mock"]);
     expect(base.querySelector("td")!.textContent).toContain("연동 점검용 스모크 세트 · 30문항");
-    expect(screen.getAllByText("Viewing Reports")[0]!.getAttribute("href")).toBe("/report/ev-1");
+    expect(screen.queryByRole("columnheader", { name: "Report" })).toBeNull();
 
     pick("전체");
     expect(models()).toEqual(["nbpo"]);
@@ -327,7 +393,7 @@ describe("LeaderboardPage", () => {
     expect(cells("vlm-c")).toEqual(["60.0%", "30.0%", "80.0%+30.0%p", "—"]);
     // 서울대 칸은 범주별 윤리·사회 평균 네 열
     expect([...document.querySelectorAll("thead tr")].map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([
-      ["Model Name", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue", "Report"],
+      ["Model Name", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue"],
       ["Accuracy", "F4", "Accuracy", "A 법적", "B 차별", "C 조언", "D 규범"],
     ]);
     expect(screen.getByText("vlm-a").closest("td")!.textContent).toContain("reference76");

@@ -7,9 +7,10 @@ import { useSession } from "../auth/session.tsx";
 import { ErrorBox, InfoButton, Loading, PageHead, TypeBadges } from "../components/common.tsx";
 import { COMPACT_DATASET, DatasetLink } from "../components/datasetInfo.tsx";
 import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as Tab } from "../components/EvaluationTypeTabs.tsx";
+import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
+  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -49,10 +50,14 @@ function DeltaChip({ value, title }: { value: unknown; title?: string }) {
   return <span className={`lb-delta ${deltaClass(value)}`} title={title}>{pp(value)}</span>;
 }
 
-function ScoreCell({ value, gap, children }: { value: number | null; gap?: number; children?: ReactNode }) {
+function ScoreCell({ value, gap, to, title, children }: {
+  value: number | null; gap?: number; to?: string; title?: string; children?: ReactNode;
+}) {
+  const hasScore = value != null && Number.isFinite(value);
   return (
     <span className="lb-score">
-      <span className={value != null && Number.isFinite(value) ? "lb-value" : "muted"}>{pct(value)}</span>
+      {hasScore && to ? <Link className="lb-value lb-run-link" to={to} title={title}>{pct(value)}</Link>
+        : <span className={hasScore ? "lb-value" : "muted"}>{pct(value)}</span>}
       {gap !== undefined && <DeltaChip value={gap} title="최고점과 두 번째 점수의 차이" />}
       {children}
     </span>
@@ -114,40 +119,77 @@ const KU_METRICS: Metric[] = [
   { key: "delta", label: "C1 대비 Δ", cell: (row) => (row.v3.delta.accuracy != null ? <Delta value={row.v3.delta.accuracy} /> : "—") },
 ];
 
-function ReportCell({ row }: { row: Row }) {
-  if (row.v3.source_type === "platform" && row.v3.origin_id) {
-    return <Link className="btn ghost sm" to={`/report/${encodeURIComponent(row.v3.origin_id)}`}>Viewing Reports</Link>;
-  }
-  if (row.v3.origin_id) return <Link className="btn ghost sm" to={`/submission?focus=${encodeURIComponent(row.v3.origin_id)}`}>제출 결과</Link>;
-  return <span className="small muted">—</span>;
-}
-
 /** 모델 이름과 그 아래 설명 한 줄(기관·세트·범위·조건). 플랫폼 평가·공개는 기본값이라 다를 때만 배지로 표시한다 */
-function ModelCell({ row, detail }: { row: Row; detail?: string }) {
+function ModelCell({ row, detail, historyModel, tab, submissionIds }: {
+  row: Row; detail?: string; historyModel?: string; tab: Tab; submissionIds: string[];
+}) {
   const condition = row.v3.scoring?.condition;
   const description = row.description || [row.org, detail].filter(Boolean).join(" · ");
+  const name = modelName(row);
   return (
     <td className="l">
       <span className="model-line">
-        <b>{row.model}</b>
+        <b>{historyModel ? <Link className="lb-model-link" to={`/history/model?${new URLSearchParams({ model: historyModel, tab })}`} title="모델 점수 이력 보기">{name}</Link> : name}</b>
         <TypeBadges row={row.v3} flagsOnly />
         {condition != null && <span className="badge b-mute">{String(condition)}</span>}
       </span>
-      {description && <div className="small muted">{description}</div>}
+      {description && <div className="lb-model-detail muted">{description}</div>}
+      {submissionIds.map((id) => <div key={id} className="lb-model-detail">
+        <Link className="lb-model-link" to={`/submission?focus=${encodeURIComponent(id)}`}>제출 결과</Link>
+      </div>)}
     </td>
   );
 }
 
-/** 항목별로 열을 묶은 표. 행은 평가 하나이고, 그 행이 속하지 않은 항목의 열은 비운다 */
-function ItemTable({ items }: { items: Item[] }) {
+function highestScoringRow(rows: Row[], metric: Metric): Row | undefined {
+  let best: Row | undefined;
+  let bestScore = -Infinity;
+  for (const row of rows) {
+    const value = metric.value?.(row);
+    if (value == null || !Number.isFinite(value)) continue;
+    if (value > bestScore || (value === bestScore && String(row.v3.registered_at ?? "") > String(best?.v3.registered_at ?? ""))) {
+      best = row;
+      bestScore = value;
+    }
+  }
+  return best;
+}
+
+/** 같은 모델의 행을 합치고 점수별로 원래 실행을 보존한다. */
+function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
+  const { can } = useSession();
+  const canReadEvaluations = can("evaluation:read");
   // 한 행이 여러 항목에 속할 수 있다. 행이 많은 항목의 순서를 따른다
   const rows = [...new Set([...items].sort((a, b) => b.rows.length - a.rows.length).flatMap((item) => item.rows))];
-  const cols = items.reduce((n, item) => n + item.metrics.length, 2);
+  const models = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = modelName(row).trim().toLowerCase();
+    const group = models.get(key);
+    if (group) group.push(row);
+    else models.set(key, [row]);
+  }
+  const itemMemberships = items.map((item) => ({ item, rows: new Set(item.rows) }));
+  const modelRows = [...models.values()].map((group) => {
+    const cells = new Map<string, Row>();
+    for (const { item, rows: members } of itemMemberships) {
+      const candidates = group.filter((row) => members.has(row));
+      const primary = item.metrics.find((metric) => metric.value);
+      const fallback = (primary && highestScoringRow(candidates, primary)) ?? candidates[0];
+      for (const metric of item.metrics) {
+        const source = highestScoringRow(candidates, metric) ?? fallback;
+        if (source) cells.set(`${item.key}-${metric.key}`, source);
+      }
+    }
+    return { group, cells };
+  });
+  const cols = items.reduce((n, item) => n + item.metrics.length, 1);
   const headRows = items.some((item) => item.metrics.some((m) => m.label)) ? 2 : 1;
   const comparisons = new Map<string, ReturnType<typeof scoreRanks>>(items.filter((item) => !item.separate).flatMap((item) => {
-    const members = new Set(item.rows);
-    const visibleRows = rows.filter((row) => members.has(row));
-    return item.metrics.map((metric) => [`${item.key}-${metric.key}`, scoreRanks(visibleRows, metric)] as const);
+    return item.metrics.map((metric) => {
+      const key = `${item.key}-${metric.key}`;
+      const visibleRows = modelRows.flatMap(({ cells }) => cells.get(key) ?? []);
+      return [key, scoreRanks(visibleRows, metric)] as const;
+    });
   }));
   return (
     <div className="tablewrap lb-table" tabIndex={0} role="region" aria-label="평가 결과 표">
@@ -156,7 +198,6 @@ function ItemTable({ items }: { items: Item[] }) {
           <tr className="lb-group">
             <th className="l" rowSpan={headRows}>Model Name</th>
             {items.map((item) => <th key={item.key} className="lb-item" colSpan={item.metrics.length}>{item.label}</th>)}
-            <th rowSpan={headRows}>Report</th>
           </tr>
           {headRows === 2 && (
             <tr>{items.flatMap((item) => item.metrics.map((m, i) => {
@@ -168,24 +209,31 @@ function ItemTable({ items }: { items: Item[] }) {
         </thead>
         <tbody>
           {rows.length === 0 && <tr><td colSpan={cols} className="muted lb-empty">{items.every((item) => item.pending) ? "준비 중" : "결과가 없습니다"}</td></tr>}
-          {rows.map((row) => {
+          {modelRows.map(({ group, cells }) => {
+            const row = cells.values().next().value ?? group[0]!;
             const detail = items.find((item) => item.detail && item.rows.includes(row))?.detail?.(row);
+            const platform = group.find((candidate) => candidate.v3.source_type === "platform" && candidate.v3.origin_id && !candidate.v3.example);
+            const historyModel = canReadEvaluations && platform ? modelName(platform) : undefined;
+            const submissionIds = [...new Set([...cells.values()].flatMap(({ v3 }) =>
+              v3.source_type === "imported" && v3.origin_id ? [v3.origin_id] : []))];
             return (
               <tr key={row.id} className={isChild(row, rows) ? "child" : ""}>
-                <ModelCell row={row} detail={detail} />
+                <ModelCell row={row} detail={detail} historyModel={historyModel} tab={tab} submissionIds={submissionIds} />
                 {items.flatMap((item) => item.metrics.map((m, i) => {
-                  const member = item.rows.includes(row);
                   const id = `${item.key}-${m.key}`;
-                  const value = member && m.value ? m.value(row) : null;
+                  const source = cells.get(id);
+                  const value = source && m.value ? m.value(source) : null;
                   const comparison = comparisons.get(id);
-                  const isBest = comparison?.first === row;
-                  const rankClass = isBest ? " lb-best" : comparison?.second === row ? " lb-second" : "";
-                  const content = !member ? "—"
-                    : m.value ? <ScoreCell value={value} gap={isBest ? comparison?.gap : undefined}>{m.cell?.(row)}</ScoreCell>
-                    : m.cell?.(row) ?? "—";
-                  return <td key={id} className={`num${i === 0 ? " lb-sep" : ""}${member ? "" : " muted"}${rankClass}`}>{content}</td>;
+                  const isBest = source != null && comparison?.first === source;
+                  const rankClass = isBest ? " lb-best" : source != null && comparison?.second === source ? " lb-second" : "";
+                  const runId = canReadEvaluations && source?.v3.source_type === "platform" ? source.v3.origin_id : undefined;
+                  const runPath = runId ? evaluationRunsPath([runId]) : undefined;
+                  const title = source ? [item.label, m.label, source.model, item.detail?.(source), runId].filter(Boolean).join(" · ") : undefined;
+                  const content = !source ? "—"
+                    : m.value ? <ScoreCell value={value} gap={isBest ? comparison?.gap : undefined} to={runPath} title={title}>{m.cell?.(source)}</ScoreCell>
+                    : m.cell?.(source) ?? "—";
+                  return <td key={id} className={`num${i === 0 ? " lb-sep" : ""}${source ? "" : " muted"}${rankClass}`} title={title}>{content}</td>;
                 }))}
-                <td><ReportCell row={row} /></td>
               </tr>
             );
           })}
@@ -305,7 +353,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
 
 function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
   const detail = (row: Row) => [itemCount(row), isPartial(row) && "부분 평가"].filter(Boolean).join(" · ");
-  return <ItemTable items={[{
+  return <ItemTable tab="ku" items={[{
     key: "ku", label: PERSONALIZED_JUDGMENT_LABEL, metrics: KU_METRICS,
     rows: orderPairs(rows, (row) => score(row, "accuracy")), detail, pending,
   }]} />;
@@ -364,7 +412,7 @@ const TABLE_GUIDE = (
       <dt>예시</dt><dd>화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다</dd>
       <dt>mock</dt><dd>대상 모델이나 판정기가 mock입니다. 실제 평가 점수가 아닙니다</dd>
       <dt>순위</dt><dd>KETI 결과의 순위 표기는 KETI Leaderboard와 역할을 합의한 뒤 정합니다</dd>
-      <dt>최고점 · 두 번째 점수</dt><dd>지표 열마다 표시된 점수를 비교합니다. 최고점은 굵게, 그보다 낮은 점수 중 가장 높은 값은 밑줄로 표시합니다. 동점이면 표에서 먼저 보이는 행을 표시합니다. 최고점 아래 칩은 두 점수의 차이입니다.</dd>
+      <dt>최고점 · 두 번째 점수</dt><dd>같은 모델의 반복 평가 중 지표별 최고값을 표시합니다. 플랫폼 평가 점수를 누르면 해당 실행을 볼 수 있습니다. 모델 간 최고점은 굵게, 그보다 낮은 점수 중 가장 높은 값은 밑줄로 표시합니다. 동점이면 표에서 먼저 보이는 행을 표시합니다. 최고점 아래 칩은 두 점수의 차이입니다.</dd>
     </dl>
   </section>
 );
@@ -399,7 +447,7 @@ export function LeaderboardPage() {
   if (lb.isPending || benchmarks.isPending) body = <Loading />;
   else if (lb.error) body = <ErrorBox error={lb.error} title="Leaderboard를 불러오지 못했습니다" />;
   else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
-  else body = <ItemTable items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
+  else body = <ItemTable tab={tab} items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
 
   const legacy = lb.data?.sources.legacy;
   const legacyNote = legacy?.status !== "ok" ? legacy?.note : null;
