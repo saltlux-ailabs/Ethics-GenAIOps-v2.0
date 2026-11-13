@@ -17,6 +17,20 @@ function canDeleteEvaluation(me: SessionUser, ev: EvaluationStatus) {
   return Boolean(me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status));
 }
 
+function deletionOrder(evaluations: EvaluationStatus[]) {
+  const remaining = new Set(evaluations);
+  const ordered: EvaluationStatus[] = [];
+  function visit(ev: EvaluationStatus) {
+    if (!remaining.delete(ev)) return;
+    for (const dependent of remaining) {
+      if (dependent.baseline_result_id === ev.evaluation_id) visit(dependent);
+    }
+    ordered.push(ev);
+  }
+  for (const ev of evaluations) visit(ev);
+  return ordered;
+}
+
 const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
 const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
   ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
@@ -81,7 +95,7 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 }
 
 export function EvaluationHistoryPage() {
-  const { can } = useSession();
+  const { me, can } = useSession();
   const [params, setParams] = useSearchParams();
   const modelSearch = params.get("model") ?? "";
   const modelQuery = modelSearch.trim().toLowerCase();
@@ -89,6 +103,11 @@ export function EvaluationHistoryPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [setFilter, setSetFilter] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState("");
+  const [selectedIds, setSelectedIds] = useState(new Set<string>());
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailures, setDeleteFailures] = useState<{ id: string; error: unknown }[]>([]);
+  const remove = useDeleteEvaluation();
   const list = useEvaluations(mine);
   const benchmarks = useBenchmarks();
   const visible = list.data?.filter((ev) =>
@@ -102,11 +121,40 @@ export function EvaluationHistoryPage() {
   const setIds = new Set([...setNames.keys(), ...historySetIds]);
   if (setFilter) setIds.add(setFilter);
   const setName = (id: string | null | undefined) => id ? setNames.get(id) ?? id : "—";
+  const selected = visible.filter((ev) => selectedIds.has(ev.evaluation_id));
+  const allSelected = visible.length > 0 && selected.length === visible.length;
+  const canDeleteSelected = selected.length > 0 && selected.every((ev) => canDeleteEvaluation(me, ev));
+
+  function changeSelection(ids: Set<string>) {
+    setSelectedIds(ids);
+    setConfirmingDelete(false);
+    setDeleteFailures([]);
+  }
+
   function changeModelSearch(value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set("model", value);
     else next.delete("model");
     setParams(next, { replace: true });
+    changeSelection(new Set());
+  }
+
+  async function deleteSelected() {
+    if (!canDeleteSelected || deleting) return;
+    setDeleting(true);
+    setConfirmingDelete(false);
+    setDeleteFailures([]);
+    const failures: typeof deleteFailures = [];
+    for (const ev of deletionOrder(selected)) {
+      try {
+        await remove.mutateAsync(ev.evaluation_id);
+      } catch (error) {
+        failures.push({ id: ev.evaluation_id, error });
+      }
+    }
+    setSelectedIds(new Set(failures.map(({ id }) => id)));
+    setDeleteFailures(failures);
+    setDeleting(false);
   }
 
   return (
@@ -118,30 +166,44 @@ export function EvaluationHistoryPage() {
         </div>} />
       <div className="row">
         <div className="row">
-          <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
-          <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
+          <button type="button" className="pill" aria-pressed={!mine} disabled={deleting} onClick={() => { setMine(false); changeSelection(new Set()); }}>전체</button>
+          <button type="button" className="pill" aria-pressed={mine} disabled={deleting} onClick={() => { setMine(true); changeSelection(new Set()); }}>내 요청</button>
         </div>
         <div className="row history-filters" role="group" aria-label="평가 필터">
           <input className="input" type="search" aria-label="모델명 검색" placeholder="모델명 검색"
-            value={modelSearch} onChange={(e) => changeModelSearch(e.target.value)} />
-          <select className="input" aria-label="평가 상태" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            value={modelSearch} disabled={deleting} onChange={(e) => changeModelSearch(e.target.value)} />
+          <select className="input" aria-label="평가 상태" value={statusFilter} disabled={deleting} onChange={(e) => { setStatusFilter(e.target.value); changeSelection(new Set()); }}>
             <option value="">상태 전체</option>
             <option value="queued">대기</option>
             <option value="running">실행 중</option>
             <option value="completed">완료</option>
             <option value="failed">실패</option>
           </select>
-          <select className="input" aria-label="평가 세트" value={setFilter} onChange={(e) => setSetFilter(e.target.value)}>
+          <select className="input" aria-label="평가 세트" value={setFilter} disabled={deleting} onChange={(e) => { setSetFilter(e.target.value); changeSelection(new Set()); }}>
             <option value="">평가 세트 전체</option>
             {[...setIds].map((id) => <option key={id} value={id}>{setName(id)}</option>)}
           </select>
-          <select className="input" aria-label="공개 범위" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value)}>
+          <select className="input" aria-label="공개 범위" value={visibilityFilter} disabled={deleting} onChange={(e) => { setVisibilityFilter(e.target.value); changeSelection(new Set()); }}>
             <option value="">공개 범위 전체</option>
             <option value="public">공개</option>
             <option value="internal">내부</option>
           </select>
         </div>
       </div>
+      {deleting && <Loading label="선택한 평가를 삭제하는 중" />}
+      {!deleting && selected.length > 0 && (
+        <div className="row history-selection-actions" role="group" aria-label="선택한 평가 작업">
+          <span className="small muted">{selected.length}건 선택</span>
+          {!canDeleteSelected && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          <Link className="btn history-selection-view sm" to={evaluationRunsPath(selected.map((ev) => ev.evaluation_id))}>선택 상세 보기</Link>
+          {confirmingDelete && canDeleteSelected ? <>
+            <span className="small">선택한 평가와 연결된 Leaderboard 행을 삭제합니다.</span>
+            <button type="button" className="btn history-selection-delete sm" onClick={deleteSelected}>{selected.length}건 삭제 확인</button>
+            <button type="button" className="btn plain sm" onClick={() => setConfirmingDelete(false)}>취소</button>
+          </> : <button type="button" className="btn history-selection-delete sm" disabled={!canDeleteSelected} onClick={() => setConfirmingDelete(true)}>선택 항목 삭제</button>}
+        </div>
+      )}
+      {deleteFailures.map(({ id, error }) => <ErrorBox key={id} error={error} title={`삭제하지 못했습니다 (${id})`} />)}
       {list.isPending && <Loading />}
       {list.error && <ErrorBox error={list.error} title="Evaluation History를 불러오지 못했습니다" />}
       {list.data?.length === 0 && <Empty title="Evaluation History에 평가가 없습니다" />}
@@ -149,7 +211,11 @@ export function EvaluationHistoryPage() {
       {visible.length > 0 && (
         <div className="tablewrap">
           <table>
-            <thead><tr><th className="l">Model Name</th><th>상태</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>요청자</th><th>요청 시각</th><th aria-label="메뉴" /></tr></thead>
+            <thead><tr><th className="l">Model Name</th><th>상태</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>요청자</th><th>요청 시각</th>
+              <th aria-label="선택"><input type="checkbox" aria-label="표시된 평가 전체 선택"
+              checked={allSelected} disabled={deleting}
+              ref={(input) => { if (input) input.indeterminate = selected.length > 0 && !allSelected; }}
+              onChange={(e) => changeSelection(new Set(e.target.checked ? visible.map((ev) => ev.evaluation_id) : []))} /></th></tr></thead>
             <tbody>
               {visible.map((ev) => {
                 const failedStep = ev.status === "failed" ? ev.steps.find((step) => step.state === "failed") : undefined;
@@ -159,7 +225,7 @@ export function EvaluationHistoryPage() {
                 return (
                   <tr key={ev.evaluation_id}>
                     <td className="l">
-                      <Link to={`/history/${encodeURIComponent(ev.evaluation_id)}`}><b>{ev.model_name ?? "(모델 이름 없음)"}</b></Link>
+                      <b>{ev.model_name ?? "(모델 이름 없음)"}</b>
                       <div className="small muted mono">{ev.evaluation_id}</div>
                     </td>
                     <td>
@@ -173,7 +239,13 @@ export function EvaluationHistoryPage() {
                     <td><VisibilityBadge visibility={ev.visibility} /></td>
                     <td className="small">{ev.requested_by ?? "—"}</td>
                     <td className="small">{dateTime(ev.created_at)}</td>
-                    <td><DeleteEvaluation ev={ev} /></td>
+                    <td><input type="checkbox" aria-label={`${ev.evaluation_id} 선택`} checked={selectedIds.has(ev.evaluation_id)} disabled={deleting}
+                      onChange={(e) => {
+                        const ids = new Set(selectedIds);
+                        if (e.target.checked) ids.add(ev.evaluation_id);
+                        else ids.delete(ev.evaluation_id);
+                        changeSelection(ids);
+                      }} /></td>
                   </tr>
                 );
               })}

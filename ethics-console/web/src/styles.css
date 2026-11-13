@@ -110,6 +110,9 @@ a { color: var(--accent-ink); }
 .field .err { color: var(--bad); font-size: 12px; }
 .history-filters { max-width: 100%; padding: 4px; gap: 4px; border: 1px solid var(--line); border-radius: 10px; }
 .history-filters .input { max-width: min(100%, 240px); min-height: 32px; padding: 4px 8px; font-size: 12.5px; }
+.history-selection-actions { justify-content: flex-end; }
+.btn.history-selection-view { background: #fff; border-color: #15803d; color: #15803d; }
+.btn.history-selection-delete:not(:disabled) { background: #fff; border-color: #b91c1c; color: #b91c1c; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }

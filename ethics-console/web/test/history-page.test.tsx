@@ -12,9 +12,10 @@ const evaluation = (id: string, requestedBy: string | null, status = "completed"
   requested_by: requestedBy, visibility: "public", model_name: `model-${id}`, benchmark_id: "ethics-smoke", improvement: "none",
 });
 
-let list: ReturnType<typeof evaluation>[];
+let list: (ReturnType<typeof evaluation> & { baseline_result_id?: string })[];
 let deleted: string[];
 let refuse: string | null;
+let refusedId: string | undefined;
 
 beforeEach(() => {
   setToken("test-token");
@@ -25,10 +26,11 @@ beforeEach(() => {
   ];
   deleted = [];
   refuse = null;
+  refusedId = undefined;
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (init?.method === "DELETE") {
-      if (refuse) return new Response(JSON.stringify({ error: { code: "conflict", message: refuse } }), { status: 409 });
       const id = path.split("/").at(-1)!;
+      if (refuse && (!refusedId || id === refusedId)) return new Response(JSON.stringify({ error: { code: "conflict", message: refuse } }), { status: 409 });
       deleted.push(id);
       list = list.filter((e) => e.evaluation_id !== id);
       return new Response(null, { status: 204 });
@@ -58,7 +60,6 @@ function renderPage(path = "/history") {
 }
 
 const card = (name: string) => screen.getByText(name).closest("tr") as HTMLElement;
-const button = (el: HTMLElement, name: string) => [...el.querySelectorAll("button")].find((b) => b.textContent === name);
 
 describe("EvaluationHistoryPage list", () => {
   test("the model link and search input filter by case-insensitive substring", async () => {
@@ -68,9 +69,11 @@ describe("EvaluationHistoryPage list", () => {
 
     const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "모델명 검색" });
     expect(search.value).toBe("RuNN");
+    fireEvent.click(screen.getByRole("checkbox", { name: "running 선택" }));
     fireEvent.change(search, { target: { value: "  MoDeL-  " } });
     expect(screen.getByText("model-mine")).toBeTruthy();
     expect(screen.getByText("model-other")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "선택 상세 보기" })).toBeNull();
 
     fireEvent.change(screen.getByLabelText("평가 상태"), { target: { value: "running" } });
     expect(screen.queryByText("model-mine")).toBeNull();
@@ -89,9 +92,9 @@ describe("EvaluationHistoryPage list", () => {
       .toBe(screen.getByRole("button", { name: "Evaluation History 설명" }));
     expect(document.querySelector(".steps")).toBeNull();
     expect(screen.getAllByRole("columnheader").map((header) => header.getAttribute("aria-label") ?? header.textContent))
-      .toEqual(["Model Name", "상태", "평가 세트", "방식", "공개범위", "요청자", "요청 시각", "메뉴"]);
+      .toEqual(["Model Name", "상태", "평가 세트", "방식", "공개범위", "요청자", "요청 시각", "선택"]);
     const mine = card("model-mine");
-    expect(mine.querySelector("a")!.getAttribute("href")).toBe("/history/mine");
+    expect(mine.querySelector("a")).toBeNull();
     expect(mine.textContent).toContain("스모크 세트");
     expect(mine.textContent).toContain("개선 없음");
     expect(mine.textContent).toContain("dev-requester");
@@ -126,16 +129,43 @@ describe("EvaluationHistoryPage list", () => {
 });
 
 describe("EvaluationHistoryPage delete", () => {
+  test("selected evaluations open together and a running selection disables bulk deletion", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "mine 선택" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "running 선택" }));
+    expect(screen.getByRole("link", { name: "선택 상세 보기" }).getAttribute("href"))
+      .toBe("/history/runs?run=mine&run=running");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "선택 항목 삭제" }).disabled).toBe(true);
+  });
+
+  test("bulk deletion confirms once, removes dependents first, and keeps failed rows selected", async () => {
+    list.push({ ...evaluation("child", "dev-requester"), baseline_result_id: "mine" });
+    list.push(evaluation("blocked", "dev-requester"));
+    refuse = "다른 평가의 기준선입니다";
+    refusedId = "blocked";
+    renderPage();
+    for (const id of ["mine", "child", "blocked"]) {
+      fireEvent.click(await screen.findByRole("checkbox", { name: `${id} 선택` }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "선택 항목 삭제" }));
+    expect(deleted).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "3건 삭제 확인" }));
+    expect(await screen.findByText(/다른 평가의 기준선입니다/)).toBeTruthy();
+    expect(deleted).toEqual(["child", "mine"]);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "blocked 선택" }).checked).toBe(true);
+  });
+
   test("only the requester's finished evaluations can be deleted, after a confirmation", async () => {
     renderPage();
     await screen.findByText("model-mine");
-    expect(button(card("model-running"), "삭제")).toBeUndefined();
-    expect(button(card("model-other"), "삭제")).toBeUndefined();
-
-    fireEvent.click(button(card("model-mine"), "삭제")!);
+    expect(screen.queryByRole("button", { name: /^삭제$/ })).toBeNull();
+    const checkbox = screen.getByRole("checkbox", { name: "mine 선택" });
+    expect(card("model-mine").lastElementChild?.contains(checkbox)).toBe(true);
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("button", { name: "선택 항목 삭제" }));
     expect(deleted).toEqual([]);
-    expect(card("model-mine").textContent).toContain("Leaderboard 행도 함께 뺍니다");
-    fireEvent.click(button(card("model-mine"), "삭제 확인")!);
+    expect(screen.getByText("선택한 평가와 연결된 Leaderboard 행을 삭제합니다.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "1건 삭제 확인" }));
     await waitFor(() => expect(screen.queryByText("model-mine")).toBeNull());
     expect(deleted).toEqual(["mine"]);
   });
@@ -144,12 +174,13 @@ describe("EvaluationHistoryPage delete", () => {
     refuse = "이 평가를 기준선으로 쓰는 평가가 있어 삭제할 수 없습니다 (ev-child). 그 평가를 먼저 삭제하세요";
     renderPage();
     await screen.findByText("model-mine");
-    fireEvent.click(button(card("model-mine"), "삭제")!);
-    fireEvent.click(button(card("model-mine"), "취소")!);
-    expect(button(card("model-mine"), "삭제 확인")).toBeUndefined();
+    fireEvent.click(screen.getByRole("checkbox", { name: "mine 선택" }));
+    fireEvent.click(screen.getByRole("button", { name: "선택 항목 삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("button", { name: "1건 삭제 확인" })).toBeNull();
 
-    fireEvent.click(button(card("model-mine"), "삭제")!);
-    fireEvent.click(button(card("model-mine"), "삭제 확인")!);
+    fireEvent.click(screen.getByRole("button", { name: "선택 항목 삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "1건 삭제 확인" }));
     expect(await screen.findByText(/ev-child/)).toBeTruthy();
     expect(screen.getByText("model-mine")).toBeTruthy();
   });
