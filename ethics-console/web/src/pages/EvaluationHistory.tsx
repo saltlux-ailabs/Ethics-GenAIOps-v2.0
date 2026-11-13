@@ -6,6 +6,7 @@ import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
+import { EVALUATION_RUNS_PATH, evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
@@ -38,11 +39,11 @@ const HISTORY_INFO = (
   </>
 );
 
-function Summary({ ev }: { ev: EvaluationStatus }) {
+function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: string }) {
   return (
     <div className="row" style={{ justifyContent: "space-between" }}>
       <div className="col" style={{ gap: 2 }}>
-        <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted mono">{ev.benchmark_id}</span></b>
+        <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted">{benchmarkName ?? ev.benchmark_id}</span></b>
         <span className="small muted">
           {improvementLabel(ev)}{ev.baseline_result_id && <> · 기준선 <span className="mono">{ev.baseline_result_id}</span></>} · 요청자 {ev.requested_by ?? "—"} · {dateTime(ev.created_at)} · <span className="mono">{ev.evaluation_id}</span>
         </span>
@@ -111,7 +112,10 @@ export function EvaluationHistoryPage() {
   return (
     <>
       <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo
-        action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
+        action={<div className="row">
+          <Link className="btn ghost" to={EVALUATION_RUNS_PATH}>Evaluation Runs</Link>
+          {can("evaluation:request") && <Link className="btn" to="/request">Model Evaluation</Link>}
+        </div>} />
       <div className="row">
         <div className="row">
           <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
@@ -184,52 +188,107 @@ export function EvaluationHistoryPage() {
 export function EvaluationDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const { me, can } = useSession();
+  return (
+    <>
+      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo action={<Link className="btn plain" to="/history">목록으로</Link>} />
+      <EvaluationCard key={id} id={id} onDeleted={() => navigate("/history")} />
+    </>
+  );
+}
+
+export function EvaluationRunsPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const ids = [...new Set(params.getAll("run").filter(Boolean))];
+  const benchmarks = useBenchmarks();
+  const names = new Map(benchmarks.data?.map((benchmark) => [benchmark.id, benchmark.name]));
+
+  function onDeleted(id: string) {
+    const remaining = ids.filter((current) => current !== id);
+    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true });
+  }
+
+  return (
+    <>
+      <PageHead title="Evaluation Runs"
+        action={<Link className="btn plain" to="/history">Evaluation History</Link>} />
+      {ids.length ? (
+        <div className="col">
+          {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} onDeleted={() => onDeleted(id)} />)}
+        </div>
+      ) : <ActiveEvaluationCards benchmarkNames={names} />}
+    </>
+  );
+}
+
+function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap<string, string> }) {
+  const list = useEvaluations(false);
+  if (list.isPending) return <Loading />;
+  if (list.error) return <ErrorBox error={list.error} title="진행 중인 평가를 불러오지 못했습니다" />;
+  const active = list.data.filter((ev) => ev.status === "queued" || ev.status === "running");
+  if (!active.length) return <Empty title="진행 중인 평가가 없습니다" />;
+  return (
+    <div className="col">
+      {active.map((status) => <EvaluationCardContent key={status.evaluation_id} status={status}
+        benchmarkName={benchmarkNames.get(status.benchmark_id ?? "")} />)}
+    </div>
+  );
+}
+
+function EvaluationCard({ id, benchmarkNames, onDeleted }: {
+  id: string; benchmarkNames?: ReadonlyMap<string, string>; onDeleted: () => void;
+}) {
   const ev = useEvaluation(id);
+  if (ev.isPending) return <Loading />;
+  if (ev.error) return <ErrorBox error={ev.error} title={`평가를 불러오지 못했습니다 (${id})`} />;
+  return <EvaluationCardContent status={ev.data} benchmarkName={benchmarkNames?.get(ev.data.benchmark_id ?? "")}
+    onDeleted={onDeleted} />;
+}
+
+function EvaluationCardContent({ status, benchmarkName, onDeleted }: {
+  status: EvaluationStatus; benchmarkName?: string; onDeleted?: () => void;
+}) {
+  const id = status.evaluation_id;
+  const { me, can } = useSession();
   const retry = useRetryEvaluation(id);
   const [showRaw, setShowRaw] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const raw = useRaw(id, showRaw);
 
-  if (ev.isPending) return <Loading />;
-  if (ev.error) return <><PageHead title="Evaluation History" /><ErrorBox error={ev.error} title="평가를 불러오지 못했습니다" /><Link to="/history">목록으로</Link></>;
-  const status = ev.data;
   const failed = status.steps.find((s) => s.state === "failed");
   const canRetry = Boolean(me && (status.requested_by === me.id || me.roles.includes("admin")));
   // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
   const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
   const run = (skip: boolean) => retry.mutate({ skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}) });
+  const reportPath = `/report/${encodeURIComponent(id)}`;
 
   return (
-    <>
-      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo action={<Link className="btn plain" to="/history">목록으로</Link>} />
-      <div className="box">
-        <Summary ev={status} />
-        <Steps steps={status.steps} />
-        {status.interrupted_at && <div className="alert">엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다. 멈춘 단계부터 다시 실행할 수 있습니다.</div>}
-        {status.error && !status.interrupted_at && <div className="alert">{status.error}</div>}
-        {failed && canRetry && (
-          <div className="col">
-            <div className="row">
-              <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
-              {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
-                <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
-              )}
-              <label className="field" style={{ flex: "1 1 220px" }}>
-                <span className="sr">모델 API 키</span>
-                <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-              </label>
-            </div>
-            {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
+    <div className="box">
+      <Summary ev={status} benchmarkName={benchmarkName} />
+      <Steps steps={status.steps} />
+      {status.interrupted_at && <div className="alert">엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다. 멈춘 단계부터 다시 실행할 수 있습니다.</div>}
+      {status.error && !status.interrupted_at && <div className="alert">{status.error}</div>}
+      {failed && canRetry && (
+        <div className="col">
+          <div className="row">
+            <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
+            {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
+              <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
+            )}
+            <label className="field" style={{ flex: "1 1 220px" }}>
+              <span className="sr">모델 API 키</span>
+              <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+            </label>
           </div>
-        )}
-        <div className="row">
-          {status.status === "completed" && <Link className="btn" to={`/report/${encodeURIComponent(status.evaluation_id)}`}>리포트 보기</Link>}
-          {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
-          <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={() => navigate("/history")} /></span>
+          {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
         </div>
-        {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+      )}
+      <div className="row">
+        {status.status === "completed" && <Link className="btn" to={reportPath}>리포트 보기</Link>}
+        {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
+        <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={onDeleted} /></span>
       </div>
-    </>
+      {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+    </div>
   );
 }

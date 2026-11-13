@@ -4,7 +4,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation } from "reac
 import { useSession } from "./auth/session.tsx";
 import { Loading } from "./components/common.tsx";
 import { Shell } from "./components/Shell.tsx";
-import { EvaluationDetailPage, EvaluationHistoryPage } from "./pages/EvaluationHistory.tsx";
+import { EvaluationDetailPage, EvaluationHistoryPage, EvaluationRunsPage } from "./pages/EvaluationHistory.tsx";
 import { EvaluationRequestPage } from "./pages/EvaluationRequest.tsx";
 import { LeaderboardPage } from "./pages/Leaderboard.tsx";
 import { LoginPage } from "./pages/Login.tsx";
@@ -29,6 +29,7 @@ const router = createBrowserRouter([
       { path: "request", element: <EvaluationRequestPage /> },
       { path: "history", element: <EvaluationHistoryPage /> },
       { path: "history/:id", element: <EvaluationDetailPage /> },
+      { path: "history/runs", element: <EvaluationRunsPage /> },
       { path: "report/:id", element: <ReportPage /> },
       { path: "submission", element: <ResultSubmissionPage /> },
       { path: "*", element: <Navigate to="/leaderboard" replace /> },
