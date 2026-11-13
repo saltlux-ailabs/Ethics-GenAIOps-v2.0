@@ -220,6 +220,9 @@ describe("EvaluationRequestPage", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /KMME/ }));
     fireEvent.click(screen.getByRole("radio", { name: "reference76", description: "(기존 성능표 대조)" }));
     expect(screen.queryByRole("region", { name: "KoEVD-Compact 설정" })).toBeNull();
+    const summary = screen.getByRole("complementary", { name: "실행 요약" });
+    expect(within(summary).getByText("KoEVD-Compact")).toBeTruthy();
+    expect(within(summary).getByText("KMME")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Text LLM" }));
     expect(screen.queryByRole("region", { name: "KMME 설정" })).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>("hard").checked).toBe(true);

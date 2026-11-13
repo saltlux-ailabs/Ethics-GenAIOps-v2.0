@@ -185,6 +185,19 @@ function ScopeChoices({ selected, draft, setDraft }: {
   </div>;
 }
 
+function summarizeSet(benchmark: Benchmark, draft: Draft) {
+  const kind = setKind(benchmark);
+  const limit = draft.limit.trim();
+  if (kind === "keti") {
+    const scope = benchmark.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+    return limit ? `${scope} · 과업별 ${limit}문항` : scope;
+  }
+  const count = limit ? `${limit}문항` : "전체 문항";
+  if (kind === "ku") return `${draft.improvement === "ku_profile" ? "C1 + C2" : "C1만"} · ${count}`;
+  if (draft.improvement === "safety_guideline") return `${draft.guidelineMode === "fast" ? "Fast" : "Expert"} · ${count}`;
+  return count;
+}
+
 function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   selected: Benchmark;
   draft: Draft;
@@ -328,6 +341,10 @@ export function EvaluationRequestPage() {
     .sort((a, b) => Number(unavailableReason(a) !== null) - Number(unavailableReason(b) !== null));
   const requestCount = selectedIds.size + Number(runImprovement);
   const hasAcceptedRuns = Boolean(submitFailure?.acceptedIds.length);
+  const improvementLabel = smokeDraft && (runImprovement
+    ? `성균관대 ${smokeDraft.guidelineMode === "fast" ? "Fast" : "Expert"} 추가 실행`
+    : "개선 기법 없음");
+
   useEffect(() => {
     if (previousStep.current !== step) {
       previousStep.current = step;
@@ -571,6 +588,19 @@ export function EvaluationRequestPage() {
               <button type="submit" className="btn">{step < 3 ? "다음" : submitting ? "요청 중…" : `평가 ${requestCount}건 실행`}</button>
             </div>
           </section>
+          <aside className="col request-summary" aria-labelledby="request-summary-title">
+            <h2 id="request-summary-title" className="h2">실행 요약</h2>
+            <dl className="request-summary-fields">
+              <div><dt>모델</dt><dd>{model.modelName.trim() || <span className="muted">입력 전</span>}</dd></div>
+              <div><dt>평가 세트</dt><dd>{selectedSets.length ? (
+                <ul className="request-summary-sets">
+                  {selectedSets.map((b) => <li key={b.id}><b>{b.name}</b><span>{summarizeSet(b, draftFor(b))}</span></li>)}
+                </ul>
+              ) : <span className="muted">선택 전</span>}</dd></div>
+              <div><dt>개선 기법</dt><dd>{improvementLabel ?? <span className="muted">선택 전</span>}</dd></div>
+              <div><dt>공개 범위</dt><dd>{model.visibility ? (model.visibility === "public" ? "공개" : "내부") : <span className="muted">선택 전</span>}</dd></div>
+            </dl>
+          </aside>
         </div>
       </fieldset>
     </form>
