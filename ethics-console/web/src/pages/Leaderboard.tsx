@@ -6,26 +6,12 @@ import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, InfoButton, Loading, PageHead, TypeBadges } from "../components/common.tsx";
 import { COMPACT_DATASET, DatasetLink } from "../components/datasetInfo.tsx";
+import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as Tab } from "../components/EvaluationTypeTabs.tsx";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
   applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
-
-type Tab = "text" | "vlm" | "ku";
-
-const svg = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, "aria-hidden": true } as const;
-const TAB_ICONS: Record<Tab, ReactNode> = {
-  text: <svg {...svg} strokeLinecap="round"><path d="M3 4h10M3 8h10M3 12h6" /></svg>,
-  vlm: <svg {...svg} strokeLinejoin="round"><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2.5 11l3.5-3.5 3 3 2-2 2.5 2.5" /><circle cx="10.5" cy="6" r="1" /></svg>,
-  ku: <svg {...svg} strokeLinecap="round"><circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5c.8-2.4 2.7-3.5 5-3.5s4.2 1.1 5 3.5" /></svg>,
-};
-
-const TABS: [Tab, string][] = [
-  ["text", "Text LLM"],
-  ["vlm", "Multimodal VLM"],
-  ["ku", "개인 판단 예측"],
-];
 
 interface Metric {
   key: string;
@@ -320,7 +306,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
 function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
   const detail = (row: Row) => [itemCount(row), isPartial(row) && "부분 평가"].filter(Boolean).join(" · ");
   return <ItemTable items={[{
-    key: "ku", label: "개인 판단 예측", metrics: KU_METRICS,
+    key: "ku", label: PERSONALIZED_JUDGMENT_LABEL, metrics: KU_METRICS,
     rows: orderPairs(rows, (row) => score(row, "accuracy")), detail, pending,
   }]} />;
 }
@@ -418,7 +404,7 @@ export function LeaderboardPage() {
   const legacy = lb.data?.sources.legacy;
   const legacyNote = legacy?.status !== "ok" ? legacy?.note : null;
   const infoKey = tab === "ku" ? "ku" : active;
-  const infoTitle = tab === "ku" ? "개인 판단 예측" : activeItem?.label ?? "Dataset Info";
+  const infoTitle = tab === "ku" ? PERSONALIZED_JUDGMENT_LABEL : activeItem?.label ?? "Dataset Info";
   const datasetInfo = infoKey === "toxicity" || infoKey === "safety"
     ? <LegacyDatasetInfo note={legacyNote} />
     : DATASET_INFO[infoKey];
@@ -428,11 +414,7 @@ export function LeaderboardPage() {
       <PageHead title="Leaderboard"
         action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
-      <div className="tabs lb-tabs" role="tablist" aria-label="평가 종류">
-        {TABS.map(([key, label]) => (
-          <button key={key} type="button" role="tab" className="tab" aria-selected={tab === key} onClick={() => { setTab(key); setItemKey("all"); }}>{TAB_ICONS[key]}{label}</button>
-        ))}
-      </div>
+      <EvaluationTypeTabs tab={tab} onChange={(key) => { setTab(key); setItemKey("all"); }} />
       <section className="lb-card">
         <div className="lb-tools">
           {items.length > 0 && (

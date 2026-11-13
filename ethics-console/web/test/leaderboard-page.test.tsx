@@ -91,7 +91,7 @@ describe("LeaderboardPage", () => {
   test("text tab: one table of the official items, no descriptions on the page", async () => {
     renderPage();
     const keti = (await screen.findByText("nbpo")).closest("tr")!;
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "개인 판단 예측"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "Personalized Judgment"]);
     expect(toggles()).toEqual(["전체", "Toxicity Detection", "Safety Classification", "KoEVD-Compact", GENERATION]);
     expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
 
@@ -226,7 +226,7 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // 탭에 맞는 설명을 보여 준다
-    fireEvent.click(screen.getByRole("tab", { name: "개인 판단 예측" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Personalized Judgment" }));
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
     expect(screen.getByRole("dialog").textContent).toContain("WP3 개인화 효과 측정");
     expect(screen.getByRole("dialog").textContent).not.toContain("KoEVD-Compact");
@@ -298,7 +298,7 @@ describe("LeaderboardPage", () => {
     });
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [ku("ku-full", true, 0.8), ku("ku-partial", false, 0.9)] };
     renderPage();
-    fireEvent.click(await screen.findByRole("tab", { name: "개인 판단 예측" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Personalized Judgment" }));
     const partial = (await screen.findByText("ku-partial")).closest("tr")!;
     expect(document.querySelectorAll("table")).toHaveLength(1);
     expect(models()).toEqual(["ku-partial", "ku-full"]);
@@ -381,10 +381,10 @@ describe("LeaderboardPage", () => {
     pick("KoEVD-Compact");
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
     expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("tab", { name: "개인 판단 예측" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Personalized Judgment" }));
     expect(screen.queryByRole("group", { name: "평가 항목" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog", { name: "개인 판단 예측" }).textContent).toContain("WP3 개인화 효과 측정");
+    expect(screen.getByRole("dialog", { name: "Personalized Judgment" }).textContent).toContain("WP3 개인화 효과 측정");
   });
 
   test("Fast and Expert rows from separate evaluations sit under their baseline", async () => {
