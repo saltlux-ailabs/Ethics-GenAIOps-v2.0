@@ -6,7 +6,7 @@ import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
-import { EVALUATION_RUNS_PATH, evaluationRunsPath } from "../lib/evaluationRuns.ts";
+import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
 import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
@@ -214,7 +214,7 @@ export function EvaluationRunsPage() {
         action={<Link className="btn plain" to="/history">Evaluation History</Link>} />
       {ids.length ? (
         <div className="col">
-          {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} onDeleted={() => onDeleted(id)} />)}
+          {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} runIds={ids} onDeleted={() => onDeleted(id)} />)}
         </div>
       ) : <ActiveEvaluationCards benchmarkNames={names} />}
     </>
@@ -235,18 +235,18 @@ function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap
   );
 }
 
-function EvaluationCard({ id, benchmarkNames, onDeleted }: {
-  id: string; benchmarkNames?: ReadonlyMap<string, string>; onDeleted: () => void;
+function EvaluationCard({ id, benchmarkNames, runIds, onDeleted }: {
+  id: string; benchmarkNames?: ReadonlyMap<string, string>; runIds?: readonly string[]; onDeleted: () => void;
 }) {
   const ev = useEvaluation(id);
   if (ev.isPending) return <Loading />;
   if (ev.error) return <ErrorBox error={ev.error} title={`평가를 불러오지 못했습니다 (${id})`} />;
   return <EvaluationCardContent status={ev.data} benchmarkName={benchmarkNames?.get(ev.data.benchmark_id ?? "")}
-    onDeleted={onDeleted} />;
+    runIds={runIds} onDeleted={onDeleted} />;
 }
 
-function EvaluationCardContent({ status, benchmarkName, onDeleted }: {
-  status: EvaluationStatus; benchmarkName?: string; onDeleted?: () => void;
+function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
+  status: EvaluationStatus; benchmarkName?: string; runIds?: readonly string[]; onDeleted?: () => void;
 }) {
   const id = status.evaluation_id;
   const { me, can } = useSession();
@@ -261,6 +261,7 @@ function EvaluationCardContent({ status, benchmarkName, onDeleted }: {
   const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
   const run = (skip: boolean) => retry.mutate({ skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}) });
   const reportPath = `/report/${encodeURIComponent(id)}`;
+  const reportSearch = runIds ? evaluationRunsSearch(runIds) : "";
 
   return (
     <div className="box">
@@ -284,7 +285,7 @@ function EvaluationCardContent({ status, benchmarkName, onDeleted }: {
         </div>
       )}
       <div className="row">
-        {status.status === "completed" && <Link className="btn" to={reportPath}>리포트 보기</Link>}
+        {status.status === "completed" && <Link className="btn" to={reportPath + reportSearch}>리포트 보기</Link>}
         {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
         <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={onDeleted} /></span>
       </div>

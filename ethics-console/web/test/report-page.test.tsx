@@ -94,12 +94,12 @@ afterEach(() => {
   setToken(null);
 });
 
-function renderReport() {
+function renderReport(path = "/report/ev-1") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <SessionProvider>
-        <MemoryRouter initialEntries={["/report/ev-1"]}>
+        <MemoryRouter initialEntries={[path]}>
           <Routes><Route path="/report/:id" element={<ReportPage />} /></Routes>
         </MemoryRouter>
       </SessionProvider>
@@ -146,6 +146,13 @@ describe("ReportPage", () => {
     expect(await screen.findByText("C-01", { selector: "td" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
     expect(screen.getByText(/정량 추정치가 아닙니다/)).toBeTruthy();
+  });
+
+  test("a report opened from Evaluation Runs links back to the same evaluations", async () => {
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    renderReport("/report/ev-1?run=ev-1&run=ev-2");
+    const back = await screen.findByRole("link", { name: "실행 화면으로 돌아가기" });
+    expect(back.getAttribute("href")).toBe("/history/runs?run=ev-1&run=ev-2");
   });
 
   test("strategy distribution reads rates and shows n as a count", async () => {
