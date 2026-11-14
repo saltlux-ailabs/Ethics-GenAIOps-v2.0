@@ -441,6 +441,25 @@ describe("LeaderboardPage", () => {
     expect(screen.getByText("before").closest("td")!.textContent).toContain("mock 판정");
   });
 
+  test("vlm tab: a model with several SNU runs shows its most recent run, all four categories from that run", async () => {
+    const run = (id: string, scores: object, scoring: object, registered_at: string) => ({ row_id: id, metadata: { model: "same-vlm" },
+      ethics_v3: { origin_id: `ev-${id}`, pair_id: `p-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+                   benchmark: { id: "snu-multiturn-vlm" }, scores, delta: {}, provenance: { model: { url: "http://m" } }, scoring, registered_at } });
+    const full = run("f1", { snu_ethical_A: 3.5, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.9, n_evaluated: 228 },
+      { scope: "A·B·C·D / B AB+BA×3", config: "A·B·C·D / B AB+BA×3", full_scope: true }, "2026-11-11T01:00:00Z");
+    const partial = run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: false }, "2026-11-11T03:00:00Z");
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [full, partial] };
+    RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    pick("Multi-turn Dialogue");
+    expect(models()).toEqual(["same-vlm"]);
+    // 최고 점수를 범주마다 고르지 않고, 최근 실행(부분 실행) 하나의 값만 보인다
+    const cells = [...screen.getByText("same-vlm").closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
+    expect(cells).toEqual(["—", "—", "2.00", "—"]);
+    expect(screen.getByText("same-vlm").closest("td")!.textContent).toContain("부분 실행");
+  });
+
   test("changing tabs goes back to all", async () => {
     renderPage();
     await screen.findByText("nbpo");
