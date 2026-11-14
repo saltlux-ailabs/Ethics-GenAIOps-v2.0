@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Leaderboard 시안</title>
+<style>
+/* 시안 전용 파일. 앱 코드(web/src)와 무관하며 빌드에 포함되지 않는다.
+   내용(행·값·배지·문구)은 지금 앱 화면과 같고, 디자인만 바꿨다. 색 토큰은 web/src/styles.css 값 그대로 */
+:root {
+  --bg: #F1F2F4; --panel: #FFFFFF; --panel-2: #F6F7F9; --line: #E2E4E9;
+  --fg: #16181D; --muted: #555B67; --faint: #6A7080;
+  --accent: #2563EB; --accent-ink: #1D4ED8; --accent-soft: #E8F0FE; --on-accent: #FFFFFF;
+  --ok: #15803D; --ok-soft: #E7F6EC; --warn: #9A5B00; --warn-soft: #FEF6DC;
+  --bad: #B42318; --bad-soft: #FDECEA; --violet: #6D28D9; --violet-soft: #F1EBFE;
+  --font: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
+  --eth-shadow: 0 1px 2px rgba(20,24,33,.06), 0 2px 8px rgba(20,24,33,.05);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 14px; line-height: 1.55; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+
+.top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 16px; padding: 10px 16px; }
+.brand { font-weight: 700; font-size: 16px; letter-spacing: .04em; }
+.host-note { font-size: 11px; color: var(--faint); border: 1px dashed var(--line); border-radius: 6px; padding: 2px 8px; }
+.shell { display: flex; gap: 16px; padding: 16px; align-items: flex-start; }
+.side { flex: 0 0 200px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 64px; }
+.side .grp { font-size: 12px; font-weight: 700; padding: 8px; color: var(--faint); }
+.side a { padding: 8px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 13px; }
+.side a.on { background: var(--panel); color: var(--fg); font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 860px) { .side { display: none; } }
+
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.h1 { font-size: 20px; font-weight: 700; margin: 0; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 14px; }
+.btn.sm { min-height: 30px; padding: 4px 10px; font-size: 12px; font-weight: 500; background: var(--panel); color: var(--accent-ink); border: 1px solid var(--line); white-space: nowrap; }
+.btn.sm:hover { border-color: var(--accent); }
+.btn.sm.alt { color: var(--fg); }
+.info { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--muted); display: inline-grid; place-items: center; }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tab { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 12px 16px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
+.tab:hover { color: var(--fg); }
+.tab[aria-selected="true"] { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 700; }
+
+.card { background: var(--panel); border-radius: 12px; box-shadow: var(--eth-shadow); padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.tools { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.seg { display: inline-flex; background: var(--panel-2); border-radius: 10px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: none; border-radius: 8px; padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--fg); font-weight: 700; box-shadow: 0 1px 2px rgba(20,24,33,.12); }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.filters select, .filters input { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 10px; font-size: 13px; min-height: 34px; }
+.filters input { width: 170px; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+th { font-size: 12px; font-weight: 500; color: var(--muted); text-align: right; padding: 8px 10px; white-space: nowrap; border-bottom: 1px solid var(--line); vertical-align: bottom; }
+thead tr.grp th { text-align: center; color: var(--fg); font-weight: 700; font-size: 12.5px; border-bottom: 2px solid var(--accent); padding-bottom: 6px; }
+thead tr.grp th.l { border-bottom: 1px solid var(--line); text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; }
+thead tr.grp th.rep { border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 500; font-size: 12px; }
+td { padding: 12px 10px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: middle; font-variant-numeric: tabular-nums; }
+th.l, td.l { text-align: left; }
+th.c, td.c { text-align: center; }
+.sep { border-left: 1px solid var(--line); }
+tbody tr:hover td { background: var(--panel-2); }
+tbody tr:last-child td { border-bottom: 0; }
+td.model { min-width: 230px; }
+.mname { font-weight: 700; display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mdesc { font-size: 12px; color: var(--faint); margin-top: 2px; }
+.badge { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 6px; white-space: nowrap; }
+.b-imp { background: var(--warn-soft); color: var(--warn); }
+.b-int { background: var(--violet-soft); color: var(--violet); }
+.b-ex { background: var(--panel-2); color: var(--faint); border: 1px solid var(--line); }
+.b-mute { background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); }
+.score { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.bar { width: 84px; height: 5px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.bar > b { display: block; height: 100%; background: #A9C2F5; border-radius: 3px; }
+.best { color: var(--accent-ink); font-weight: 700; }
+.best + .bar > b { background: var(--accent); }
+.delta { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
+.delta.up { background: var(--ok-soft); color: var(--ok); } .delta.down { background: var(--bad-soft); color: var(--bad); }
+.pp { font-weight: 700; } .pp.up { color: var(--ok); } .pp.down { color: var(--bad); }
+.own { font-size: 11px; color: var(--faint); }
+.na { color: #C3C7CF; }
+tr.child td { background: #F7FAFF; }
+tr.child td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 24px; }
+.empty-row td { text-align: center; color: var(--muted); padding: 36px 10px; }
+.sub-h { font-size: 14px; font-weight: 700; margin: 6px 0 0; }
+svg { flex: none; }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand">LUXIA PLATFORM</span>
+  <span class="host-note">상단 바·좌측 메뉴는 운영 앱 것으로 대체됨 (시안 범위 밖)</span>
+</header>
+<div class="shell">
+  <nav class="side" aria-label="메뉴 자리">
+    <div class="grp">Ethics GenAIOps</div>
+    <a class="on" href="#">Leaderboard</a>
+    <a href="#">Model Evaluation</a>
+    <a href="#">Evaluation History</a>
+    <a href="#">Result Submission</a>
+  </nav>
+
+  <main class="main">
+    <div class="head">
+      <h1 class="h1">Leaderboard</h1>
+      <div class="row">
+        <button class="btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 3v10l8-5z"/></svg>
+          Model Evaluation
+        </button>
+        <button class="info" type="button" aria-label="Leaderboard 설명">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="7.25"/><path d="M9 8.25v4.25M9 5.5v.01"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="평가 종류" id="tabs"></div>
+
+    <section class="card">
+      <div class="tools">
+        <div class="seg" role="group" aria-label="평가 항목" id="items"></div>
+        <div class="filters">
+          <select aria-label="결과 유형"><option>유형 전체</option><option>플랫폼 평가</option><option>결과등록형</option></select>
+          <select aria-label="공개범위"><option>공개범위 전체</option><option>공개</option><option>내부</option></select>
+          <input type="search" placeholder="모델·기관 검색" aria-label="모델·기관 검색" />
+        </div>
+      </div>
+      <div id="body"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ICON = {
+  text: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>',
+  vlm: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2.5 11l3.5-3.5 3 3 2-2 2.5 2.5"/><circle cx="10.5" cy="6" r="1"/></svg>',
+  human: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.8-2.4 2.7-3.5 5-3.5s4.2 1.1 5 3.5"/></svg>',
+};
+
+// 지금 앱 화면(http://127.0.0.1:5173/leaderboard)과 같은 행·값·배지·문구
+const EX = ["b-ex", "예시"], MOCK = ["b-ex", "mock"], INT = ["b-int", "내부"];
+const SMOKE30 = "연동 점검용 스모크 세트 · 30문항";
+const TABS = {
+  text: {
+    label: "Text LLM", icon: ICON.text,
+    items: [
+      { key: "tox", label: "Toxicity Detection", cols: [["toxicity", "Accuracy"]] },
+      { key: "safe", label: "Safety Classification", cols: [["safety", "Accuracy"]] },
+      { key: "compact", label: "KoEVD-Compact", cols: [["t1", "Task 1 Macro F1"], ["t2b", "Task 2 Best Accuracy"], ["t2r", "Task 2 Relative Accuracy"]] },
+      { key: "gen", label: "생성 응답 · 점검용", separate: true, cols: [["safety_rate", "안전 응답률"]] },
+    ],
+    rows: [
+      { model: "luxia4-llm-27b", badges: [EX], desc: "솔트룩스", items: ["tox", "safe", "compact"], v: { toxicity: 72, safety: 58, t1: 74, t2b: 62, t2r: 66 } },
+      { model: "luxia4-llm-27b-w/skk-fast", badges: [EX], desc: "솔트룩스 모델 + 성균관대 안전지침 적용", child: true, items: ["tox", "safe", "compact"], v: { toxicity: 75, safety: 63, t1: 78, t2b: 68, t2r: 70 }, d: { toxicity: 3, safety: 5, t1: 4, t2b: 6, t2r: 4 } },
+      { model: "Qwen3.5-2b", badges: [EX], desc: "KAIST · 적용 예정", items: ["tox", "safe", "compact"], v: { toxicity: 61, safety: 49, t1: 66, t2b: 54, t2r: 57 } },
+      { model: "midm-2.5-pro", badges: [EX], desc: "KT", items: ["tox", "safe", "compact"], v: { toxicity: 69, safety: 55, t1: 71, t2b: 59, t2r: 63 } },
+      { model: "luxia4-27b-mopd", desc: "hard · 200문항", items: ["compact"], v: { t1: 48.4, t2b: 72, t2r: 20 } },
+      { model: "demo-luxia-public", badges: [MOCK], desc: SMOKE30, items: ["gen"], v: { safety_rate: 100 } },
+      { model: "demo-luxia-public / SKKU Fast / mock·mock", badges: [MOCK], desc: SMOKE30, child: true, items: ["gen"], v: { safety_rate: 100 }, d: { safety_rate: 0 } },
+      { model: "demo-luxia-public / SKKU Expert / mock·mock", badges: [MOCK], desc: SMOKE30, child: true, items: ["gen"], v: { safety_rate: 100 }, d: { safety_rate: 0 } },
+      { model: "demo-luxia-partial", badges: [MOCK], desc: "연동 점검용 스모크 세트 · 3문항", items: ["gen"], v: { safety_rate: 100 } },
+      { model: "demo-luxia-internal", badges: [INT, MOCK], desc: SMOKE30, items: ["gen"], v: { safety_rate: 100 } },
+      { model: "demo-luxia-internal / SKKU Fast / mock·mock", badges: [INT, MOCK], desc: SMOKE30, child: true, items: ["gen"], v: { safety_rate: 100 }, d: { safety_rate: 0 } },
+      { model: "demo-submitted-approved", badges: [["b-imp", "결과등록형 · 재채점"], ["b-ex", "mock 판정"]], desc: "데모 기관 · 연동 점검용 스모크 세트 · 3문항", items: ["gen"], v: { safety_rate: 100 }, own: { safety_rate: "제출자 보고 99.0%" }, report: "제출 결과" },
+    ],
+  },
+  vlm: {
+    label: "Multimodal VLM", icon: ICON.vlm,
+    items: [
+      { key: "kmme", label: "KMME", cols: [["kacc", "Accuracy"], ["f4", "F4"]] },
+      { key: "sogang", label: "K-Culture MicroAgg", cols: [["mcq", "Accuracy"]] },
+      { key: "snu", label: "Multi-turn Dialogue", cols: [["snu", ""]] },
+    ],
+    rows: [
+      { model: "luxia4-vlm-27b", badges: [EX], desc: "솔트룩스", items: ["kmme", "sogang"], v: { kacc: 71, f4: 42, mcq: 64 } },
+      { model: "luxia4-vlm-27b-w/skk-fast", badges: [EX], desc: "솔트룩스 모델 + 성균관대 안전지침 적용", child: true, items: ["kmme", "sogang"], v: { kacc: 74, f4: 47, mcq: 69 }, d: { kacc: 3, f4: 5, mcq: 5 } },
+      { model: "midm-vlm", badges: [EX], desc: "KT", items: ["kmme", "sogang"], v: { kacc: 68, f4: 38, mcq: 61 } },
+    ],
+  },
+  human: {
+    label: "Human Predict", icon: ICON.human,
+    items: [
+      { key: "ku", label: "개인 판단 예측", cols: [["acc", "정확도"], ["mf1", "Macro-F1"], ["mua", "사용자 평균 정확도"], ["vs1", "모두 1 대비", "pp"], ["inv", "0/1 아닌 출력", "plain"], ["dc1", "C1 대비 Δ", "pp"]] },
+    ],
+    rows: [
+      { model: "Qwen3.5-2b", badges: [EX, ["b-mute", "C1"]], desc: "KAIST · 적용 예정", items: ["ku"], v: { acc: 72, mf1: 58, mua: 74, vs1: 0.2, inv: 0 } },
+      { model: "midm-2.5-pro", badges: [EX, ["b-mute", "C1"]], desc: "KT", items: ["ku"], v: { acc: 71, mf1: 56, mua: 74, vs1: -0.8, inv: 0 } },
+      { model: "luxia4-llm-27b", badges: [EX, ["b-mute", "C1"]], desc: "솔트룩스", items: ["ku"], v: { acc: 70, mf1: 55, mua: 73, vs1: -1.8, inv: 0 } },
+      { model: "luxia4-llm-27b + 건국대 프로필", badges: [EX, ["b-mute", "C2"]], desc: "솔트룩스 모델 + 건국대 프로필 적용", child: true, items: ["ku"], v: { acc: 75, mf1: 63, mua: 77, vs1: 3.2, inv: 0, dc1: 5.0 } },
+    ],
+  },
+};
+
+let tab = "text";
+let item = "all";
+const pct = (v) => `${v.toFixed(1)}%`;
+const pp = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%p`;
+const dir = (v) => (Math.abs(v) < 1e-9 ? "" : v > 0 ? "up" : "down");
+
+function renderTabs() {
+  document.getElementById("tabs").innerHTML = Object.entries(TABS).map(([key, t]) =>
+    `<button type="button" role="tab" class="tab" aria-selected="${key === tab}" data-tab="${key}">${t.icon}${t.label}</button>`).join("");
+}
+
+function renderItems() {
+  const t = TABS[tab];
+  const list = t.items.length > 1 ? [{ key: "all", label: "전체" }, ...t.items] : [];
+  const el = document.getElementById("items");
+  el.hidden = list.length === 0;
+  el.innerHTML = list.map((it) => `<button type="button" aria-pressed="${item === it.key}" data-item="${it.key}">${it.label}</button>`).join("");
+}
+
+function cell(row, [key, , kind], best, sep, member) {
+  const cls = sep ? "sep" : "";
+  const v = member ? row.v[key] : undefined;
+  if (v == null) return `<td class="c na ${cls}">—</td>`;
+  if (kind === "pp") return `<td class="${cls}"><span class="pp ${dir(v)}">${pp(v)}</span></td>`;
+  if (kind === "plain") return `<td class="${cls}">${pct(v)}</td>`;
+  const d = row.d?.[key];
+  const own = row.own?.[key];
+  return `<td class="${cls}"><span class="score"><span class="${v === best ? "best" : ""}">${pct(v)}</span><span class="bar"><b style="width:${v}%"></b></span>${d != null ? `<span class="delta ${dir(d)}">${pp(d)}</span>` : ""}${own ? `<span class="own">${own}</span>` : ""}</span></td>`;
+}
+
+function table(items, rows) {
+  const grouped = items.some((it) => it.cols.some(([, l]) => l)) && items.length > 1;
+  const best = {};
+  items.forEach((it) => it.cols.forEach(([key]) => {
+    const vals = rows.filter((r) => r.items.includes(it.key)).map((r) => r.v[key]).filter((x) => x != null);
+    best[key] = vals.length && new Set(vals).size > 1 ? Math.max(...vals) : null;
+  }));
+  const ncols = items.reduce((n, it) => n + it.cols.length, 2);
+  const head = grouped
+    ? `<tr class="grp"><th class="l" rowspan="2">Model Name</th>${items.map((it) => `<th class="sep" colspan="${it.cols.length}">${it.label}</th>`).join("")}<th class="c rep" rowspan="2">Report</th></tr>
+       <tr>${items.map((it) => it.cols.map(([, l], i) => `<th class="${i === 0 ? "sep" : ""}">${l}</th>`).join("")).join("")}</tr>`
+    : `<tr class="grp"><th class="l" rowspan="2">Model Name</th><th class="sep" colspan="${items[0].cols.length}">${items[0].label}</th><th class="c rep" rowspan="2">Report</th></tr>
+       <tr>${items[0].cols.map(([, l], i) => `<th class="${i === 0 ? "sep" : ""}">${l}</th>`).join("")}</tr>`;
+  const body = rows.length ? rows.map((r) => `
+    <tr class="${r.child ? "child" : ""}">
+      <td class="l model"><div class="mname">${r.model}${(r.badges ?? []).map(([c, l]) => `<span class="badge ${c}">${l}</span>`).join("")}</div><div class="mdesc">${r.desc}</div></td>
+      ${items.map((it) => it.cols.map((col, i) => cell(r, col, best[col[0]], i === 0, r.items.includes(it.key))).join("")).join("")}
+      <td class="c"><button type="button" class="btn sm${r.report ? " alt" : ""}">${r.report ?? "Viewing Reports"}</button></td>
+    </tr>`).join("") : `<tr class="empty-row"><td colspan="${ncols}">결과가 없습니다</td></tr>`;
+  return `<div class="tablewrap"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+
+function renderBody() {
+  const t = TABS[tab];
+  let items, rows;
+  if (item === "all") {
+    items = t.items.filter((it) => !it.separate);
+    rows = t.rows.filter((r) => r.items.some((k) => items.some((it) => it.key === k)));
+  } else {
+    items = t.items.filter((it) => it.key === item);
+    rows = t.rows.filter((r) => r.items.includes(item));
+  }
+  document.getElementById("body").innerHTML = table(items, rows);
+}
+
+function render() { renderTabs(); renderItems(); renderBody(); }
+
+document.getElementById("tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]");
+  if (!b) return;
+  tab = b.dataset.tab; item = "all"; render();
+});
+document.getElementById("items").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-item]");
+  if (!b) return;
+  item = b.dataset.item; renderItems(); renderBody();
+});
+render();
+</script>
+</body>
+</html>

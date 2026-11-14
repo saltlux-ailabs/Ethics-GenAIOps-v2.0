@@ -1,4 +1,4 @@
-// ETH-07 Result Submission. 결과 JSON 제출 → 서버 검증 결과 표시 → 승인·반려 → 리더보드 결과등록형 행. 설명은 i 버튼 모달에 둔다
+// ETH-07 Result Submission. 결과 JSON 제출 → 서버 검증 결과 표시 → 승인·반려 → Leaderboard 결과등록형 행. 설명은 i 버튼 모달에 둔다
 import { Fragment, useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { usePushResult, useResults, useReviewResult, useSubmitResult, useValidateResult } from "../api/hooks.ts";
@@ -179,14 +179,14 @@ function ReviewPanel({ record }: { record: SubmissionRecord }) {
       {record.state === "approved" && (
         <div className="col">
           {leaderboard.note && <p className="note">{leaderboard.note}</p>}
-          {leaderboard.push_error && <div className="alert" role="alert">외부 리더보드 전송 실패: {leaderboard.push_error}</div>}
+          {leaderboard.push_error && <div className="alert" role="alert">외부 Leaderboard 전송 실패: {leaderboard.push_error}</div>}
           {leaderboard.push_error && can("result:review") && (
             <button type="button" className="btn plain sm" style={{ alignSelf: "flex-start" }} disabled={push.isPending} onClick={() => push.mutate()}>
               {push.isPending ? "전송 중…" : "외부 전송 재시도"}
             </button>
           )}
           {push.error != null && <ErrorBox error={push.error} title="재전송하지 못했습니다" />}
-          {Boolean(leaderboard.row_ids?.length) && <Link to="/leaderboard" className="small">리더보드에서 보기</Link>}
+          {Boolean(leaderboard.row_ids?.length) && <Link to="/leaderboard" className="small">Leaderboard에서 보기</Link>}
         </div>
       )}
 
@@ -197,7 +197,7 @@ function ReviewPanel({ record }: { record: SubmissionRecord }) {
             <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           {submissionOf(record).submission_type !== "dataset_card" && (
-            <label className="row small"><input type="checkbox" checked={toRemote} onChange={(e) => setToRemote(e.target.checked)} /> 외부 리더보드로도 전송</label>
+            <label className="row small"><input type="checkbox" checked={toRemote} onChange={(e) => setToRemote(e.target.checked)} /> 외부 Leaderboard로도 전송</label>
           )}
           <div className="row">
             <button type="button" className="btn sm" disabled={review.isPending} onClick={() => review.mutate({ decision: "approve", note, push: toRemote })}>승인하기</button>
@@ -277,11 +277,11 @@ const SUBMISSION_INFO = (
   <>
     <section>
       <h3>결과 제출</h3>
-      <p>플랫폼에서 직접 실행하기 어려운 산출물의 평가 결과를 등록합니다. 검증과 승인을 거쳐 리더보드에 결과등록형으로 표시됩니다.</p>
+      <p>플랫폼에서 직접 실행하기 어려운 산출물의 평가 결과를 등록합니다. 검증과 승인을 거쳐 Leaderboard에 결과등록형으로 표시됩니다.</p>
       <dl className="kv">
         {SUBMISSION_TYPES.map(([key, title, desc]) => <Fragment key={key}><dt>{title}</dt><dd>{desc}</dd></Fragment>)}
       </dl>
-      <p>건국대 판단 예측 결과 제출은 아직 지원하지 않습니다. 건국대 평가셋은 평가 요청으로 플랫폼에서 실행합니다.</p>
+      <p>건국대 판단 예측 결과 제출은 아직 지원하지 않습니다. 건국대 평가셋은 Model Evaluation으로 플랫폼에서 실행합니다.</p>
     </section>
     <section>
       <h3>자동 검증</h3>
@@ -289,7 +289,7 @@ const SUBMISSION_INFO = (
     </section>
     <section>
       <h3>검토</h3>
-      <p>승인하면 리더보드에 반영됩니다. 승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다. 반려할 때는 검토 메모가 필수이고 제출자에게 보입니다. 외부 리더보드 전송은 서버 설정이 켜진 경우에만 됩니다.</p>
+      <p>승인하면 Leaderboard에 반영됩니다. 승인은 Leaderboard 게시 승인이며 WP1 전문가 검증이 아닙니다. 반려할 때는 검토 메모가 필수이고 제출자에게 보입니다. 외부 Leaderboard 전송은 서버 설정이 켜진 경우에만 됩니다.</p>
     </section>
     <section>
       <h3>제출 목록</h3>

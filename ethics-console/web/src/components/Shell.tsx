@@ -3,8 +3,8 @@ import { NavLink, Outlet } from "react-router";
 import { useSession } from "../auth/session.tsx";
 
 export const MENU = [
-  { to: "/leaderboard", label: "Leader Board" },
-  { to: "/request", label: "Evaluation Request" },
+  { to: "/leaderboard", label: "Leaderboard" },
+  { to: "/request", label: "Model Evaluation" },
   { to: "/history", label: "Evaluation History" },
   { to: "/submission", label: "Result Submission", isNew: true },
 ] as const;
