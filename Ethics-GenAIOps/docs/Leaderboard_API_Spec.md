@@ -239,7 +239,7 @@ GET /leaderboards/69396b61431b440027108b82
 #### Example
 
 ```
-GET /leaderboards/email?addr=jjlee@saltlux.com
+GET /leaderboards/email?addr=user@example.com
 ```
 
 ---
