@@ -58,6 +58,7 @@ def test_modules_and_benchmarks(client):
     assert benchmarks["toxicity"]["status"] == "available"
     assert benchmarks["sogang-mm"]["status"] == "pending"
     assert benchmarks["snu-multiturn-vlm"]["status"] == "pending"
+    assert benchmarks["ku-value-judgment"]["name"] == "Personalized Judgment"
     assert benchmarks["ethics-smoke"]["status"] == "available"
     assert benchmarks["ethics-smoke"]["expected_items"] == 30
     from api.ethics import registry
