@@ -8,6 +8,7 @@
   --ok: #15803D; --ok-soft: #E7F6EC; --warn: #9A5B00; --warn-soft: #FEF6DC;
   --bad: #B42318; --bad-soft: #FDECEA; --violet: #6D28D9; --violet-soft: #F1EBFE;
   --shadow: 0 8px 28px rgba(20, 24, 33, 0.14);
+  --chart-muted: #AEB4BF;
   --font: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
   --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
 }
@@ -18,6 +19,7 @@
     --accent: #5B8DEF; --accent-ink: #93B4F6; --accent-soft: #1C2A44; --on-accent: #0B1020;
     --new: #F59A62; --new-soft: #3A2416; --ok: #5BD68A; --ok-soft: #14301F; --warn: #F2C94C; --warn-soft: #362C0E;
     --bad: #F68B84; --bad-soft: #3B1A18; --violet: #BBA3FB; --violet-soft: #2A2140;
+    --chart-muted: #5A6070;
     --shadow: 0 8px 28px rgba(0, 0, 0, 0.5); color-scheme: dark;
   }
 }
@@ -27,6 +29,7 @@
   --accent: #5B8DEF; --accent-ink: #93B4F6; --accent-soft: #1C2A44; --on-accent: #0B1020;
   --new: #F59A62; --new-soft: #3A2416; --ok: #5BD68A; --ok-soft: #14301F; --warn: #F2C94C; --warn-soft: #362C0E;
   --bad: #F68B84; --bad-soft: #3B1A18; --violet: #BBA3FB; --violet-soft: #2A2140;
+  --chart-muted: #5A6070;
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.5); color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -345,3 +348,34 @@ th .small { white-space: normal; font-weight: 400; }
 .lb-delta.delta-down { background: var(--bad-soft); }
 .lb-table .lb-delta-text { font-weight: 400; }
 .lb-own { color: var(--faint); }
+
+/* 리더보드 점수 비교 차트(.chart-*). 고른 모델만 강조색, 나머지는 회색. 막대 굵기 12px·끝 4px 둥글게, 점은 표면색 테두리 */
+.chart-card { border-top: 1px solid var(--line); padding-top: 12px; }
+.chart-toggle { border: 0; background: none; padding: 0; cursor: pointer; font-weight: 700; font-size: 13px; color: var(--muted); }
+.chart-toggle::before { content: "▾ "; }
+.chart-toggle[aria-expanded="false"]::before { content: "▸ "; }
+.chart-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.chart-tools .chart-excluded { margin-left: auto; }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 24px; margin-top: 8px; }
+.chart-panel { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.chart-title { font-weight: 700; font-size: 12.5px; }
+.chart-section { display: flex; flex-direction: column; gap: 2px; }
+.chart-section-label { margin-top: 4px; }
+.chart-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.chart-row { display: grid; grid-template-columns: minmax(96px, 34%) 1fr 52px; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.chart-row:hover, .chart-row:focus-visible { background: var(--panel-2); }
+.chart-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.chart-row.selected .chart-name { color: var(--fg); font-weight: 700; }
+.chart-sel { color: var(--accent); }
+.chart-track { position: relative; height: 12px; border-radius: 0 4px 4px 0; background: var(--panel-2); }
+.chart-bar { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--chart-muted); }
+.chart-row.selected .chart-bar { background: var(--accent); }
+.chart-track-five { background: none; }
+.chart-track-five::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--line); }
+.chart-dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--chart-muted); box-shadow: 0 0 0 2px var(--panel); }
+.chart-row.selected .chart-dot { background: var(--accent); }
+.chart-value { text-align: right; font-size: 12.5px; color: var(--muted); }
+.chart-row.selected .chart-value { color: var(--fg); font-weight: 700; }
+.chart-axis { display: grid; grid-template-columns: minmax(96px, 34%) 1fr 52px; gap: 8px; padding: 0 4px; }
+.chart-ticks { display: flex; justify-content: space-between; }
+.chart-note { margin: 0; font-size: 12px; }

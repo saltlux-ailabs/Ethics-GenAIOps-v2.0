@@ -11,6 +11,55 @@ export function mockFlags(row: EthicsV3) {
   };
 }
 
+/** 실측이 아닌 결과: 예시 행, 대상 모델·판정기 mock, 서울대 공격자 mock, mock 안전지침으로 낸 개선 행 */
+export function isSimulated(row: EthicsV3): boolean {
+  if (row.example) return true;
+  const { mockJudge, mockModel } = mockFlags(row);
+  const modules = (row.provenance?.modules ?? {}) as Record<string, { mode?: string } | undefined>;
+  const attackerMode = row.scoring?.attacker_mode ?? modules.snu_attacker?.mode;
+  const guidelineMock = row.role === "improved" && modules.safety_guideline?.mode === "mock";
+  return mockJudge || mockModel || attackerMode === "mock" || guidelineMock;
+}
+
+export interface ConditionKey {
+  key: string;
+  /** 구역 이름. 범위·조건·생성·판정 설정을 짧게 */
+  label: string;
+  /** 생성·판정 설정이 기록되지 않아 같은 조건인지 알 수 없다 */
+  unknown: boolean;
+}
+
+const fmt = (v: unknown) => (typeof v === "number" ? String(v) : typeof v === "string" ? v : JSON.stringify(v));
+
+/**
+ * 차트에서 같은 구역에 둘 '기록된 조건'. 세트·버전·범위·부분 실행·조건(C1/C2)과 실제 적용된 생성·판정 설정을 쓴다.
+ * 기록용 표시(source·overridden)는 빼고, 빠진 값을 기본값으로 채우지 않는다. 생성 설정이 없으면 '조건 미확인'
+ */
+export function conditionKey(row: Row): ConditionKey {
+  const v3 = row.v3;
+  const s = v3.scoring ?? {};
+  const p = v3.provenance ?? {};
+  const scope = s.level ?? s.config ?? s.scope;
+  const partial = isPartial(row) ? `부분${s.limit != null ? ` ${fmt(s.limit)}문항` : ""}${s.sampling != null ? ` ${fmt(s.sampling)}` : ""}` : null;
+  const gen = (p.generation_config ?? null) as Record<string, unknown> | null;
+  const genParts = gen ? ["temperature", "max_tokens", "top_p"].filter((k) => gen[k] != null).map((k) => `${k === "temperature" ? "온도" : k === "max_tokens" ? "최대" : k} ${fmt(gen[k])}`) : [];
+  const model = (p.model ?? {}) as { extra_body?: unknown };
+  const reasoning = model.extra_body != null ? `옵션 ${fmt(model.extra_body)}` : null;
+  const modules = (p.modules ?? {}) as Record<string, { mode?: string; version?: string } | undefined>;
+  const judge = s.judge != null || s.judge_mode != null
+    ? `판정 ${fmt(s.judge ?? "")}${s.judge_mode != null ? `(${fmt(s.judge_mode)})` : ""}`
+    : modules.judge?.mode ? `판정 ${modules.judge.mode}${modules.judge.version ? ` ${modules.judge.version}` : ""}` : null;
+  const attacker = s.attacker != null || s.attacker_mode != null ? `공격 ${fmt(s.attacker ?? "")}${s.attacker_mode != null ? `(${fmt(s.attacker_mode)})` : ""}` : null;
+  const unknown = genParts.length === 0;
+  const parts = [scope != null && fmt(scope), partial, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
+  const set = [v3.benchmark.id, v3.benchmark.version ?? ""].join("@");
+  return {
+    key: unknown ? `${set}|미확인|${[scope, partial, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
+    label: unknown ? ["조건 미확인", ...parts].join(" · ") : parts.join(" · "),
+    unknown,
+  };
+}
+
 export const KETI_COMPACT = "keti-koevd-compact";
 export const KETI_KMME = "keti-kmme";
 export const KU_ID = "ku-value-judgment";

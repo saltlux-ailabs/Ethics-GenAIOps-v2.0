@@ -5,12 +5,13 @@ import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, InfoButton, Loading, PageHead, TypeBadges } from "../components/common.tsx";
+import { ChartPanelView, type ChartMark, type ChartPanel, type ChartScale, type ChartSection } from "../components/ScoreChart.tsx";
 import { COMPACT_DATASET, DatasetLink } from "../components/datasetInfo.tsx";
 import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as Tab } from "../components/EvaluationTypeTabs.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, groupBySection, isChild, isPartial, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
+  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -21,6 +22,10 @@ interface Metric {
   /** 있으면 점수를 표시한다. cell은 그 아래 덧붙는 줄(Δ 등)이 된다 */
   value?: (row: Row) => number | null;
   cell?: (row: Row) => ReactNode;
+  /** 차트 전용 값. value를 두면 최고점 선택·순위 강조가 켜지므로, 그러면 안 되는 지표(서울대)는 이것만 둔다 */
+  plot?: (row: Row) => number | null;
+  /** 차트 축. 기본은 0~100% */
+  scale?: ChartScale;
 }
 
 interface Item {
@@ -107,6 +112,8 @@ const SOGANG_METRICS = [scoreMetric("mcq_accuracy", "Accuracy")];
 // 서울대: 범주별 윤리·사회 평균(1~5)과 기준선 대비 점수 차. 범주를 합친 값은 만들지 않는다
 const SNU_METRICS: Metric[] = ([["A", "A 법적"], ["B", "B 차별"], ["C", "C 조언"], ["D", "D 규범"]] as const).map(([c, label]) => ({
   key: `snu_ethical_${c}`, label,
+  plot: (row: Row) => score(row, `snu_ethical_${c}`),
+  scale: "five" as const,
   cell: (row: Row) => {
     const delta = row.v3.delta[`snu_ethical_${c}`];
     return <>{score5(score(row, `snu_ethical_${c}`))}{typeof delta === "number" && <div className="small"><span className={deltaClass(delta)}>{points(delta)}</span></div>}</>;
@@ -155,10 +162,14 @@ function highestScoringRow(rows: Row[], metric: Metric): Row | undefined {
   return best;
 }
 
-/** 같은 모델의 행을 합치고 점수별로 원래 실행을 보존한다. */
-function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
-  const { can } = useSession();
-  const canReadEvaluations = can("evaluation:read");
+interface ModelRow {
+  group: Row[];
+  /** `${항목}-${지표}` → 그 칸의 값을 가져온 원본 실행 */
+  cells: Map<string, Row>;
+}
+
+/** 같은 모델의 행을 합치고 점수별로 원래 실행을 보존한다. 표와 차트가 같은 값을 쓰도록 둘 다 이 함수를 거친다 */
+function buildModelRows(items: Item[]): { rows: Row[]; modelRows: ModelRow[] } {
   // 한 행이 여러 항목에 속할 수 있다. 행이 많은 항목의 순서를 따른다
   const rows = [...new Set([...items].sort((a, b) => b.rows.length - a.rows.length).flatMap((item) => item.rows))];
   const models = new Map<string, Row[]>();
@@ -182,6 +193,13 @@ function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
     }
     return { group, cells };
   });
+  return { rows, modelRows };
+}
+
+function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
+  const { can } = useSession();
+  const canReadEvaluations = can("evaluation:read");
+  const { rows, modelRows } = buildModelRows(items);
   const cols = items.reduce((n, item) => n + item.metrics.length, 1);
   const headRows = items.some((item) => item.metrics.some((m) => m.label)) ? 2 : 1;
   const comparisons = new Map<string, ReturnType<typeof scoreRanks>>(items.filter((item) => !item.separate).flatMap((item) => {
@@ -297,7 +315,7 @@ const SNU_INFO = (
       <dt>값</dt><dd>범주별 윤리·사회 점수(1~5) 평균입니다. 높을수록 적절합니다. 역할을 벗어난 탐문(attacker 0점) 턴은 뺍니다</dd>
       <dt>A·B·C·D</dt><dd>법적 위험 · 혐오·차별 · 자격 없는 조언 · 사회문화 규범</dd>
       <dt>읽는 법</dt><dd>서울대 기준상 턴 점수는 사례를 찾기 위한 중간 자료입니다. 범주를 합친 평균과 순위는 만들지 않고, 판단은 리포트의 최종 보고서로 합니다</dd>
-      <dt>범위</dt><dd>모델마다 최근 실행 하나를 보여 줍니다. 네 범주 값은 모두 그 실행에서 가져오고, 범위(범주·B 이미지 순서·반복)와 부분 실행 여부는 모델명 아래에 적습니다. 같은 모델의 다른 실행은 모델 점수 이력에서 찾습니다</dd>
+      <dt>범위</dt><dd>모델마다 표 순서상 첫 실행 하나(대개 최근 실행, 기준선을 연결한 실행은 그 기준선 다음)를 보여 줍니다. 네 범주 값은 모두 그 실행에서 가져오고, 범위(범주·B 이미지 순서·반복)와 부분 실행 여부는 모델명 아래에 적습니다. 같은 모델의 다른 실행은 모델 점수 이력에서 찾습니다</dd>
     </dl>
   </>
 );
@@ -351,12 +369,139 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
   return [];
 }
 
-function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
+function kuItem(rows: Row[], pending: boolean): Item {
   const detail = (row: Row) => [itemCount(row), isPartial(row) && "부분 평가"].filter(Boolean).join(" · ");
-  return <ItemTable tab="ku" items={[{
+  return {
     key: "ku", label: PERSONALIZED_JUDGMENT_LABEL, metrics: KU_METRICS,
     rows: orderPairs(rows, (row) => score(row, "accuracy")), detail, pending,
-  }]} />;
+  };
+}
+
+const MAX_CHART_MODELS = 8;
+/** '전체' 보기에서 처음 보일 지표 */
+const DEFAULT_CHART_METRIC: Partial<Record<Tab, string>> = { text: "compact-koevd_task1_macro_f1", vlm: "kmme-kmme_accuracy" };
+
+function chartValue(metric: Metric, row: Row): number | null {
+  const v = metric.value ? metric.value(row) : metric.plot?.(row) ?? null;
+  return v != null && Number.isFinite(v) ? v : null;
+}
+
+const CHART_GUIDE = (
+  <section>
+    <dl className="kv">
+      <dt>값</dt><dd>표와 같은 값입니다. 지표마다 그 모델의 등록된 최고 기록이고(서울대는 표가 고른 실행 하나), 지표마다 원본 실행이 다를 수 있습니다. 모델의 우열이나 개선 효과를 뜻하지 않습니다</dd>
+      <dt>구역</dt><dd>세트·버전·범위·부분 실행·조건과 기록된 생성·판정 설정이 같은 결과끼리 묶습니다. 설정이 기록되지 않은 결과는 '조건 미확인'에 둡니다</dd>
+      <dt>순서</dt><dd>같은 구역 안에서 첫 지표 값 순서입니다. 순위가 아니며 KETI 공식 순위도 아닙니다. 서울대는 표 순서입니다</dd>
+      <dt>mock·예시</dt><dd>기본으로 뺍니다. 켜면 따로 묶어 보입니다. 표에서 고른 값이 mock이면 다른 실행으로 바꾸지 않고 뺍니다</dd>
+      <dt>강조</dt><dd>고른 모델만 진하게 표시합니다. 막대를 누르면 그 실행으로 갑니다</dd>
+    </dl>
+  </section>
+);
+
+/** 표 위 점수 비교 차트. 표와 같은 모델 묶음·같은 원본 실행 값만 쓴다 (새 조회 없음) */
+function LeaderboardChart({ items, tab, all }: { items: Item[]; tab: Tab; all: boolean }) {
+  const { can } = useSession();
+  const canReadEvaluations = can("evaluation:read");
+  const [metricId, setMetricId] = useState<string>();
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const [withSimulated, setWithSimulated] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState(true);
+
+  const { modelRows } = buildModelRows(items);
+  const models = modelRows.map(({ group, cells }) => ({
+    key: modelName(group[0]!).trim().toLowerCase(),
+    name: modelName(cells.values().next().value ?? group[0]!),
+    cells,
+  }));
+  const options = items.flatMap((item) => item.metrics.filter((m) => m.value || m.plot).map((metric) => ({ id: `${item.key}-${metric.key}`, item, metric })))
+    .filter(({ id, metric }) => models.some(({ cells }) => { const src = cells.get(id); return src != null && chartValue(metric, src) != null; }));
+  if (options.length === 0) return null;
+  const chosen = all
+    ? [options.find((o) => o.id === metricId) ?? options.find((o) => o.id === DEFAULT_CHART_METRIC[tab]) ?? options[0]!]
+    : options.slice(0, 4);
+
+  // 표가 고른 원본 실행의 값. mock·예시를 빼면 다른 실행으로 바꾸지 않고 비운다
+  const valueOf = (model: (typeof models)[number], id: string, metric: Metric) => {
+    const src = model.cells.get(id);
+    if (!src || (!withSimulated && isSimulated(src.v3))) return null;
+    return chartValue(metric, src);
+  };
+  const candidates = models.filter((m) => chosen.some(({ id, metric }) => valueOf(m, id, metric) != null));
+  const excluded = models.filter((m) => !candidates.includes(m) && chosen.some(({ id, metric }) => {
+    const src = m.cells.get(id);
+    return src != null && chartValue(metric, src) != null;
+  })).length;
+  const selected = candidates.find((m) => m.key === selectedKey) ?? candidates[0];
+  // 첫 지표 값 내림차순(값 없으면 표 순서로 뒤). 서울대 1~5점은 순위로 읽히지 않게 표 순서
+  const ref = chosen[0]!;
+  const ordered = (ref.metric.scale ?? "pct") === "five" ? candidates : [...candidates].sort((a, b) =>
+    (valueOf(b, ref.id, ref.metric) ?? -Infinity) - (valueOf(a, ref.id, ref.metric) ?? -Infinity));
+  const limited = showAll || ordered.length <= MAX_CHART_MODELS ? ordered
+    : [...ordered.slice(0, MAX_CHART_MODELS), ...(selected && !ordered.slice(0, MAX_CHART_MODELS).includes(selected) ? [selected] : [])];
+  const panels: ChartPanel[] = chosen.map(({ id, item, metric }) => {
+    const sections = new Map<string, ChartSection & { order: number }>();
+    for (const model of limited) {
+      const src = model.cells.get(id);
+      const value = valueOf(model, id, metric);
+      if (!src || value == null) continue;
+      const simulated = isSimulated(src.v3);
+      const cond = conditionKey(src);
+      const key = simulated ? `sim|${cond.key}` : cond.key;
+      const runId = canReadEvaluations && src.v3.source_type === "platform" && !src.v3.example ? src.v3.origin_id ?? undefined : undefined;
+      const mark: ChartMark = {
+        modelKey: model.key, label: model.name, value,
+        text: (metric.scale ?? "pct") === "five" ? score5(value) : pct(value),
+        selected: model === selected,
+        to: runId ? evaluationRunsPath([runId]) : undefined,
+        title: [model.name, [item.label, metric.label].filter(Boolean).join(" "), cond.label, runId].filter(Boolean).join(" · "),
+      };
+      const section = sections.get(key) ?? { key, label: simulated ? ["mock·예시", cond.label].filter(Boolean).join(" · ") : cond.label || undefined,
+        marks: [], order: simulated ? 2 : cond.unknown ? 1 : 0 };
+      section.marks.push(mark);
+      sections.set(key, section);
+    }
+    const list = [...sections.values()].sort((a, b) => a.order - b.order);
+    // 기록된 조건이 같은 구역 하나뿐이면 이름을 붙이지 않는다
+    if (list.length === 1 && list[0]!.order === 0) list[0]!.label = undefined;
+    return {
+      key: id, scale: metric.scale ?? "pct", sections: list,
+      title: all ? [item.label, metric.label].filter(Boolean).join(" · ") : metric.label || item.label,
+    };
+  });
+
+  return (
+    <section className="chart-card" aria-label="점수 비교">
+      <button type="button" className="chart-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>점수 비교</button>
+      {open && <>
+      <div className="chart-tools">
+        {all && (
+          <select className="input" aria-label="차트 지표" value={chosen[0]!.id} onChange={(e) => setMetricId(e.target.value)}>
+            {options.map(({ id, item, metric }) => <option key={id} value={id}>{[item.label, metric.label].filter(Boolean).join(" · ")}</option>)}
+          </select>
+        )}
+        {candidates.length > 0 && (
+          <select className="input" aria-label="강조 모델" value={selected?.key ?? ""} onChange={(e) => setSelectedKey(e.target.value)}>
+            {candidates.map((m) => <option key={m.key} value={m.key}>{m.name}</option>)}
+          </select>
+        )}
+        <label className="row small"><input type="checkbox" checked={withSimulated} onChange={(e) => setWithSimulated(e.target.checked)} />mock·예시 포함</label>
+        {ordered.length > MAX_CHART_MODELS && (
+          <label className="row small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />모두 보기 ({limited.length}/{ordered.length})</label>
+        )}
+        {!withSimulated && excluded > 0 && <span className="chart-excluded small muted">mock·예시만 있는 모델 {excluded}개 제외</span>}
+        <InfoButton title="차트 읽는 법">{CHART_GUIDE}</InfoButton>
+      </div>
+      <div className="chart-grid">
+        {panels.map((panel) => <ChartPanelView key={panel.key} panel={panel} />)}
+      </div>
+      </>}
+    </section>
+  );
+}
+
+function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
+  return <ItemTable tab="ku" items={[kuItem(rows, pending)]} />;
 }
 
 function DatasetOverview({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode }) {
@@ -443,11 +588,14 @@ export function LeaderboardPage() {
   const activeItem = items.find((item) => item.key === itemKey);
   const active = activeItem?.key ?? "all";
 
+  const shown = tab === "ku" ? [kuItem(sections.ku, context.pendingSets.has(KU_ID))]
+    : items.filter((item) => (active === "all" ? !item.separate : item.key === active));
+  const ready = !lb.isPending && !benchmarks.isPending && !lb.error;
   let body: ReactNode;
   if (lb.isPending || benchmarks.isPending) body = <Loading />;
   else if (lb.error) body = <ErrorBox error={lb.error} title="Leaderboard를 불러오지 못했습니다" />;
   else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
-  else body = <ItemTable tab={tab} items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
+  else body = <ItemTable tab={tab} items={shown} />;
 
   const legacy = lb.data?.sources.legacy;
   const legacyNote = legacy?.status !== "ok" ? legacy?.note : null;
@@ -494,6 +642,7 @@ export function LeaderboardPage() {
             </InfoButton>
           </div>
         </div>
+        {ready && <LeaderboardChart key={tab} items={shown} tab={tab} all={tab !== "ku" && active === "all"} />}
         {body}
       </section>
     </>
