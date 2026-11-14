@@ -11,7 +11,13 @@ const SCORE_KEYS = [
   "toxicity_accuracy", "safety_accuracy", "safety_rate", "koevd_task1_macro_f1",
   "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy", "kmme_accuracy", "kmme_f4",
   "mcq_accuracy", "accuracy", "macro_f1", "mean_user_accuracy", "invalid_rate",
+  "snu_ethical_A", "snu_ethical_B", "snu_ethical_C", "snu_ethical_D",
 ];
+
+// 서울대 범주 열은 리더보드와 같은 짧은 이름으로 쓰고, 전체 이름은 마우스를 올리면 보인다
+const SHORT_LABELS: Record<string, string> = {
+  snu_ethical_A: "A 법적", snu_ethical_B: "B 차별", snu_ethical_C: "C 조언", snu_ethical_D: "D 규범",
+};
 
 function evaluatedAt(row: Row) {
   const completed = row.v3.provenance?.completed_at;
@@ -104,7 +110,8 @@ export function ModelScoreHistoryPage() {
                   <th scope="col" rowSpan={hasMetricHeaders ? 2 : 1}>Report</th>
                 </tr>
                 {hasMetricHeaders && <tr>{groups.flatMap(({ id, keys }) => keys.map((key, index) => (
-                  <th key={`${id}-${key}`} scope="col" className={index === 0 ? "lb-sep" : undefined}>{metricLabel(key)}</th>
+                  <th key={`${id}-${key}`} scope="col" className={index === 0 ? "lb-sep" : undefined}
+                    title={SHORT_LABELS[key] && metricLabel(key)}>{SHORT_LABELS[key] ?? metricLabel(key)}</th>
                 )))}</tr>}
               </thead>
               <tbody>{visible.map((row) => {

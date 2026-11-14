@@ -460,6 +460,34 @@ describe("LeaderboardPage", () => {
     expect(screen.getByText("same-vlm").closest("td")!.textContent).toContain("부분 실행");
   });
 
+  test("model score history lists each SNU run with its four category scores", async () => {
+    const run = (id: string, scores: object, scoring: object, registered_at: string) => ({ row_id: id, metadata: { model: "same-vlm" },
+      ethics_v3: { origin_id: `ev-${id}`, pair_id: `p-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+                   benchmark: { id: "snu-multiturn-vlm", version: "files-s" }, scores, delta: {}, provenance: { model: { url: "http://m" } }, scoring, registered_at } });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
+      run("f1", { snu_ethical_A: 3.5, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.9, n_evaluated: 228 },
+        { scope: "A·B·C·D / B AB+BA×3", config: "A·B·C·D / B AB+BA×3", full_scope: true }, "2026-11-11T01:00:00Z"),
+      run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: false }, "2026-11-11T03:00:00Z"),
+    ] };
+    RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    fireEvent.click(await screen.findByRole("link", { name: "same-vlm" }));
+    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(screen.getByRole<HTMLTableCellElement>("columnheader", { name: "Multi-turn Dialogue" }).colSpan).toBe(4);
+    for (const name of ["A 법적", "B 차별", "C 조언", "D 규범"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "A 법적" }).getAttribute("title")).toBe("A 법적 위험 · 윤리·사회");
+    // 최근 실행이 위, 점수마다 그 실행으로 가는 링크. 부분 실행은 돌리지 않은 범주를 비운다
+    const rows = [...document.querySelectorAll("tbody tr")];
+    expect(rows.map((tr) => [...tr.querySelectorAll("td.num")].map((td) => td.textContent))).toEqual([
+      ["—", "—", "2.00", "—"],
+      ["3.50", "4.00", "4.25", "3.90"],
+    ]);
+    expect(rows[0]!.textContent).toContain("부분 평가");
+    expect(screen.getByRole("link", { name: "3.50" }).getAttribute("href")).toBe("/history/runs?run=ev-f1");
+    expect(screen.getByRole("link", { name: "2.00" }).getAttribute("href")).toBe("/history/runs?run=ev-f2");
+  });
+
   test("changing tabs goes back to all", async () => {
     renderPage();
     await screen.findByText("nbpo");
