@@ -429,8 +429,8 @@ describe("LeaderboardPage", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     pick("Multi-turn Dialogue");
-    // 범위별로 묶고, 기준선 연결 행은 기준선 아래 (점수로 정렬하지 않음)
-    expect(models()).toEqual(["before", "after", "partial"]);
+    // 최근 순, 기준선 연결 행은 기준선 아래 (점수로 정렬하지 않음)
+    expect(models()).toEqual(["partial", "before", "after"]);
     const cells = (name: string) => [...screen.getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells("before")).toEqual(["3.50", "4.00", "4.25", "3.90"]);
     expect(cells("after")).toEqual(["3.75+0.25", "4.00", "4.25", "3.60-0.30"]);
