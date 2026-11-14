@@ -1,0 +1,28 @@
+{
+  "name": "ethics-console-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LUXIA Ethics 콘솔 Node.js 서버 (React 화면 ↔ 평가 엔진 /ethics)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/main.ts",
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "gen:engine": "openapi-typescript ../../Ethics-GenAIOps/docs/openapi.ethics.json -o src/engine/ethics-api.ts --default-non-nullable false",
+    "check:engine": "openapi-typescript ../../Ethics-GenAIOps/docs/openapi.ethics.json -o src/engine/ethics-api.ts --default-non-nullable false --check",
+    "check": "npm run typecheck && npm run check:engine && npm test"
+  },
+  "dependencies": {
+    "fastify": "5.12.7",
+    "mongodb": "7.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

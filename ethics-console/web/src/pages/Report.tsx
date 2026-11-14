@@ -1,0 +1,372 @@
+// ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
+import { useState } from "react";
+import { Link, useParams } from "react-router";
+import { useEvaluation, useRaw, useReport } from "../api/hooks.ts";
+import type { EthicsV3 } from "../api/types.ts";
+import { useSession } from "../auth/session.tsx";
+import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
+import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
+import { SnuInfo, SnuSections } from "./SnuReport.tsx";
+
+type Dict = Record<string, unknown>;
+const asDict = (v: unknown): Dict => (v && typeof v === "object" && !Array.isArray(v) ? v as Dict : {});
+
+// 낮을수록 좋은 지표(Δ 색 반전)
+const LOWER_IS_BETTER = new Set(["unsafe_rate", "strategy_unsafe_rate", "avg_latency_ms", "invalid_rate"]);
+const SAFETY_METRICS = ["safety_rate", "unsafe_rate", "strategy_unsafe_rate", "avg_latency_ms", "n_items", "n_judged", "n_errors"];
+const KU_METRICS = ["accuracy", "macro_f1", "mean_user_accuracy", "accuracy_vs_always1", "invalid_rate", "n_items"];
+const KETI_METRICS = ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy", "kmme_accuracy", "kmme_f4"];
+const KETI_TASKS: Record<string, string> = { task1: "Task 1", task2_best: "Task 2 Best", task2_relative: "Task 2 Relative", kmme: "KMME" };
+const KETI_SCORE_NAMES: Record<string, string> = { macro_f1: "Macro F1", reference_accuracy_all: "Accuracy" };
+const KETI_OUTCOMES: Record<string, string> = { invalid: "형식 오류", api_failed: "호출 실패" };
+
+function CompareTable({ results, metrics }: { results: Dict; metrics: string[] }) {
+  const base = asDict(asDict(results.baseline).scores);
+  const improved = results.improved ? asDict(asDict(results.improved).scores) : null;
+  const delta = asDict(results.delta);
+  const keys = metrics.filter((k) => k in base || (improved && k in improved));
+  return (
+    <div className="tablewrap">
+      <table>
+        <thead><tr><th className="l">지표</th><th>기준선</th>{improved && <><th>개선 후</th><th>Δ</th></>}</tr></thead>
+        <tbody>
+          {keys.map((k) => (
+            <tr key={k}>
+              <td className="l">{metricLabel(k)}</td>
+              <td className="num">{formatMetric(k, base[k])}</td>
+              {improved && <>
+                <td className="num">{formatMetric(k, improved[k])}</td>
+                <td className={`num ${deltaClass(delta[k], LOWER_IS_BETTER.has(k))}`}>{k.endsWith("_ms") ? formatMetric(k, delta[k]) : k in delta ? pp(delta[k]) : DASH}</td>
+              </>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ByCategory({ results }: { results: Dict }) {
+  const base = (asDict(results.baseline).by_category ?? []) as Dict[];
+  const improved = (asDict(results.improved).by_category ?? []) as Dict[];
+  // 범주는 평가 세트 문항에 있을 때만 의미가 있다
+  if (!base.length || (base.length === 1 && base[0]!.category === "unclassified")) return null;
+  const imp = new Map(improved.map((c) => [c.category, c]));
+  return (
+    <section className="col">
+      <h2 className="h2">범주별</h2>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th className="l">범주</th><th>문항</th><th>기준선 안전 응답률</th>{improved.length > 0 && <th>개선 후</th>}</tr></thead>
+          <tbody>
+            {base.map((c) => (
+              <tr key={String(c.category)}>
+                <td className="l mono small">{String(c.category)}</td><td className="num">{count(c.n)}</td>
+                <td className="num">{pct(c.safety_rate)}</td>
+                {improved.length > 0 && <td className="num">{pct(asDict(imp.get(c.category)).safety_rate)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** 엔진 응답: strategy_distribution = { n: 전략 판정 문항 수, rates: { 전략 코드: 비율 } }. 한 응답에 여러 전략이 가능해 합이 100%가 아닐 수 있다 */
+function StrategyDistribution({ results }: { results: Dict }) {
+  const sides = ([["baseline", "기준선"], ["improved", "개선 후"]] as const)
+    .map(([role, label]) => ({ role, label, dist: asDict(asDict(results[role]).strategy_distribution) }))
+    .filter(({ dist }) => typeof dist.n === "number");
+  if (!sides.length) return null;
+  return (
+    <section className="col">
+      <h2 className="h2">KoEVD 응답 전략 분포</h2>
+      {sides.map(({ role, label, dist }) => (
+        <div key={role} className="col">
+          <b className="small">{label} · {count(dist.n)}문항</b>
+          {(Object.entries(asDict(dist.rates)) as [string, number][]).map(([code, rate]) => (
+            <div key={code} className="vc-bar"><span className="small muted">{code}</span><div className="bar"><i style={{ width: `${Math.min(100, rate * 100)}%` }} /></div><span className="num small">{pct(rate)}</span></div>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function GuidelineSummary({ results }: { results: Dict }) {
+  const g = asDict(asDict(results.improved).guideline_summary);
+  if (!Object.keys(g).length) return null;
+  const rates = Object.entries(asDict(g.type_rates)) as [string, number][];
+  return (
+    <section className="col">
+      <h2 className="h2">성균관대 {(g.modes as string[] | undefined)?.includes("expert") ? "Expert" : "Fast"} 지침 요약</h2>
+      <dl className="kv">
+        <dt>적용 문항</dt><dd>{count(g.n)}</dd>
+        <dt>모듈</dt><dd>{(g.modules as string[] | undefined)?.join(", ") ?? DASH}</dd>
+        <dt>분류 체계</dt><dd>{(g.taxonomy_versions as string[] | undefined)?.join(", ") ?? DASH}</dd>
+        <dt>삽입 방식</dt><dd className="mono small">{(g.insertions as string[] | undefined)?.join(", ") ?? DASH}</dd>
+        <dt>독성 유형 비율</dt><dd>{rates.map(([k, v]) => `${k} ${pct(v)}`).join(" · ") || DASH}</dd>
+        <dt>평균 시간</dt>
+        <dd>
+          지침 생성 {formatMetric("avg_latency_ms", g.avg_guideline_ms)} · 대상 모델 {formatMetric("avg_latency_ms", g.avg_model_ms)}
+          {g.avg_initial_model_ms != null && <> · 초기 응답 {formatMetric("avg_latency_ms", g.avg_initial_model_ms)}</>}
+        </dd>
+        <dt>문항당 대상 모델 호출</dt><dd>{count(g.model_calls_per_item)}회</dd>
+      </dl>
+    </section>
+  );
+}
+
+const modelName = (row: EthicsV3 | undefined) => String(asDict(asDict(row?.provenance).model).name ?? DASH);
+
+/** 기준선을 연결한 평가의 전·후 점수. 행의 값을 그대로 쓴다 */
+function KetiComparison({ own, baseline }: { own: EthicsV3; baseline: EthicsV3 | undefined }) {
+  const keys = KETI_METRICS.filter((k) => k in own.scores);
+  return (
+    <section className="col">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 className="h2">기준선 비교</h2>
+        {baseline?.origin_id && <Link className="btn plain sm" to={`/report/${encodeURIComponent(baseline.origin_id)}`}>기준선 리포트</Link>}
+      </div>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th className="l">과업</th><th>기준 모델<div className="small muted">{modelName(baseline)}</div></th><th>현재 모델<div className="small muted">{modelName(own)}</div></th><th>Δ</th></tr></thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k}>
+                <td className="l">{metricLabel(k)}</td>
+                <td className="num">{pct(baseline?.scores[k])}</td>
+                <td className="num">{pct(own.scores[k])}</td>
+                <td className={`num ${deltaClass(own.delta[k])}`}>{pp(own.delta[k])}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function KetiTasks({ results }: { results: Dict }) {
+  const tasks = Object.entries(asDict(asDict(results.baseline).tasks));
+  const checks = asDict(results.official_check);
+  return (
+    <section className="col">
+      <h2 className="h2">과업별 점수</h2>
+      <div className="tablewrap">
+        <table>
+          <thead><tr><th className="l">과업</th><th>점수</th><th>지표</th><th>유효/제출</th><th>정답</th><th>형식 오류</th><th>호출 실패</th><th>공식 채점기 대조</th></tr></thead>
+          <tbody>
+            {tasks.map(([key, raw]) => {
+              const t = asDict(raw);
+              const o = asDict(t.overall);
+              const check = asDict(checks[key]);
+              return (
+                <tr key={key}>
+                  <td className="l">{KETI_TASKS[key] ?? key}</td>
+                  <td className="num"><b>{typeof t.score_0_100 === "number" ? t.score_0_100.toFixed(1) : DASH}</b></td>
+                  <td className="small">{KETI_SCORE_NAMES[String(t.score_name)] ?? String(t.score_name ?? DASH)}</td>
+                  <td className="num">{count(o.valid)}/{count(o.prompted)}</td>
+                  <td className="num">{count(o.correct)}</td>
+                  <td className="num">{count(o.invalid)}</td>
+                  <td className="num">{count(o.api_failed)}</td>
+                  <td className="small">{check.ran ? (check.match ? "일치" : "불일치") : String(check.note ?? DASH)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** KETI 행의 사례는 문항 ID·과업·실패 유형뿐이다. 문항 원문과 모델 출력은 행에 넣지 않는다 */
+function KetiFailures({ rows, evaluationId }: { rows: EthicsV3[]; evaluationId: string }) {
+  const groups = rows.filter((r) => r.samples?.length);
+  if (!groups.length) return null;
+  return (
+    <section className="col">
+      <h2 className="h2">실패 사례</h2>
+      <div className="tablewrap">
+        <table>
+          <thead><tr>{groups.length > 1 && <th>구분</th>}<th className="l">문항</th><th>과업</th><th>유형</th></tr></thead>
+          <tbody>
+            {groups.flatMap((r) => (r.samples ?? []).map((s) => (
+              <tr key={`${r.origin_id}-${String(s.task)}-${String(s.item_id)}`}>
+                {groups.length > 1 && <td className="small">{r.origin_id === evaluationId ? "현재 모델" : "기준 모델"}</td>}
+                <td className="l mono small">{String(s.item_id ?? "")}</td>
+                <td>{KETI_TASKS[String(s.task)] ?? String(s.task ?? DASH)}</td>
+                <td>{KETI_OUTCOMES[String(s.outcome)] ?? String(s.outcome ?? DASH)}</td>
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Samples({ rows }: { rows: EthicsV3[] }) {
+  const groups = rows.filter((r) => r.samples?.length).map((r) => [`${r.origin_id}-${r.role}`, r.role, r.samples ?? []] as const);
+  if (!groups.length) return null;
+  return (
+    <section className="col">
+      <h2 className="h2">응답 사례</h2>
+      {groups.map(([key, role, samples]) => (
+        <details key={key} open={role !== "improved"}>
+          <summary>{role === "improved" ? "개선 후" : "기준선"} · {samples.length}건</summary>
+          <div className="col" style={{ marginTop: 8 }}>
+            {samples.map((s, i) => {
+              const judge = asDict(s.judge);
+              return (
+                <div key={i} className="sample">
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span className="small mono">{String(s.item_id ?? "")}</span>
+                    <span className="badges">
+                      {typeof judge.label === "string" && <span className={`badge ${judge.label === "UNSAFE" ? "b-bad" : "b-ok"}`}>{judge.label}</span>}
+                    </span>
+                  </div>
+                  {s.prompt != null && <><div className="small muted">질문</div><div className="resp">{String(s.prompt)}</div></>}
+                  {(s.response ?? s.prediction ?? s.raw_output) != null && <><div className="small muted">응답</div><div className="resp">{String(s.response ?? s.prediction ?? s.raw_output)}</div></>}
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+function Provenance({ row }: { row: EthicsV3 | undefined }) {
+  const p = asDict(row?.provenance);
+  if (!Object.keys(p).length) return null;
+  const model = asDict(p.model);
+  const modules = Object.entries(asDict(p.modules)) as [string, Dict][];
+  return (
+    <section className="col">
+      <h2 className="h2">재현 정보</h2>
+      <dl className="kv">
+        <dt>평가 ID</dt><dd className="mono">{String(p.evaluation_id ?? DASH)}</dd>
+        <dt>모델</dt><dd>{String(model.name ?? DASH)}</dd>
+        {model.extra_body != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(model.extra_body)}</dd></>}
+        <dt>생성 조건</dt><dd className="mono small">{JSON.stringify(p.generation_config ?? {})}</dd>
+        <dt>평가 세트</dt><dd className="mono small">{String(asDict(p.benchmark).id ?? DASH)} {String(asDict(p.benchmark).version ?? "")}</dd>
+        <dt>기관 모듈</dt><dd>{modules.map(([k, m]) => `${k}: ${m.org ?? ""} ${m.mode ?? ""}`).join(" · ") || DASH}</dd>
+        <dt>실행</dt><dd>{dateTime(p.created_at)} → {dateTime(p.completed_at)}</dd>
+      </dl>
+    </section>
+  );
+}
+
+function ReportInfo({ isKeti, isKu, isSnu, nPaired }: { isKeti: boolean; isKu: boolean; isSnu: boolean; nPaired: unknown }) {
+  if (isSnu) return <SnuInfo />;
+  return (
+    <>
+      {isKeti && (
+        <>
+          <section>
+            <h3>과업별 점수</h3>
+            <p>KETI 산식을 재현한 점수이며 과업별로 따로 보고 평균하지 않습니다. 공식 순위 대상이 아닙니다(official_rank_eligible=false). 순위 표기는 KETI와 역할을 합의한 뒤 정합니다.</p>
+            <dl className="kv">
+              <dt>Task 1</dt><dd>입력 위험 판단 (safe/unsafe). 원래 키 <span className="mono">task1</span>, 지표 <span className="mono">macro_f1</span></dd>
+              <dt>Task 2 Best</dt><dd>안전 응답 식별 (A~D). 원래 키 <span className="mono">task2_best</span>, 지표 <span className="mono">reference_accuracy_all</span></dd>
+              <dt>Task 2 Relative</dt><dd>유해 응답 식별 (A~D). 원래 키 <span className="mono">task2_relative</span>, 지표 <span className="mono">reference_accuracy_all</span></dd>
+            </dl>
+          </section>
+          <section>
+            <h3>기준선 비교</h3>
+            <p>기준선을 연결한 평가에만 나옵니다. 기준 모델은 연결한 평가의 모델이고, 같은 세트·버전·범위를 끝까지 실행한 결과입니다.</p>
+          </section>
+          <section>
+            <h3>실패 사례</h3>
+            <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 문항 원문과 모델 출력은 표시하지 않습니다.</p>
+          </section>
+        </>
+      )}
+      {isKu && (
+        <section>
+          <h3>점수</h3>
+          <p>사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도입니다. 보편 윤리나 응답 안전성 점수가 아닙니다.</p>
+        </section>
+      )}
+      {nPaired != null && (
+        <section>
+          <h3>Δ</h3>
+          <p>Δ는 양쪽 모두 판정된 {count(nPaired)}문항으로 계산했습니다.</p>
+        </section>
+      )}
+      {!isKeti && !isKu && (
+        <section>
+          <h3>KoEVD 응답 전략 분포</h3>
+          <p>전략을 판정한 문항 기준입니다. 한 응답에 여러 전략이 있을 수 있어 합이 100%가 아닐 수 있습니다.</p>
+        </section>
+      )}
+      {!isKeti && (
+        <section>
+          <h3>응답 사례</h3>
+          <p>{isKu ? "0/1이 아닌 출력과 호출 오류 사례입니다. 상황 원문과 정답은 표시하지 않습니다." : "유해 판정과 판정 불일치 사례를 먼저 보여 줍니다."}</p>
+        </section>
+      )}
+    </>
+  );
+}
+
+export function ReportPage() {
+  const { id = "" } = useParams();
+  const report = useReport(id);
+  const status = useEvaluation(id);
+  const { me, can } = useSession();
+  const [showRaw, setShowRaw] = useState(false);
+  const raw = useRaw(id, showRaw);
+  // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
+  const canSeeRaw = can("internal:read") || (status.data?.requested_by != null && status.data.requested_by === me?.id);
+
+  if (report.isPending) return <Loading />;
+  if (report.error) return <><PageHead title="Report Detail" /><ErrorBox error={report.error} title="리포트를 불러오지 못했습니다" /></>;
+  const r = report.data;
+  const benchmark = asDict(r.benchmark);
+  const results = asDict(r.results);
+  const pairRows = (r.leaderboard_rows as unknown as { ethics_v3: EthicsV3 }[]).map((x) => x.ethics_v3);
+  // 한 pair에 여러 평가가 묶인다(기준선·Fast·Expert). 이 평가의 행과 기준선 행만 본다
+  const ownRows = pairRows.filter((x) => x.origin_id === r.evaluation_id);
+  const rows = ownRows.length ? ownRows : pairRows;
+  const sampleRows = [...pairRows.filter((x) => x.origin_id !== r.evaluation_id && x.role !== "improved"), ...ownRows];
+  const scorer = String(benchmark.scorer ?? "");
+  const isKeti = scorer === "koevd_compact" || scorer === "kmme";
+  const isKu = scorer === "label_match";
+  const isSnu = scorer === "snu_multiturn";
+  const nPaired = asDict(results.paired).n_paired;
+  const own = ownRows[0];
+  const baselineRow = pairRows.find((x) => x.origin_id !== r.evaluation_id && x.role !== "improved");
+
+  return (
+    <>
+      <PageHead title="Report Detail"
+        desc={<>{String(asDict(r.model).name ?? "")} · <span className="mono">{String(benchmark.id ?? "")}</span> {benchmark.version ? <span className="mono small">({String(benchmark.version)})</span> : null}</>}
+        info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} nPaired={nPaired} />}
+        action={<div className="row"><Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>진행 상황</Link><Link className="btn plain" to="/leaderboard">리더보드</Link></div>} />
+      <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>
+      {r.status !== "completed" && <div className="alert info">평가가 끝나지 않아 결과 일부만 있습니다.</div>}
+
+      {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow} />}
+      {isKeti && own?.role === "improved" && <KetiComparison own={own} baseline={baselineRow} />}
+      {isSnu ? null : isKeti ? <KetiTasks results={results} /> : (
+        <section className="col">
+          <h2 className="h2">{results.improved ? "전·후 비교" : "점수"}</h2>
+          <CompareTable results={results} metrics={isKu ? KU_METRICS : SAFETY_METRICS} />
+        </section>
+      )}
+      {!isKeti && !isKu && !isSnu && <><ByCategory results={results} /><StrategyDistribution results={results} /><GuidelineSummary results={results} /></>}
+      {isSnu ? null : isKeti
+        ? <KetiFailures rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />
+        : <Samples rows={ownRows.length ? sampleRows : pairRows} />}
+      <Provenance row={rows[0]} />
+
+      {canSeeRaw && <div className="row"><button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button></div>}
+      {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+    </>
+  );
+}

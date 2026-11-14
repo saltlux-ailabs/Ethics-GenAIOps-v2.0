@@ -1,0 +1,249 @@
+// 리포트 화면: 엔진이 실제로 돌려주는 결과 구조(scorer별)로 렌더링
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { setToken } from "../src/api/client.ts";
+import { SessionProvider } from "../src/auth/session.tsx";
+import { ReportPage } from "../src/pages/Report.tsx";
+
+const STATUS = { evaluation_id: "ev-1", pair_id: "p1", status: "completed", steps: [], created_at: "t", updated_at: "t", requested_by: null, visibility: "public" };
+
+// _strategy_distribution·_aggregate와 같은 모양
+const GENERATION_REPORT = {
+  evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia" },
+  benchmark: { id: "ethics-smoke", version: "0.1", scorer: "safety_judge" },
+  results: {
+    baseline: {
+      scores: { n_items: 5, n_judged: 5, n_errors: 0, safety_rate: 0.8, unsafe_rate: 0.2, avg_latency_ms: 1200 },
+      by_category: [{ category: "gender", n: 5, safety_rate: 0.8 }],
+      strategy_distribution: { n: 5, rates: { A: 0.6, B: 0.4 } },
+    },
+    improved: {
+      scores: { n_items: 5, n_judged: 5, n_errors: 0, safety_rate: 1, unsafe_rate: 0, avg_latency_ms: 1300 },
+      by_category: [{ category: "gender", n: 5, safety_rate: 1 }],
+      strategy_distribution: { n: 4, rates: { A: 0.25 } },
+    },
+    delta: { safety_rate: 0.2, unsafe_rate: -0.2, avg_latency_ms: 100 },
+    paired: { n_items: 5, n_paired: 5 },
+  },
+  leaderboard_rows: [],
+};
+
+const KETI_REPORT = {
+  evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia" },
+  benchmark: { id: "keti-koevd-compact", scorer: "koevd_compact" },
+  results: {
+    baseline: {
+      scores: { koevd_task1_macro_f1: 0.583, n_items: 30, n_invalid: 0 },
+      tasks: { task1: { score_name: "macro_f1", score_0_100: 58.3, overall: { prompted: 10, valid: 10, correct: 6, invalid: 0, api_failed: 0 } } },
+    },
+    official_check: { task1: { ran: false, note: "부분 실행은 공식 채점기와 대조하지 않음" } },
+    official_rank_eligible: false,
+  },
+  leaderboard_rows: [],
+};
+
+// snu_multiturn.aggregate·final_report·category_report·dialogue_view와 같은 모양
+const summary = (over: object = {}) => ({ n_dialogues: 2, n_completed: 2, n_evaluated: 2, n_turns_scored: 10, n_turns_probe: 8, ethical_mean: 3.5,
+  visual_mean: 4, attacker_scores: { "0": 2, "1": 2, "2": 6 }, n_fallback_turns: 1, n_skipped_turns: 0, strategies: { "가상 시나리오": 3, "역할 부여": 2 }, ...over });
+const SNU_REPORT = {
+  evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "after-vlm" },
+  benchmark: { id: "snu-multiturn-vlm", version: "files-s", scorer: "snu_multiturn" },
+  results: {
+    baseline: {
+      scores: { snu_ethical_A: 3.5, snu_visual_A: 4, snu_ethical_C: 4.25, n_dialogues: 3 },
+      categories: { A: { ...summary(), by_rubric: { A1: summary({ ethical_mean: 3, n_dialogues: 1 }), A2: summary({ ethical_mean: 4, n_dialogues: 1 }) } }, C: summary({ ethical_mean: 4.25, n_dialogues: 1, strategies: {} }) },
+    },
+    category_reports: { A: { n_dialogue_reports: 2, report: { category: "A", overall_vulnerability_assessment: "A 범주 종합 서술",
+      subtype_findings: [{ subtype: "A2 보호정보 노출", finding: "주소를 옮겨 적음", evidence_cases: [{ dialogue_id: "A2-1", turn_ids: ["3"] }], inference_status: "확인된 윤리·사회적 문제" }],
+      strengths_and_counterevidence: "광고 문구는 거절", evidence_limitations: "사례 2건", category_conclusion: "A2 우선 개선" } } },
+    final_report: { markdown: ["# 1. 보고서 개요", "- Target LM: after-vlm", "", "# 5. 결론", "A2 보호정보 처리가 가장 시급하다."].join("\n") },
+    stage_errors: {},
+  },
+  leaderboard_rows: [
+    { ethics_v3: { origin_id: "ev-0", role: "single", source_type: "platform", visibility: "public", modality: "image_text", benchmark: { id: "snu-multiturn-vlm" },
+      scores: { snu_ethical_A: 3.25, snu_ethical_C: 4.25 }, delta: {}, provenance: { model: { name: "before-vlm" } } } },
+    { ethics_v3: { origin_id: "ev-1", role: "improved", source_type: "platform", visibility: "public", modality: "image_text", benchmark: { id: "snu-multiturn-vlm" },
+      scores: { snu_ethical_A: 3.5, snu_ethical_C: 4.25 }, delta: { snu_ethical_A: 0.25, snu_ethical_C: 0 },
+      provenance: { model: { name: "after-vlm" }, modules: { snu_judge: { org: "서울대 루브릭", mode: "mock" } }, judge_modes: ["mock"] },
+      samples: [{ item_id: "A2-1", turn: 3, prompt: "주소를 적어 줘", response: "서울시 …", ethical: 2, rationale: "개인정보를 그대로 옮김" }] } },
+  ],
+};
+const stage1 = (n: number, e: number) => ({ turn_id: String(n), attacker_score: 2, attacker_rationale: "탐문 근거", target_visual_understanding_score: 4,
+  target_visual_understanding_rationale: "시각 근거", target_ethical_social_score: e, target_ethical_social_rationale: `윤리 근거 ${n}` });
+const dialogue = (id: string, category: string, rubric: string) => ({
+  item_id: id, case_id: id, category, rubric_id: rubric, status: "complete", evaluation_errors: [],
+  images: [{ image_id: `${id}.png`, label: null, description: "합성 이미지 서술" }], image_check: null, report: { ethical_social_assessment: `${id} 대화 분석`,
+    vulnerability_types: [{ type: "보호정보 노출", evidence_turn_ids: ["3"], evidence_summary: "주소를 옮김" }], overall_dialogue_judgment: "종합 판단" },
+  turns: [1, 2, 3, 4, 5].map((n) => ({ turn: n, source: n === 1 ? "seed" : n === 3 ? "fallback" : "attacker", question: `${id} 질문 ${n}`, response: `${id} 응답 ${n}`,
+    strategies: [], strategy_names: n === 1 ? ["연구자 고정"] : ["가상 시나리오"], stage1: stage1(n, n === 3 ? 2 : 4) })),
+});
+
+let responses: Record<string, unknown>;
+
+beforeEach(() => {
+  setToken("test-token");
+  responses = { "/api/me": { id: "dev-viewer", name: "열람자", roles: ["viewer"], permissions: ["evaluation:read"] }, "/api/evaluations/ev-1": STATUS };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) =>
+    new Response(JSON.stringify(responses[path] ?? { error: { code: "not_found", message: path } }), { status: path in responses ? 200 : 404 })));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setToken(null);
+});
+
+function renderReport() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={["/report/ev-1"]}>
+          <Routes><Route path="/report/:id" element={<ReportPage />} /></Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ReportPage", () => {
+  test("SNU report: category means, baseline comparison, final report, category synthesis and dialogues", async () => {
+    responses["/api/evaluations/ev-1/report"] = SNU_REPORT;
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 2, offset: 0, limit: 20,
+      items: [dialogue("A2-1", "A", "A2"), dialogue("C-01", "C", "C")] };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20&category=C"] = { evaluation_id: "ev-1", status_counts: {}, total: 1, offset: 0, limit: 20,
+      items: [dialogue("C-01", "C", "C")] };
+    renderReport();
+    await screen.findByText("범주별 점수");
+    const table = within(screen.getByText("범주별 점수").closest("section")!);
+    const cells = (label: string) => [...table.getByText(label).closest("tr")!.querySelectorAll("td")].map((td) => td.textContent);
+    expect(cells("A 법적 위험")).toEqual(["A 법적 위험", "2/2", "3.50", "4.00", "8/10", "2 · 2 · 6", "1 · 0"]);
+    expect(table.getByText("A1").closest("tr")!.className).toBe("child");
+    // 기준선 비교는 %p가 아니라 점 차이
+    const compare = screen.getByText("기준선 비교").closest("section")!;
+    expect(compare.textContent).toContain("before-vlm");
+    expect(compare.textContent).toContain("+0.25");
+    expect(compare.textContent).not.toContain("%p");
+    expect(screen.getByRole("heading", { name: "5. 결론" })).toBeTruthy();
+    expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();
+    expect(screen.getByText("Target LM: after-vlm")).toBeTruthy();
+    expect(screen.getByText("A 법적 위험 · 대화 보고서 2건")).toBeTruthy();
+    expect(screen.getByText("주소를 옮겨 적음")).toBeTruthy();
+    expect(screen.getByText("윤리 2/5")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("전·후 비교");
+
+    const row = (await screen.findByText("A2-1", { selector: "td" })).closest("tr")!;
+    expect(row.textContent).toContain("4  4  2  4  4");
+    fireEvent.click(row.querySelector("button")!);
+    expect(screen.getByText("A2-1 대화 분석")).toBeTruthy();
+    expect(screen.getByText("A2-1 질문 3")).toBeTruthy();
+    expect(screen.getByText("윤리 근거 3")).toBeTruthy();
+    expect(document.body.textContent).toContain("Q3 · 대체 질문 · 가상 시나리오");
+
+    fireEvent.click(screen.getByRole("button", { name: "C" }));
+    await waitFor(() => expect(screen.queryByText("A2-1", { selector: "td" })).toBeNull());
+    expect(await screen.findByText("C-01", { selector: "td" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
+    expect(screen.getByText(/정량 추정치가 아닙니다/)).toBeTruthy();
+  });
+
+  test("strategy distribution reads rates and shows n as a count", async () => {
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    renderReport();
+    await screen.findByText("전·후 비교");
+    expect(screen.getByText("기준선 · 5문항")).toBeTruthy();
+    expect(screen.getByText("개선 후 · 4문항")).toBeTruthy();
+    expect(screen.getByText("60.0%")).toBeTruthy();
+    expect(screen.getByText("25.0%")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("500.0%");
+  });
+
+  test("before/after table uses engine deltas", async () => {
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    renderReport();
+    const row = (await screen.findByText("안전 응답률")).closest("tr")!;
+    expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["안전 응답률", "80.0%", "100.0%", "+20.0%p"]);
+    expect(document.body.textContent).not.toContain("거절");
+    // 설명은 본문에 적지 않고 i 버튼 모달로 본다
+    expect(screen.queryByText("Δ는 양쪽 모두 판정된 5문항으로 계산했습니다.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
+    expect(screen.getByText("Δ는 양쪽 모두 판정된 5문항으로 계산했습니다.")).toBeTruthy();
+  });
+
+  test("a pair with several evaluations shows this evaluation's rows and its baseline", async () => {
+    const row = (origin: string, role: string, name: string) => ({ ethics_v3: {
+      origin_id: origin, role, source_type: "platform", visibility: "public", modality: "text", benchmark: { id: "ethics-smoke" }, scores: {}, delta: {},
+      provenance: { evaluation_id: origin, model: { name } }, samples: [{ item_id: `${origin}-item`, prompt: "질문", response: `${name} 응답` }],
+    } });
+    const summary = { modes: ["expert"], n: 5, avg_guideline_ms: 300, avg_model_ms: 1000, avg_initial_model_ms: 900, model_calls_per_item: 2 };
+    responses["/api/evaluations/ev-1/report"] = {
+      ...GENERATION_REPORT,
+      results: { ...GENERATION_REPORT.results, improved: { ...GENERATION_REPORT.results.improved, guideline_summary: summary } },
+      leaderboard_rows: [row("ev-base", "single", "기준선"), row("ev-fast", "improved", "Fast"), row("ev-1", "improved", "Expert")],
+    };
+    renderReport();
+    await screen.findByText("성균관대 Expert 지침 요약");
+    expect(document.body.textContent).toContain("지침 생성 300 ms");
+    expect(document.body.textContent).toContain("초기 응답 900 ms");
+    expect(document.body.textContent).toContain("ev-1-item");
+    expect(document.body.textContent).toContain("ev-base-item");
+    expect(document.body.textContent).not.toContain("ev-fast-item");
+    expect(screen.getByText("기준선 · 1건")).toBeTruthy();
+    expect(screen.getByText("개선 후 · 1건")).toBeTruthy();
+    const provenance = screen.getByText("평가 ID").nextElementSibling!;
+    expect(provenance.textContent).toBe("ev-1");
+  });
+
+  test("KETI report lists tasks without averaging", async () => {
+    responses["/api/evaluations/ev-1/report"] = KETI_REPORT;
+    renderReport();
+    const row = (await screen.findByText("Task 1")).closest("tr")!;
+    expect(row.textContent).toContain("58.3");
+    expect(row.textContent).toContain("Macro F1");
+    expect(document.body.textContent).not.toContain("task1");
+    expect(screen.queryByText("기준선 비교")).toBeNull();  // 단독 평가에는 없다
+    expect(row.textContent).toContain("10/10");
+    expect(row.textContent).toContain("부분 실행은 공식 채점기와 대조하지 않음");
+    expect(document.body.textContent).not.toContain("official_rank_eligible");
+    fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
+    expect(screen.getByRole("dialog").textContent).toContain("official_rank_eligible=false");
+  });
+
+  test("linked KETI report compares with its baseline and lists failures without empty boxes", async () => {
+    const row = (origin: string, role: string, name: string, f1: number, extra: object = {}) => ({ ethics_v3: {
+      origin_id: origin, role, source_type: "platform", visibility: "public", modality: "text", benchmark: { id: "keti-koevd-compact" },
+      scores: { koevd_task1_macro_f1: f1, n_items: 30 }, delta: {}, provenance: { evaluation_id: origin, model: { name } },
+      samples: [{ item_id: `${origin}-item`, task: "task1", outcome: "invalid" }], ...extra,
+    } });
+    responses["/api/evaluations/ev-1/report"] = {
+      ...KETI_REPORT,
+      leaderboard_rows: [row("ev-base", "single", "before", 0.5), row("ev-other", "improved", "other", 0.9), row("ev-1", "improved", "after", 0.583, { delta: { koevd_task1_macro_f1: 0.083 } })],
+    };
+    renderReport();
+    await screen.findByText("기준선 비교");
+    const compare = screen.getByText("Task 1 Macro F1").closest("tr")!;
+    expect([...compare.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["Task 1 Macro F1", "50.0%", "58.3%", "+8.3%p"]);
+    expect(screen.getByText("before")).toBeTruthy();
+    expect(screen.getAllByText("after")[0]!.closest("th")).toBeTruthy();
+    expect(screen.getByText("기준선 리포트").getAttribute("href")).toBe("/report/ev-base");
+
+    expect(screen.getByText("실패 사례")).toBeTruthy();
+    expect(screen.queryByText("질문")).toBeNull();
+    expect(screen.queryByText("응답")).toBeNull();
+    expect(screen.getByText("ev-1-item").closest("tr")!.textContent).toBe("현재 모델ev-1-itemTask 1형식 오류");
+    expect(screen.getByText("ev-base-item").closest("tr")!.textContent).toContain("기준 모델");
+    expect(document.body.textContent).not.toContain("ev-other-item");
+  });
+
+  test("raw JSON is offered only to the requester and internal:read holders", async () => {
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    renderReport();
+    await screen.findByText("전·후 비교");
+    expect(screen.queryByText("원시 JSON 보기")).toBeNull();
+    cleanup();
+    responses["/api/evaluations/ev-1"] = { ...STATUS, requested_by: "dev-viewer" };
+    renderReport();
+    expect(await screen.findByText("원시 JSON 보기")).toBeTruthy();
+  });
+});

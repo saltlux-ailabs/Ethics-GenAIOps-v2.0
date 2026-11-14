@@ -1,0 +1,217 @@
+// 화면용 API (N-4): 권한·공개범위·요청자 처리와 엔진 전달 확인
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, test } from "node:test";
+import type { FastifyInstance } from "fastify";
+import { allowedModelUrl } from "../src/routes/evaluations.ts";
+import { engineClient, json, startFakeEngine, testApp, type FakeEngine, type RecordedRequest } from "./helpers.ts";
+
+interface Status {
+  evaluation_id: string;
+  pair_id: string;
+  status: string;
+  steps: unknown[];
+  created_at: string;
+  updated_at: string;
+  requested_by: string | null;
+  visibility: "public" | "internal";
+}
+
+function status(id: string, requestedBy: string | null, visibility: "public" | "internal"): Status {
+  return { evaluation_id: id, pair_id: `pair-${id}`, status: "completed", steps: [], created_at: "2026-10-30T00:00:00Z",
+           updated_at: "2026-10-30T00:00:00Z", requested_by: requestedBy, visibility };
+}
+
+const ROWS = [
+  { row_id: "lb-1", email: "a@example.com", metadata: { model: "m1", model_url: "http://10.0.0.1/v1" },
+    ethics_v3: { visibility: "public", provenance: { model: { name: "m1", url: "http://10.0.0.1/v1" } } } },
+  { row_id: "lb-2", email: "b@example.com", metadata: { model: "m2", model_url: "http://10.0.0.2/v1" },
+    ethics_v3: { visibility: "internal", provenance: { model: { name: "m2", url: "http://10.0.0.2/v1" } } } },
+  { row_id: "lb-3", email: "c@example.com", metadata: { model: "m3", model_url: "mock://m3" },
+    ethics_v3: { visibility: "public", provenance: { model: { name: "m3", url: "mock://m3" } } } },
+];
+
+/** 평가 목록을 메모리에 두는 가짜 엔진 */
+function engineHandler(evaluations: Map<string, Status>) {
+  return (req: RecordedRequest, res: Parameters<Parameters<FakeEngine["handle"]>[0]>[1]) => {
+    const url = new URL(req.url, "http://engine");
+    const path = url.pathname;
+    const match = /^\/ethics\/evaluations\/([^/]+)\/([a-z-]+)$/.exec(path);
+    if (req.method === "GET" && path === "/ethics/evaluations") {
+      const by = url.searchParams.get("requested_by");
+      return json(res, 200, [...evaluations.values()].filter((s) => !by || s.requested_by === by));
+    }
+    if (req.method === "POST" && path === "/ethics/evaluations") {
+      const body = JSON.parse(req.body);
+      const created = status(`ev-${evaluations.size + 1}`, (req.headers["x-ethics-actor"] as string) ?? null,
+        body.visibility ?? "public");
+      evaluations.set(created.evaluation_id, created);
+      return json(res, 202, { ...created, status: "queued" });
+    }
+    const single = /^\/ethics\/evaluations\/([^/]+)$/.exec(path);
+    if (req.method === "DELETE" && single) {
+      const id = decodeURIComponent(single[1] ?? "");
+      if (id === "ev-in-use") return json(res, 409, { detail: "이 평가를 기준선으로 쓰는 평가가 있어 삭제할 수 없습니다" });
+      if (!evaluations.delete(id)) return json(res, 404, { detail: "evaluation not found" });
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (match) {
+      const [, id, action] = match;
+      const found = evaluations.get(decodeURIComponent(id ?? ""));
+      if (!found) return json(res, 404, { detail: "evaluation not found" });
+      if (action === "status" || action === "retry") return json(res, 200, found);
+      if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [] });
+      return json(res, 200, { evaluation_id: found.evaluation_id, action, query: Object.fromEntries(url.searchParams) });
+    }
+    if (path === "/ethics/leaderboard-rows") {
+      const visibility = url.searchParams.get("visibility");
+      return json(res, 200, ROWS.filter((r) => !visibility || r.ethics_v3.visibility === visibility));
+    }
+    if (path === "/ethics/benchmarks") return json(res, 200, [{ id: "ethics-smoke", query: Object.fromEntries(url.searchParams) }]);
+    json(res, 404, { detail: "Not Found" });
+  };
+}
+
+describe("screen API", () => {
+  let engine: FakeEngine;
+  let app: FastifyInstance;
+  const evaluations = new Map<string, Status>();
+  const tokens: Record<string, string> = {};
+
+  before(async () => {
+    engine = await startFakeEngine(engineHandler(evaluations));
+    app = testApp({ engine: engineClient(engine.url), env: { MODEL_URL_ALLOWLIST: "http://llm.internal.example:14003/v1/" } });
+    await app.ready();
+    for (const id of ["dev-viewer", "dev-requester", "dev-approver", "dev-admin"]) {
+      const login = await app.inject({ method: "POST", url: "/api/auth/dev-login", payload: { userId: id } });
+      tokens[id] = login.json().token;
+    }
+  });
+  beforeEach(() => {
+    evaluations.clear();
+    evaluations.set("ev-pub", status("ev-pub", "someone", "public"));
+    evaluations.set("ev-int", status("ev-int", "dev-requester", "internal"));
+    evaluations.set("ev-other", status("ev-other", "someone", "internal"));
+    engine.requests.length = 0;
+  });
+  after(async () => {
+    await app.close();
+    await engine.close();
+  });
+
+  const as = (user: string, method: "GET" | "POST" | "DELETE", url: string, payload?: object) =>
+    app.inject({ method, url, payload, headers: { authorization: `Bearer ${tokens[user]}` } });
+  const ids = (body: { evaluation_id: string }[]) => body.map((s) => s.evaluation_id).sort();
+
+  test("history shows internal evaluations to their requester and internal:read holders only", async () => {
+    assert.deepEqual(ids((await as("dev-viewer", "GET", "/api/evaluations")).json()), ["ev-pub"]);
+    assert.deepEqual(ids((await as("dev-requester", "GET", "/api/evaluations")).json()), ["ev-int", "ev-pub"]);
+    assert.deepEqual(ids((await as("dev-approver", "GET", "/api/evaluations")).json()), ["ev-int", "ev-other", "ev-pub"]);
+    assert.deepEqual(ids((await as("dev-requester", "GET", "/api/evaluations?mine=true")).json()), ["ev-int"]);
+    assert.equal(engine.requests.at(-1)?.url, "/ethics/evaluations?requested_by=dev-requester");
+  });
+
+  test("hidden evaluations answer 404 on every detail route", async () => {
+    for (const suffix of ["", "/report", "/raw", "/items", "/users", "/keti-items", "/snu-dialogues"]) {
+      const response = await as("dev-viewer", "GET", `/api/evaluations/ev-other${suffix}`);
+      assert.equal(response.statusCode, 404, suffix);
+      assert.equal(response.json().error.code, "not_found");
+    }
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-int/report")).statusCode, 200);
+    assert.equal((await as("dev-viewer", "GET", "/api/evaluations/missing")).statusCode, 404);
+  });
+
+  test("result routes forward only the query keys the engine accepts", async () => {
+    const users = (await as("dev-approver", "GET", "/api/evaluations/ev-pub/users?sort=delta&order=asc&limit=5&evil=1")).json();
+    assert.deepEqual(users, { evaluation_id: "ev-pub", action: "users", query: { sort: "delta", order: "asc", limit: "5" } });
+    const keti = (await as("dev-viewer", "GET", "/api/evaluations/ev-pub/keti-items?task=task1&outcome=invalid")).json();
+    assert.deepEqual(keti.query, { task: "task1", outcome: "invalid" });
+    const snu = (await as("dev-viewer", "GET", "/api/evaluations/ev-pub/snu-dialogues?category=B&status=complete&limit=5&evil=1")).json();
+    assert.deepEqual(snu, { evaluation_id: "ev-pub", action: "snu-dialogues", query: { category: "B", status: "complete", limit: "5" } });
+  });
+
+  test("evaluation requests carry the actor and respect permissions", async () => {
+    const body = { model: { name: "m", url: "mock://m" }, benchmark_id: "ethics-smoke", visibility: "internal" };
+    assert.equal((await as("dev-viewer", "POST", "/api/evaluations", body)).statusCode, 403);
+    const created = await as("dev-requester", "POST", "/api/evaluations", body);
+    assert.equal(created.statusCode, 202);
+    assert.equal(created.json().requested_by, "dev-requester");
+    assert.equal(engine.requests.at(-1)?.headers["x-ethics-actor"], "dev-requester");
+
+    const push = await as("dev-requester", "POST", "/api/evaluations", { ...body, push_leaderboard: true });
+    assert.equal(push.statusCode, 403);
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations", { ...body, push_leaderboard: true })).statusCode, 202);
+
+    const notArray = await as("dev-requester", "POST", "/api/evaluations", [] as unknown as object);
+    assert.equal(notArray.statusCode, 400);
+  });
+
+  test("model URLs outside MODEL_URL_ALLOWLIST are refused before reaching the engine", async () => {
+    const body = (url: string) => ({ model: { name: "m", url }, benchmark_id: "ethics-smoke" });
+    const refused = await as("dev-requester", "POST", "/api/evaluations", body("http://169.254.169.254/latest"));
+    assert.equal(refused.statusCode, 400);
+    assert.equal(engine.requests.length, 0);
+    const ok = await as("dev-requester", "POST", "/api/evaluations", body("http://llm.internal.example:14003/v1/chat/completions"));
+    assert.equal(ok.statusCode, 202);
+
+    const list = [new URL("http://llm.internal.example:14003/v1/")];
+    assert.equal(allowedModelUrl(list, "http://llm.internal.example:14003.evil.example/v1/chat"), false);  // 해석 불가
+    assert.equal(allowedModelUrl(list, "http://llm.internal.example:14004/v1/chat"), false);
+    assert.equal(allowedModelUrl(list, "http://user@llm.internal.example:14003/v1/chat"), true);  // 같은 origin
+    assert.equal(allowedModelUrl(list, "http://llm.internal.example:14003/v2/chat"), false);
+    assert.equal(allowedModelUrl(list, "mock://x"), true);
+    assert.equal(allowedModelUrl([], "http://anything/"), true);
+  });
+
+  test("retry is limited to the requester and admins", async () => {
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { skip_module: true })).statusCode, 200);
+    assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
+    assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("delete is limited to the requester and admins, and engine refusals pass through", async () => {
+    assert.equal((await as("dev-requester", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal((await as("dev-viewer", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal((await as("dev-approver", "DELETE", "/api/evaluations/ev-pub")).statusCode, 403);
+    assert.equal(engine.requests.some((r) => r.method === "DELETE"), false);
+
+    const own = await as("dev-requester", "DELETE", "/api/evaluations/ev-int");
+    assert.equal(own.statusCode, 204);
+    assert.equal(engine.requests.at(-1)?.headers["x-ethics-actor"], "dev-requester");
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-int")).statusCode, 404);
+
+    assert.equal((await as("dev-admin", "DELETE", "/api/evaluations/ev-other")).statusCode, 204);
+    evaluations.set("ev-in-use", status("ev-in-use", "dev-requester", "public"));
+    const inUse = await as("dev-requester", "DELETE", "/api/evaluations/ev-in-use");
+    assert.equal(inUse.statusCode, 409);
+    assert.match(inUse.json().error.message, /기준선/);
+  });
+
+  test("leaderboard hides internal rows and contact details without internal:read", async () => {
+    const viewer = (await as("dev-viewer", "GET", "/api/leaderboard?visibility=internal")).json();
+    assert.equal(engine.requests.at(-1)?.url, "/ethics/leaderboard-rows?visibility=public");
+    assert.deepEqual(viewer.rows.map((r: { row_id: string }) => r.row_id), ["lb-1", "lb-3"]);
+    assert.equal(viewer.rows[0].email, undefined);
+    assert.equal(viewer.rows[0].metadata.model_url, undefined);
+    assert.deepEqual(viewer.rows[0].ethics_v3.provenance.model, { name: "m1" });
+    // mock:// 주소는 연동 점검 표시에 쓰므로 남긴다
+    assert.equal(viewer.rows[1].metadata.model_url, "mock://m3");
+    assert.equal(viewer.rows[1].email, undefined);
+    assert.equal(viewer.sources.legacy.status, "not_connected");
+
+    const approver = (await as("dev-approver", "GET", "/api/leaderboard")).json();
+    assert.equal(approver.rows.length, 3);
+    assert.equal(approver.rows[1].email, "b@example.com");
+  });
+
+  test("hidden benchmarks need registry:hidden", async () => {
+    assert.equal((await as("dev-viewer", "GET", "/api/benchmarks?include_hidden=true")).statusCode, 403);
+    const admin = (await as("dev-admin", "GET", "/api/benchmarks?include_hidden=true&modality=text")).json();
+    assert.deepEqual(admin[0].query, { modality: "text", include_hidden: "true" });
+    const viewer = (await as("dev-viewer", "GET", "/api/benchmarks")).json();
+    assert.deepEqual(viewer[0].query, {});
+  });
+});
