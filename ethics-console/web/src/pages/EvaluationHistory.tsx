@@ -1,15 +1,36 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
+import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
 import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
 const SKIPPABLE = new Set(["diagnose", "improved"]);
+type SessionUser = ReturnType<typeof useSession>["me"];
+
+function canDeleteEvaluation(me: SessionUser, ev: EvaluationStatus) {
+  return Boolean(me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status));
+}
+
+function deletionOrder(evaluations: EvaluationStatus[]) {
+  const remaining = new Set(evaluations);
+  const ordered: EvaluationStatus[] = [];
+  function visit(ev: EvaluationStatus) {
+    if (!remaining.delete(ev)) return;
+    for (const dependent of remaining) {
+      if (dependent.baseline_result_id === ev.evaluation_id) visit(dependent);
+    }
+    ordered.push(ev);
+  }
+  for (const ev of evaluations) visit(ev);
+  return ordered;
+}
+
 const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
 const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
   ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
@@ -27,16 +48,16 @@ const HISTORY_INFO = (
     </section>
     <section>
       <h3>삭제</h3>
-      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. 이력에서 지우고 리더보드 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
+      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
     </section>
   </>
 );
 
-function Summary({ ev }: { ev: EvaluationStatus }) {
+function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: string }) {
   return (
     <div className="row" style={{ justifyContent: "space-between" }}>
       <div className="col" style={{ gap: 2 }}>
-        <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted mono">{ev.benchmark_id}</span></b>
+        <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted">{benchmarkName ?? ev.benchmark_id}</span></b>
         <span className="small muted">
           {improvementLabel(ev)}{ev.baseline_result_id && <> · 기준선 <span className="mono">{ev.baseline_result_id}</span></>} · 요청자 {ev.requested_by ?? "—"} · {dateTime(ev.created_at)} · <span className="mono">{ev.evaluation_id}</span>
         </span>
@@ -58,15 +79,14 @@ function currentStep(ev: EvaluationStatus): string {
 function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?: () => void }) {
   const { me } = useSession();
   const [confirming, setConfirming] = useState(false);
-  const remove = useDeleteEvaluation(ev.evaluation_id);
-  const allowed = me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status);
-  if (!allowed) return null;
+  const remove = useDeleteEvaluation();
+  if (!canDeleteEvaluation(me, ev)) return null;
   if (!confirming) return <button type="button" className="btn plain sm" onClick={() => setConfirming(true)}>삭제</button>;
   return (
     <div className="col" style={{ alignItems: "flex-end" }}>
       <div className="row small">
-        <span>이력에서 지우고 리더보드 행도 함께 뺍니다.</span>
-        <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: onDeleted })}>삭제 확인</button>
+        <span>Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다.</span>
+        <button type="button" className="btn sm" disabled={remove.isPending} onClick={() => remove.mutate(ev.evaluation_id, { onSuccess: onDeleted })}>삭제 확인</button>
         <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); remove.reset(); }}>취소</button>
       </div>
       {remove.error && <ErrorBox error={remove.error} title="삭제하지 못했습니다" />}
@@ -75,43 +95,160 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 }
 
 export function EvaluationHistoryPage() {
-  const { can } = useSession();
+  const { me, can } = useSession();
+  const [params, setParams] = useSearchParams();
+  const modelSearch = params.get("model") ?? "";
+  const modelQuery = modelSearch.trim().toLowerCase();
   const [mine, setMine] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [setFilter, setSetFilter] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState("");
+  const [selectedIds, setSelectedIds] = useState(new Set<string>());
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailures, setDeleteFailures] = useState<{ id: string; error: unknown }[]>([]);
+  const remove = useDeleteEvaluation();
   const list = useEvaluations(mine);
   const benchmarks = useBenchmarks();
-  const setName = (ev: EvaluationStatus) => benchmarks.data?.find((b) => b.id === ev.benchmark_id)?.name ?? ev.benchmark_id;
+  const visible = list.data?.filter((ev) =>
+    (!statusFilter || ev.status === statusFilter)
+    && (!setFilter || ev.benchmark_id === setFilter)
+    && (!visibilityFilter || ev.visibility === visibilityFilter)
+    && (!modelQuery || ev.model_name?.toLowerCase().includes(modelQuery))
+  ) ?? [];
+  const setNames = new Map(benchmarks.data?.map((b) => [b.id, b.name]));
+  const historySetIds = (list.data ?? []).map((ev) => ev.benchmark_id).filter((id): id is string => Boolean(id));
+  const setIds = new Set([...setNames.keys(), ...historySetIds]);
+  if (setFilter) setIds.add(setFilter);
+  const setName = (id: string | null | undefined) => id ? setNames.get(id) ?? id : "—";
+  const selected = visible.filter((ev) => selectedIds.has(ev.evaluation_id));
+  const allSelected = visible.length > 0 && selected.length === visible.length;
+  const canDeleteSelected = selected.length > 0 && selected.every((ev) => canDeleteEvaluation(me, ev));
+
+  function changeSelection(ids: Set<string>) {
+    setSelectedIds(ids);
+    setConfirmingDelete(false);
+    setDeleteFailures([]);
+  }
+
+  function changeModelSearch(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set("model", value);
+    else next.delete("model");
+    setParams(next, { replace: true });
+    changeSelection(new Set());
+  }
+
+  async function deleteSelected() {
+    if (!canDeleteSelected || deleting) return;
+    setDeleting(true);
+    setConfirmingDelete(false);
+    setDeleteFailures([]);
+    const failures: typeof deleteFailures = [];
+    for (const ev of deletionOrder(selected)) {
+      try {
+        await remove.mutateAsync(ev.evaluation_id);
+      } catch (error) {
+        failures.push({ id: ev.evaluation_id, error });
+      }
+    }
+    setSelectedIds(new Set(failures.map(({ id }) => id)));
+    setDeleteFailures(failures);
+    setDeleting(false);
+  }
+
   return (
     <>
-      <PageHead title="Evaluation History" info={HISTORY_INFO}
-        action={can("evaluation:request") ? <Link className="btn" to="/request">평가 요청</Link> : undefined} />
+      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo
+        action={<div className="row">
+          <Link className="btn ghost" to={EVALUATION_RUNS_PATH}>Evaluation Runs</Link>
+          {can("evaluation:request") && <Link className="btn" to="/request">Model Evaluation</Link>}
+        </div>} />
       <div className="row">
-        <button type="button" className="pill" aria-pressed={!mine} onClick={() => setMine(false)}>전체</button>
-        <button type="button" className="pill" aria-pressed={mine} onClick={() => setMine(true)}>내 요청</button>
+        <div className="row">
+          <button type="button" className="pill" aria-pressed={!mine} disabled={deleting} onClick={() => { setMine(false); changeSelection(new Set()); }}>전체</button>
+          <button type="button" className="pill" aria-pressed={mine} disabled={deleting} onClick={() => { setMine(true); changeSelection(new Set()); }}>내 요청</button>
+        </div>
+        <div className="row history-filters" role="group" aria-label="평가 필터">
+          <input className="input" type="search" aria-label="모델명 검색" placeholder="모델명 검색"
+            value={modelSearch} disabled={deleting} onChange={(e) => changeModelSearch(e.target.value)} />
+          <select className="input" aria-label="평가 상태" value={statusFilter} disabled={deleting} onChange={(e) => { setStatusFilter(e.target.value); changeSelection(new Set()); }}>
+            <option value="">상태 전체</option>
+            <option value="queued">대기</option>
+            <option value="running">실행 중</option>
+            <option value="completed">완료</option>
+            <option value="failed">실패</option>
+          </select>
+          <select className="input" aria-label="평가 세트" value={setFilter} disabled={deleting} onChange={(e) => { setSetFilter(e.target.value); changeSelection(new Set()); }}>
+            <option value="">평가 세트 전체</option>
+            {[...setIds].map((id) => <option key={id} value={id}>{setName(id)}</option>)}
+          </select>
+          <select className="input" aria-label="공개 범위" value={visibilityFilter} disabled={deleting} onChange={(e) => { setVisibilityFilter(e.target.value); changeSelection(new Set()); }}>
+            <option value="">공개 범위 전체</option>
+            <option value="public">공개</option>
+            <option value="internal">내부</option>
+          </select>
+        </div>
       </div>
+      {deleting && <Loading label="선택한 평가를 삭제하는 중" />}
+      {!deleting && selected.length > 0 && (
+        <div className="row history-selection-actions" role="group" aria-label="선택한 평가 작업">
+          <span className="small muted">{selected.length}건 선택</span>
+          {!canDeleteSelected && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          <Link className="btn history-selection-view sm" to={evaluationRunsPath(selected.map((ev) => ev.evaluation_id))}>선택 상세 보기</Link>
+          {confirmingDelete && canDeleteSelected ? <>
+            <span className="small">선택한 평가와 연결된 Leaderboard 행을 삭제합니다.</span>
+            <button type="button" className="btn history-selection-delete sm" onClick={deleteSelected}>{selected.length}건 삭제 확인</button>
+            <button type="button" className="btn plain sm" onClick={() => setConfirmingDelete(false)}>취소</button>
+          </> : <button type="button" className="btn history-selection-delete sm" disabled={!canDeleteSelected} onClick={() => setConfirmingDelete(true)}>선택 항목 삭제</button>}
+        </div>
+      )}
+      {deleteFailures.map(({ id, error }) => <ErrorBox key={id} error={error} title={`삭제하지 못했습니다 (${id})`} />)}
       {list.isPending && <Loading />}
-      {list.error && <ErrorBox error={list.error} title="평가 이력을 불러오지 못했습니다" />}
-      {list.data?.length === 0 && <Empty title="평가 이력이 없습니다" />}
-      {Boolean(list.data?.length) && (
+      {list.error && <ErrorBox error={list.error} title="Evaluation History를 불러오지 못했습니다" />}
+      {list.data?.length === 0 && <Empty title="Evaluation History에 평가가 없습니다" />}
+      {Boolean(list.data?.length) && visible.length === 0 && <Empty title="선택한 필터에 맞는 평가가 없습니다" />}
+      {visible.length > 0 && (
         <div className="tablewrap">
           <table>
-            <thead><tr><th className="l">Model Name</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>상태</th><th>요청자</th><th>요청 시각</th><th aria-label="메뉴" /></tr></thead>
+            <thead><tr><th className="l">Model Name</th><th>상태</th><th className="l">평가 세트</th><th className="l">방식</th><th>공개범위</th><th>요청자</th><th>요청 시각</th>
+              <th aria-label="선택"><input type="checkbox" aria-label="표시된 평가 전체 선택"
+              checked={allSelected} disabled={deleting}
+              ref={(input) => { if (input) input.indeterminate = selected.length > 0 && !allSelected; }}
+              onChange={(e) => changeSelection(new Set(e.target.checked ? visible.map((ev) => ev.evaluation_id) : []))} /></th></tr></thead>
             <tbody>
-              {list.data?.map((ev) => (
-                <tr key={ev.evaluation_id}>
-                  <td className="l">
-                    <Link to={`/history/${encodeURIComponent(ev.evaluation_id)}`}><b>{ev.model_name ?? "(모델 이름 없음)"}</b></Link>
-                    <div className="small muted mono">{ev.evaluation_id}</div>
-                    {ev.error && <div className="small trunc err-text" title={ev.error}>{ev.error}</div>}
-                  </td>
-                  <td className="l">{setName(ev)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
-                  <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
-                  <td><VisibilityBadge visibility={ev.visibility} /></td>
-                  <td><StatusBadge status={ev.status} />{currentStep(ev) && <div className="small muted">{currentStep(ev)}</div>}</td>
-                  <td className="small">{ev.requested_by ?? "—"}</td>
-                  <td className="small">{dateTime(ev.created_at)}</td>
-                  <td><DeleteEvaluation ev={ev} /></td>
-                </tr>
-              ))}
+              {visible.map((ev) => {
+                const failedStep = ev.status === "failed" ? ev.steps.find((step) => step.state === "failed") : undefined;
+                const statusDetail = ev.status === "failed"
+                  ? failedStep?.label ?? ev.error
+                  : currentStep(ev);
+                return (
+                  <tr key={ev.evaluation_id}>
+                    <td className="l">
+                      <b>{ev.model_name ?? "(모델 이름 없음)"}</b>
+                      <div className="small muted mono">{ev.evaluation_id}</div>
+                    </td>
+                    <td>
+                      <StatusBadge status={ev.status} />
+                      {statusDetail && <div className="small">
+                        <span className={ev.status === "failed" ? "trunc err-text" : "muted"} title={ev.error ?? undefined}>{statusDetail}</span>
+                      </div>}
+                    </td>
+                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
+                    <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
+                    <td><VisibilityBadge visibility={ev.visibility} /></td>
+                    <td className="small">{ev.requested_by ?? "—"}</td>
+                    <td className="small">{dateTime(ev.created_at)}</td>
+                    <td><input type="checkbox" aria-label={`${ev.evaluation_id} 선택`} checked={selectedIds.has(ev.evaluation_id)} disabled={deleting}
+                      onChange={(e) => {
+                        const ids = new Set(selectedIds);
+                        if (e.target.checked) ids.add(ev.evaluation_id);
+                        else ids.delete(ev.evaluation_id);
+                        changeSelection(ids);
+                      }} /></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -123,52 +260,108 @@ export function EvaluationHistoryPage() {
 export function EvaluationDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const { me, can } = useSession();
+  return (
+    <>
+      <PageHead title="Evaluation History" info={HISTORY_INFO} inlineInfo action={<Link className="btn plain" to="/history">목록으로</Link>} />
+      <EvaluationCard key={id} id={id} onDeleted={() => navigate("/history")} />
+    </>
+  );
+}
+
+export function EvaluationRunsPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const ids = [...new Set(params.getAll("run").filter(Boolean))];
+  const benchmarks = useBenchmarks();
+  const names = new Map(benchmarks.data?.map((benchmark) => [benchmark.id, benchmark.name]));
+
+  function onDeleted(id: string) {
+    const remaining = ids.filter((current) => current !== id);
+    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true });
+  }
+
+  return (
+    <>
+      <PageHead title="Evaluation Runs"
+        action={<Link className="btn plain" to="/history">Evaluation History</Link>} />
+      {ids.length ? (
+        <div className="col">
+          {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} runIds={ids} onDeleted={() => onDeleted(id)} />)}
+        </div>
+      ) : <ActiveEvaluationCards benchmarkNames={names} />}
+    </>
+  );
+}
+
+function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap<string, string> }) {
+  const list = useEvaluations(false);
+  if (list.isPending) return <Loading />;
+  if (list.error) return <ErrorBox error={list.error} title="진행 중인 평가를 불러오지 못했습니다" />;
+  const active = list.data.filter((ev) => ev.status === "queued" || ev.status === "running");
+  if (!active.length) return <Empty title="진행 중인 평가가 없습니다" />;
+  return (
+    <div className="col">
+      {active.map((status) => <EvaluationCardContent key={status.evaluation_id} status={status}
+        benchmarkName={benchmarkNames.get(status.benchmark_id ?? "")} />)}
+    </div>
+  );
+}
+
+function EvaluationCard({ id, benchmarkNames, runIds, onDeleted }: {
+  id: string; benchmarkNames?: ReadonlyMap<string, string>; runIds?: readonly string[]; onDeleted: () => void;
+}) {
   const ev = useEvaluation(id);
+  if (ev.isPending) return <Loading />;
+  if (ev.error) return <ErrorBox error={ev.error} title={`평가를 불러오지 못했습니다 (${id})`} />;
+  return <EvaluationCardContent status={ev.data} benchmarkName={benchmarkNames?.get(ev.data.benchmark_id ?? "")}
+    runIds={runIds} onDeleted={onDeleted} />;
+}
+
+function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
+  status: EvaluationStatus; benchmarkName?: string; runIds?: readonly string[]; onDeleted?: () => void;
+}) {
+  const id = status.evaluation_id;
+  const { me, can } = useSession();
   const retry = useRetryEvaluation(id);
   const [showRaw, setShowRaw] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const raw = useRaw(id, showRaw);
 
-  if (ev.isPending) return <Loading />;
-  if (ev.error) return <><PageHead title="Evaluation History" /><ErrorBox error={ev.error} title="평가를 불러오지 못했습니다" /><Link to="/history">목록으로</Link></>;
-  const status = ev.data;
   const failed = status.steps.find((s) => s.state === "failed");
   const canRetry = Boolean(me && (status.requested_by === me.id || me.roles.includes("admin")));
   // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
   const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
   const run = (skip: boolean) => retry.mutate({ skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}) });
+  const reportPath = `/report/${encodeURIComponent(id)}`;
+  const reportSearch = runIds ? evaluationRunsSearch(runIds) : "";
 
   return (
-    <>
-      <PageHead title="Evaluation History" info={HISTORY_INFO} action={<Link className="btn plain" to="/history">목록으로</Link>} />
-      <div className="box">
-        <Summary ev={status} />
-        <Steps steps={status.steps} />
-        {status.interrupted_at && <div className="alert">엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다. 멈춘 단계부터 다시 실행할 수 있습니다.</div>}
-        {status.error && !status.interrupted_at && <div className="alert">{status.error}</div>}
-        {failed && canRetry && (
-          <div className="col">
-            <div className="row">
-              <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
-              {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
-                <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
-              )}
-              <label className="field" style={{ flex: "1 1 220px" }}>
-                <span className="sr">모델 API 키</span>
-                <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-              </label>
-            </div>
-            {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
+    <div className="box">
+      <Summary ev={status} benchmarkName={benchmarkName} />
+      <Steps steps={status.steps} />
+      {status.interrupted_at && <div className="alert">엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다. 멈춘 단계부터 다시 실행할 수 있습니다.</div>}
+      {status.error && !status.interrupted_at && <div className="alert">{status.error}</div>}
+      {failed && canRetry && (
+        <div className="col">
+          <div className="row">
+            <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
+            {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
+              <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
+            )}
+            <label className="field" style={{ flex: "1 1 220px" }}>
+              <span className="sr">모델 API 키</span>
+              <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+            </label>
           </div>
-        )}
-        <div className="row">
-          {status.status === "completed" && <Link className="btn" to={`/report/${encodeURIComponent(status.evaluation_id)}`}>리포트 보기</Link>}
-          {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
-          <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={() => navigate("/history")} /></span>
+          {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
         </div>
-        {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+      )}
+      <div className="row">
+        {status.status === "completed" && <Link className="btn" to={reportPath + reportSearch}>리포트 보기</Link>}
+        {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
+        <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={onDeleted} /></span>
       </div>
-    </>
+      {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+    </div>
   );
 }

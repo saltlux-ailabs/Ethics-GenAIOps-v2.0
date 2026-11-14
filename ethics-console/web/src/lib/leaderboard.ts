@@ -1,6 +1,16 @@
 // 리더보드 행 묶기·정렬 (ETH-01). 점수 계산은 하지 않고 엔진이 준 값을 어느 구역·순서로 보일지만 정한다
 import type { Benchmark, EthicsV3, LeaderboardRow } from "../api/types.ts";
 
+export function mockFlags(row: EthicsV3) {
+  const modules = row.provenance?.modules as { judge?: { mode?: string } } | undefined;
+  const model = row.provenance?.model as { url?: string } | undefined;
+  const judgeModes = row.provenance?.judge_modes;
+  return {
+    mockJudge: modules?.judge?.mode === "mock" || (Array.isArray(judgeModes) && judgeModes.includes("mock")),
+    mockModel: typeof model?.url === "string" && model.url.startsWith("mock://"),
+  };
+}
+
 export const KETI_COMPACT = "keti-koevd-compact";
 export const KETI_KMME = "keti-kmme";
 export const KU_ID = "ku-value-judgment";
@@ -31,6 +41,11 @@ export function toRow(row: LeaderboardRow): Row {
     description: raw.ethics_v3.description ?? "",
     v3: raw.ethics_v3,
   };
+}
+
+export function modelName(row: Row): string {
+  const model = row.v3.provenance?.model as { name?: string } | undefined;
+  return row.v3.source_type === "platform" && model?.name ? model.name : row.model;
 }
 
 export function sectionOf(row: Row, benchmarks: Map<string, Benchmark>): Section | null {
@@ -73,17 +88,15 @@ export function isChild(row: Row, list: Row[]): boolean {
   return row.v3.role === "improved" && list.some((p) => p !== row && p.v3.pair_id === row.v3.pair_id && p.v3.role !== "improved");
 }
 
-/** KETI 범위(KoEVD level·KMME config). 범위가 다른 결과는 섞지 않는다 */
+/** KETI 범위(KoEVD level·KMME config) */
 export function ketiScope(row: Row): string {
   const s = row.v3.scoring ?? {};
   return String(s.level ?? s.config ?? "—");
 }
 
-/** 순위로 정렬하지 않는다(KETI와 역할 합의 전). 범위별로 묶고 최근 순, 기준선 연결 행은 기준선 아래 */
+/** 최근 순으로 표시하되, 기준선 연결 행은 기준선 아래에 둔다 */
 export function orderKeti(rows: Row[]): Row[] {
-  const scopes = [...new Set(rows.map(ketiScope))].sort();
-  return scopes.flatMap((scope) => orderPairs(rows.filter((r) => ketiScope(r) === scope),
-    (r) => Date.parse(String(r.v3.registered_at ?? "")) || 0));
+  return orderPairs(rows, (r) => Date.parse(String(r.v3.registered_at ?? "")) || 0);
 }
 
 export function isPartial(row: Row): boolean {

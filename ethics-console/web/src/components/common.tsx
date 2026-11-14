@@ -2,15 +2,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client.ts";
 import type { EthicsV3 } from "../api/types.ts";
+import { mockFlags } from "../lib/leaderboard.ts";
 
 /** 결과 유형 배지. 출처 1개에 내부·mock일 때만 하나씩 더한다 (mock 판정·모델은 합쳐서 표시). flagsOnly면 기본값인 플랫폼 평가는 적지 않는다 */
 export function TypeBadges({ row, flagsOnly = false }: { row: EthicsV3; flagsOnly?: boolean }) {
-  const modules = (row.provenance?.modules ?? {}) as Record<string, { mode?: string } | undefined>;
-  const model = (row.provenance?.model ?? {}) as { url?: string };
-  const judgeModes = (row.provenance?.judge_modes ?? []) as string[];  // 결과등록형 재채점에 쓴 판정기
+  const { mockJudge, mockModel } = mockFlags(row);
   const verification = row.verification === "rescored" ? " · 재채점" : row.verification === "self_reported" ? " · 자가보고" : "";
-  const mockJudge = modules.judge?.mode === "mock" || judgeModes.includes("mock");
-  const mockModel = typeof model.url === "string" && model.url.startsWith("mock://");
   return (
     <span className="badges">
       {row.source_type === "imported"
@@ -71,8 +68,12 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   return <div className="empty box soft"><b>{title}</b>{children}</div>;
 }
 
-/** 화면 설명은 본문에 적지 않고 i 버튼을 눌렀을 때 모달로 보여 준다 */
-function InfoButton({ title, children }: { title: string; children: ReactNode }) {
+export function InfoButton({ title, children, label, className = "info-btn" }: {
+  title: string;
+  children: ReactNode;
+  label?: string;
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -81,10 +82,12 @@ function InfoButton({ title, children }: { title: string; children: ReactNode })
   }, [open]);
   return (
     <>
-      <button type="button" className="info-btn" aria-label={`${title} 설명`} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-          <circle cx="9" cy="9" r="7.25" /><path d="M9 8.25v4.25" /><path d="M9 5.5v.01" />
-        </svg>
+      <button type="button" className={className} aria-label={label ? undefined : `${title} 설명`} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {label ?? (
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="7.25" /><path d="M9 8.25v4.25" /><path d="M9 5.5v.01" />
+          </svg>
+        )}
       </button>
       {open && (
         <dialog ref={dialog} className="modal" aria-labelledby={titleId} onClose={() => setOpen(false)}
@@ -102,11 +105,21 @@ function InfoButton({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-export function PageHead({ title, desc, action, info }: { title: string; desc?: ReactNode; action?: ReactNode; info?: ReactNode }) {
+export function PageHead({ title, desc, action, info, inlineInfo = false }: {
+  title: string;
+  desc?: ReactNode;
+  action?: ReactNode;
+  info?: ReactNode;
+  inlineInfo?: boolean;
+}) {
+  const infoButton = info && <InfoButton title={title}>{info}</InfoButton>;
   return (
     <div className="head">
-      <div><h1 className="h1">{title}</h1>{desc && <p>{desc}</p>}</div>
-      {(action || info) && <div className="row">{action}{info && <InfoButton title={title}>{info}</InfoButton>}</div>}
+      <div>
+        <div className="row"><h1 className="h1">{title}</h1>{inlineInfo && infoButton}</div>
+        {desc && <p>{desc}</p>}
+      </div>
+      {(action || (!inlineInfo && infoButton)) && <div className="row">{action}{!inlineInfo && infoButton}</div>}
     </div>
   );
 }

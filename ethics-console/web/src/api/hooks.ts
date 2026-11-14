@@ -110,11 +110,11 @@ export function useStartEvaluation() {
   });
 }
 
-export function useDeleteEvaluation(id: string) {
+export function useDeleteEvaluation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api<null>(`/api/evaluations/${encodeURIComponent(id)}`, { method: "DELETE" }),
-    onSuccess: () => {
+    mutationFn: (id: string) => api<null>(`/api/evaluations/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    onSuccess: (_, id) => {
       client.removeQueries({ queryKey: ["evaluation", id] });
       client.removeQueries({ queryKey: ["report", id] });
       return Promise.all([client.invalidateQueries({ queryKey: ["evaluations"] }), client.invalidateQueries({ queryKey: ["leaderboard"] })]);

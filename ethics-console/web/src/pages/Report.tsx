@@ -1,6 +1,7 @@
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
+import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { useEvaluation, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -316,6 +317,8 @@ function ReportInfo({ isKeti, isKu, isSnu, nPaired }: { isKeti: boolean; isKu: b
 
 export function ReportPage() {
   const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const runIds = params.getAll("run");
   const report = useReport(id);
   const status = useEvaluation(id);
   const { me, can } = useSession();
@@ -347,7 +350,12 @@ export function ReportPage() {
       <PageHead title="Report Detail"
         desc={<>{String(asDict(r.model).name ?? "")} · <span className="mono">{String(benchmark.id ?? "")}</span> {benchmark.version ? <span className="mono small">({String(benchmark.version)})</span> : null}</>}
         info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} nPaired={nPaired} />}
-        action={<div className="row"><Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>진행 상황</Link><Link className="btn plain" to="/leaderboard">리더보드</Link></div>} />
+        action={<div className="row">
+          {runIds.includes(id)
+            ? <Link className="btn plain" to={evaluationRunsPath(runIds)}>실행 화면으로 돌아가기</Link>
+            : <Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>Evaluation History</Link>}
+          <Link className="btn plain" to="/leaderboard">Leaderboard</Link>
+        </div>} />
       <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>
       {r.status !== "completed" && <div className="alert info">평가가 끝나지 않아 결과 일부만 있습니다.</div>}
 

@@ -138,7 +138,7 @@ describe("ResultSubmissionPage", () => {
     expect(reject.disabled).toBe(true);
     expect(screen.queryByText(/WP1 전문가 검증/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Result Submission 설명" }));
-    expect(screen.getByRole("dialog").textContent).toContain("승인은 리더보드 게시 승인이며 WP1 전문가 검증이 아닙니다.");
+    expect(screen.getByRole("dialog").textContent).toContain("승인은 Leaderboard 게시 승인이며 WP1 전문가 검증이 아닙니다.");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "닫기" }));
 
     const note = screen.getByLabelText(/검토 메모/);
