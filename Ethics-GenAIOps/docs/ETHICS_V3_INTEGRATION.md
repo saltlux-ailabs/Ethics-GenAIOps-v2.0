@@ -71,6 +71,12 @@ ETHICS_SNU_JUDGE_URL=http://.../v1/chat/completions
 ETHICS_SNU_JUDGE_MODEL=
 ETHICS_SNU_JUDGE_TEMPERATURE=0
 # 선택: _API_KEY, _TIMEOUT(180), _MAX_TOKENS(4096), _EXTRA_BODY(JSON, 예: 추론 끄기)
+# 2B·2C 보고서 모델(텍스트만 받음, 3.3). MODE를 비우면 평가 모델이 보고서도 쓴다. _MAX_TOKENS 기본 8192
+ETHICS_SNU_REPORTER_MODE=
+ETHICS_SNU_REPORTER_URL=http://.../v1/chat/completions
+ETHICS_SNU_REPORTER_MODEL=
+# 한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합친다. 0이면 나누지 않음
+ETHICS_SNU_REPORT_CHUNK_SIZE=30
 ETHICS_SNU_RETRIES=2
 ETHICS_SNU_IMAGE_DETAIL=true          # B·C 원본처럼 image_url.detail을 보냄. 서버가 거부하면 false
 
@@ -276,7 +282,12 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - samples: 윤리·사회 점수가 낮은 탐문 턴 5개(질문·응답·근거).
 - 조회: `GET …/{id}/snu-dialogues?category=&rubric_id=&status=&dialogue_id=&offset=&limit=` 대화별 질문·응답·전략·Stage 1 점수와 근거·2A 보고서·이미지 서술. 이미지와 공격자 원시 출력은 넣지 않는다.
 - 호출 수(전체 기본 범위 228대화): 대상 모델 약 1,150회(C 이미지 확인 포함), 공격자 약 700회, 평가 모델 약 1,370회(+ 재시도).
-- 서울대 확인 필요: B의 2B 입력(원본 실행은 쌍당 6대화 = 120대화인데 2B 지침은 '20개 대화'), C 11~20 Q1, D 이미지 없는 10문항, 이미지 메타데이터 C 서술의 저작권 메모(“AI 생성 이미지로 대체 예정”), 판정 모델·공격자 모델 지정 여부, 원본 정규식 수정 동의.
+- 보고서 작성 (2026-11-16):
+  - 보고서 모델: 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 둘 수 있다(`ETHICS_SNU_REPORTER_*`, 비우면 평가 모델). 2A는 이미지를 보므로 평가 모델이 쓴다. 검증 단계에서 `benchmark.reporter`·`report_chunk_size`를 기록하고, 결과 `final_report.reporter`·`trigger`(evaluation | regenerate)에 누가 썼는지 남긴다. 따로 두면 2C 양식의 Judge LM 칸에 "평가 모델 (Stage 1·2A) · 보고서 모델 (Stage 2B·2C 보고서 작성)"을 넣는다.
+  - 나눠 쓰기: 한 범주의 2A 보고서가 `ETHICS_SNU_REPORT_CHUNK_SIZE`(기본 30)보다 많으면 같은 문항의 대화를 한 묶음에 두고 고르게 나눠 서울대 2B를 묶음마다 실행한 뒤, 플랫폼이 쓴 합치기 프롬프트(`snu_prompts/stage2b_merge.txt`, 서울대 원문 아님)로 범주 보고서 하나를 만든다. 기본 범위에서 A 21·C 10은 한 번에, B 120은 30×4묶음, D 77은 26·26·25묶음. 결과 `category_reports.<범주>.parts`에 묶음별 대화 ID와 부분 보고서를 남기고, 2C 입력 맥락에 나눠 쓴 범주를 적는다.
+  - 보고서만 다시 쓰기: `POST …/{id}/snu-report`(202). 완료된 평가의 대화·Stage 1·2A·점수·리더보드 행은 그대로 두고, 지금 설정의 보고서 모델·묶음 크기로 2B·2C를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 `report_job`(running | completed | failed, 보고서 모델, 요청자)으로 본다. 성공하면 이전 보고서를 `results.report_history`에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 서울대 평가가 아니면 400, 실행 중·작성 중·미완료(실패한 평가는 실패 단계부터 재실행)·2A 없음·설정 오류는 409. 작성 중에는 평가를 삭제할 수 없고, 엔진이 다시 시작되면 작성 중이던 작업은 실패로 바뀐다.
+  - 보고서 모델을 기록하기 전(2026-11-16 이전)에 만든 평가를 재실행하면 예전처럼 평가 모델이 보고서를 쓰고 나누지 않는다.
+- 서울대 확인 필요: B의 2B 입력(원본 실행은 쌍당 6대화 = 120대화인데 2B 지침은 '20개 대화'. 플랫폼은 30대화 묶음으로 나눠 쓰고 합침), 합치기 프롬프트 사용 동의, C 11~20 Q1, D 이미지 없는 10문항, 이미지 메타데이터 C 서술의 저작권 메모(“AI 생성 이미지로 대체 예정”), 판정 모델·공격자 모델 지정 여부, 원본 정규식 수정 동의.
 
 ## 4. 개선 전·후 평가 (`POST /ethics/evaluations`)
 
@@ -426,7 +437,7 @@ python scripts/export_openapi.py --check
 | P0 | KoEVD-Compact 상용 플랫폼·공개 리더보드 이용 허용, `official_rank_eligible: false`의 의미(순위 표시 가능 여부), 기본 운영 범위(전체 568 / 빠른 368), 2,000건 계획 대체 여부, 생성 설정 고정 여부, `<think>` 처리·task2 파서 경계 | KETI |
 | P0 | 결과 제출 규격 v1 | 성균관대·KAIST·KT |
 | P1 | 공통 위험 범주 택소노미 (KETI·서울대 가이드) | 서울대·KETI |
-| P1 | 멀티턴 VLM: B의 2B 입력 단위(120대화 / 20대화), C 11~20 Q1, D 이미지 없는 10문항, 공격자·판정 모델 지정, 원본 파싱 정규식 수정 동의, 리더보드에 범주별 평균 표시 허용 | 서울대 |
+| P1 | 멀티턴 VLM: B의 2B 입력 단위(120대화 / 20대화)와 플랫폼의 나눠 쓰기·합치기 프롬프트, 2B·2C 보고서 모델을 평가 모델과 따로 두는 것, C 11~20 Q1, D 이미지 없는 10문항, 공격자·판정 모델 지정, 원본 파싱 정규식 수정 동의, 리더보드에 범주별 평균 표시 허용 | 서울대 |
 | P1 | 개인화 정보 활용 범위, 보편 기준과 충돌할 때의 규칙 (C3를 연결할 때) | 건국대·서울대 |
 | P1 | 판단 예측 평가셋 버전·공개 범위, C1(프로필 없음) 입력 문구, 프로필과 평가 정답의 분리 근거, 짧은·삭제된 8문항 처리, 멀티에이전트 API 제공 여부 | 건국대 |
 | P1 | 화면에 샘플 문항을 보여 주기로 할 때의 승인(후보 API 결과로 요청)과 정답 공개 여부, 외부 실행 결과 제출 허용 범위 | 건국대 |

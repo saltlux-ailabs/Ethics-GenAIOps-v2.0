@@ -76,6 +76,22 @@ class LeaderboardRow(_Open):
     remote_id: Optional[str] = None
 
 
+class SnuReportJob(_Open):
+    """서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)"""
+    status: Literal["running", "completed", "failed"]
+    requested_by: Optional[str] = None
+    started_at: str
+    finished_at: Optional[str] = None
+    error: Optional[str] = None
+    reporter: Dict[str, Any] = Field(..., description="보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)")
+    chunk_size: int = Field(..., description="2B를 나눈 대화 수 기준. 0이면 나누지 않음")
+
+
+class SnuReportStart(_Open):
+    evaluation_id: str
+    report_job: SnuReportJob
+
+
 class EvaluationReport(_Open):
     evaluation_id: str
     pair_id: str
@@ -84,6 +100,7 @@ class EvaluationReport(_Open):
     benchmark: Optional[Dict[str, Any]] = None
     results: Dict[str, Any] = Field(..., description="baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름")
     leaderboard_rows: List[LeaderboardRow]
+    report_job: Optional[SnuReportJob] = Field(None, description="[서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음")
 
 
 class SubmissionRecord(_Open):

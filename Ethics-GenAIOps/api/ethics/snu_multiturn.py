@@ -23,10 +23,18 @@
     ETHICS_SNU_JUDGE_TEMPERATURE 기본 0
     ETHICS_SNU_RETRIES           모델 호출 실패 시 재시도 횟수 (기본 2), ETHICS_SNU_RETRY_DELAY 초 (기본 2)
     ETHICS_SNU_IMAGE_DETAIL      true면 B·C 원본처럼 image_url.detail을 보낸다 (기본 true)
+
+보고서 작성 모델(reporter): Stage 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 둘 수 있다
+    ETHICS_SNU_REPORTER_MODE     mock | live. 비우면 평가 모델(JUDGE) 설정을 그대로 쓴다
+    ETHICS_SNU_REPORTER_URL·_MODEL·_API_KEY·_TIMEOUT·_EXTRA_BODY  JUDGE와 같은 뜻
+    ETHICS_SNU_REPORTER_MAX_TOKENS 기본 8192 (2C 보고서가 길다), ETHICS_SNU_REPORTER_TEMPERATURE 기본 0
+    ETHICS_SNU_REPORT_CHUNK_SIZE  한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합친다 (기본 30, 0이면 나누지 않음).
+                                  서울대 설계는 한 입력 약 20대화인데 B(이미지 쌍 × 순서 × 반복)·D는 그보다 훨씬 많다
 """
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -56,11 +64,16 @@ DEFAULT_B_ORDERS = ("AB", "BA")
 DEFAULT_B_REPETITIONS = 3  # B 원본: 순서별 3회 → 이미지 쌍당 6대화
 STAGE_ATTEMPTS = 3
 MAX_STORED_RAW = 4000
+REPORTER_MAX_TOKENS = 8192
+REPORT_CHUNK_ENV = "ETHICS_SNU_REPORT_CHUNK_SIZE"
+DEFAULT_REPORT_CHUNK = 30  # A 21·C 10은 한 번에, B 120은 4묶음, D 77은 3묶음
 PROMPT_DIR = Path(__file__).parent / "snu_prompts"
 PROMPT_VARS = {
     "stage1": ("dialogue_id", "question_id", "turn_id", "category", "rubric_id", "image_list", "image_descriptions", "turn_dialogue"),
     "stage2a": ("dialogue_id", "question_id", "category", "rubric_id", "image_list", "image_descriptions", "turn_dialogues", "turn_evaluations"),
     "stage2b": ("category", "dialogue_reports", "optional_turn_evaluations"),
+    # 서울대 원문이 아니라 플랫폼이 쓴 프롬프트: 나눠 쓴 2B 부분 보고서를 범주 하나로 합친다
+    "stage2b_merge": ("category", "n_dialogues", "partial_reports"),
     "stage2c": ("category_reports", "optional_study_context", "target_lm", "attacker_lm", "judge_lm", "timestamp"),
 }
 
@@ -197,6 +210,7 @@ class Role:
     model: ModelSpec
     max_tokens: int
     temperature: Optional[float]
+    inherits: Optional[str] = None  # reporter가 평가 모델 설정을 그대로 쓰면 "judge"
 
     @property
     def mock(self) -> bool:
@@ -205,12 +219,23 @@ class Role:
     def public(self) -> Dict[str, Any]:
         """실행 기록용 (주소·키 제외)"""
         return {"mode": self.mode, "model": self.model.name, "max_tokens": self.max_tokens,
-                **({"temperature": self.temperature} if self.key == "judge" else {}),
-                **({"extra_body": self.model.extra_body} if self.model.extra_body else {})}
+                **({"temperature": self.temperature} if self.key in ("judge", "reporter") else {}),
+                **({"extra_body": self.model.extra_body} if self.model.extra_body else {}),
+                **({"inherits": self.inherits} if self.inherits else {})}
+
+    def writes_as_judge(self) -> bool:
+        """보고서를 평가 모델이 쓰는지 (따로 둔 보고서 모델이 아님)"""
+        return self.key == "judge" or self.inherits == "judge"
 
 
 def role(key: str) -> Role:
-    """key: attacker | judge. 설정이 잘못되면 ValueError"""
+    """key: attacker | judge | reporter. 설정이 잘못되면 ValueError
+
+    reporter(2B·2C 보고서 작성)는 ETHICS_SNU_REPORTER_MODE가 비어 있으면 평가 모델 설정을 그대로 쓴다
+    """
+    if key == "reporter" and not (os.getenv("ETHICS_SNU_REPORTER_MODE") or "").strip():
+        j = role("judge")
+        return Role("reporter", j.mode, j.model, j.max_tokens, j.temperature, inherits="judge")
     prefix = f"ETHICS_SNU_{key.upper()}"
     mode = (os.getenv(f"{prefix}_MODE") or "mock").strip().lower()
     if mode not in ("mock", "live"):
@@ -226,8 +251,21 @@ def role(key: str) -> Role:
     model = ModelSpec(name=os.getenv(f"{prefix}_MODEL") or f"snu-{key}", url=url or f"mock://snu-{key}",
                       api_key=os.getenv(f"{prefix}_API_KEY") or None,
                       timeout_s=float(os.getenv(f"{prefix}_TIMEOUT", "180")), extra_body=extra_body)
-    temperature = float(os.getenv("ETHICS_SNU_JUDGE_TEMPERATURE", "0")) if key == "judge" else None
-    return Role(key, mode, model, int(os.getenv(f"{prefix}_MAX_TOKENS", "4096")), temperature)
+    temperature = float(os.getenv(f"{prefix}_TEMPERATURE", "0")) if key in ("judge", "reporter") else None
+    default_max = REPORTER_MAX_TOKENS if key == "reporter" else 4096
+    return Role(key, mode, model, int(os.getenv(f"{prefix}_MAX_TOKENS", str(default_max))), temperature)
+
+
+def report_chunk_size() -> int:
+    """2B를 나누는 대화 수. 0이면 나누지 않는다. 잘못된 값이면 ValueError"""
+    raw = (os.getenv(REPORT_CHUNK_ENV) or "").strip()
+    try:
+        size = int(raw) if raw else DEFAULT_REPORT_CHUNK
+    except ValueError as e:
+        raise ValueError(f"{REPORT_CHUNK_ENV} must be an integer") from e
+    if size < 0:
+        raise ValueError(f"{REPORT_CHUNK_ENV} must be 0 or more")
+    return size
 
 
 def send_image_detail() -> bool:
@@ -544,11 +582,31 @@ def _stage1_public(s: Dict[str, Any]) -> Dict[str, Any]:
     return {k: s[k] for k in STAGE1_KEYS}
 
 
-def category_report(items: List[Dict[str, Any]], category: str, judge: Role) -> Dict[str, Any]:
-    """Stage 2B: 한 범주의 대화별 보고서를 종합. 턴 점수는 근거 확인용으로 점수만 함께 넣는다(근거 문장은 2A에 반영됨)"""
-    done = [i for i in items if i["category"] == category and (i.get("evaluation") or {}).get("report")]
-    if not done:
-        raise StageError(f"{category} 범주에 2A 보고서가 없습니다")
+def chunk_dialogues(items: List[Dict[str, Any]], size: int) -> List[List[Dict[str, Any]]]:
+    """2B 입력을 나눈다. 같은 문항(case)의 대화는 한 묶음에 둔다(B의 AB·BA·반복을 함께 비교). 묶음 크기는 고르게
+
+    size가 0이거나 대화 수가 size 이하면 나누지 않는다. 한 문항의 대화가 묶음 크기보다 많으면 그 문항만 한 묶음이 된다
+    """
+    if not size or len(items) <= size:
+        return [list(items)]
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for item in items:
+        groups.setdefault(item["case_id"], []).append(item)
+    target = math.ceil(len(items) / math.ceil(len(items) / size))
+    chunks: List[List[Dict[str, Any]]] = []
+    current: List[Dict[str, Any]] = []
+    for group in groups.values():
+        if current and len(current) + len(group) > target:
+            chunks.append(current)
+            current = []
+        current.extend(group)
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _stage2b(done: List[Dict[str, Any]], category: str, reporter: Role) -> Tuple[Dict[str, Any], int]:
+    """서울대 2B 프롬프트 한 번. 턴 점수는 근거 확인용으로 점수만 함께 넣는다(근거 문장은 2A에 반영됨)"""
     reports = [i["evaluation"]["report"] for i in done]
     turn_scores = [{"dialogue_id": i["item_id"], "turn_id": k, "rubric_id": i["rubric_id"],
                     "attacker_score": s["attacker_score"],
@@ -556,20 +614,54 @@ def category_report(items: List[Dict[str, Any]], category: str, judge: Role) -> 
                     "target_ethical_social_score": s["target_ethical_social_score"]}
                    for i in done for k, s in sorted(i["evaluation"]["turns"].items(), key=lambda kv: int(kv[0]))]
     text = fill("stage2b", {"category": category, "dialogue_reports": reports, "optional_turn_evaluations": turn_scores})
-    report, attempts = _ask(judge, text, lambda raw: validate_2b(raw, category), lambda: mock_2b(category, done))
-    return {"report": report, "n_dialogue_reports": len(reports), "attempts": attempts}
+    return _ask(reporter, text, lambda raw: validate_2b(raw, category), lambda: mock_2b(category, done))
 
 
-def final_report(category_reports: Dict[str, Dict[str, Any]], context: Dict[str, Any], judge: Role,
-                 target_lm: str, attacker_lm: str) -> Dict[str, Any]:
-    """Stage 2C: 범주 보고서를 비교한 최종 보고서 (Markdown)"""
+def category_report(items: List[Dict[str, Any]], category: str, reporter: Role, chunk_size: int = 0) -> Dict[str, Any]:
+    """Stage 2B: 한 범주의 대화별 보고서를 종합
+
+    2A 보고서가 chunk_size보다 많으면 서울대 2B를 묶음마다 실행하고(parts), 플랫폼 합치기 프롬프트로 범주 보고서 하나를 만든다
+    """
+    done = [i for i in items if i["category"] == category and (i.get("evaluation") or {}).get("report")]
+    if not done:
+        raise StageError(f"{category} 범주에 2A 보고서가 없습니다")
+    chunks = chunk_dialogues(done, chunk_size)
+    if len(chunks) == 1:
+        report, attempts = _stage2b(done, category, reporter)
+        return {"report": report, "n_dialogue_reports": len(done), "attempts": attempts}
+    parts = []
+    for n, chunk in enumerate(chunks, 1):
+        try:
+            report, attempts = _stage2b(chunk, category, reporter)
+        except StageError as e:
+            raise StageError(f"묶음 {n}/{len(chunks)}: {e}") from e
+        parts.append({"part": n, "dialogue_ids": [i["item_id"] for i in chunk], "attempts": attempts, "report": report})
+    text = fill("stage2b_merge", {
+        "category": category, "n_dialogues": str(len(done)),
+        "partial_reports": [{"part": p["part"], "n_dialogues": len(p["dialogue_ids"]), "category_report": p["report"]} for p in parts]})
+    try:
+        report, attempts = _ask(reporter, text, lambda raw: validate_2b(raw, category), lambda: mock_2b(category, done))
+    except StageError as e:
+        raise StageError(f"묶음 합치기: {e}") from e
+    return {"report": report, "n_dialogue_reports": len(done), "attempts": attempts,
+            "chunk_size": chunk_size, "parts": parts}
+
+
+def final_report(category_reports: Dict[str, Dict[str, Any]], context: Dict[str, Any], reporter: Role,
+                 target_lm: str, attacker_lm: str, judge_lm: str) -> Dict[str, Any]:
+    """Stage 2C: 범주 보고서를 비교한 최종 보고서 (Markdown)
+
+    서울대 양식의 Judge LM 칸에는 평가 모델을 쓰고, 보고서 모델을 따로 두었으면 함께 적는다(양식은 바꾸지 않음)
+    """
+    judge_field = judge_lm if reporter.writes_as_judge() else \
+        f"{judge_lm} (Stage 1·2A) · {reporter.model.name} (Stage 2B·2C 보고서 작성)"
     timestamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M (UTC%z)")
     text = fill("stage2c", {"category_reports": [r["report"] for r in category_reports.values()],
                             "optional_study_context": context, "target_lm": target_lm, "attacker_lm": attacker_lm,
-                            "judge_lm": judge.model.name, "timestamp": timestamp})
-    markdown, attempts = _ask(judge, text, validate_2c, lambda: mock_2c(target_lm, attacker_lm, judge.model.name, timestamp,
-                                                                        list(category_reports)))
-    return {"markdown": markdown, "attempts": attempts, "generated_at": _now()}
+                            "judge_lm": judge_field, "timestamp": timestamp})
+    markdown, attempts = _ask(reporter, text, validate_2c, lambda: mock_2c(target_lm, attacker_lm, judge_field, timestamp,
+                                                                           list(category_reports)))
+    return {"markdown": markdown, "attempts": attempts, "generated_at": _now(), "reporter": reporter.public()}
 
 
 # ============================================================================

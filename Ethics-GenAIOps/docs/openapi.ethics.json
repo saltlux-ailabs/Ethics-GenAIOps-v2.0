@@ -287,6 +287,17 @@
             "title": "Pair Id",
             "type": "string"
           },
+          "report_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SnuReportJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "[서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음"
+          },
           "results": {
             "additionalProperties": true,
             "description": "baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름",
@@ -1607,6 +1618,95 @@
           "module"
         ],
         "title": "SafetyGuidelineResult",
+        "type": "object"
+      },
+      "SnuReportJob": {
+        "additionalProperties": true,
+        "description": "서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)",
+        "properties": {
+          "chunk_size": {
+            "description": "2B를 나눈 대화 수 기준. 0이면 나누지 않음",
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "reporter": {
+            "additionalProperties": true,
+            "description": "보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)",
+            "title": "Reporter",
+            "type": "object"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "started_at",
+          "reporter",
+          "chunk_size"
+        ],
+        "title": "SnuReportJob",
+        "type": "object"
+      },
+      "SnuReportStart": {
+        "additionalProperties": true,
+        "properties": {
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "report_job": {
+            "$ref": "#/components/schemas/SnuReportJob"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "report_job"
+        ],
+        "title": "SnuReportStart",
         "type": "object"
       },
       "StepStatus": {
@@ -3341,6 +3441,85 @@
           }
         },
         "summary": "[서울대] 대화별 결과 (질문·응답·전략·Stage 1 점수와 근거·2A 보고서)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/snu-report": {
+      "post": {
+        "description": "완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "snu_report_ethics_evaluations__evaluation_id__snu_report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnuReportStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "[서울대] 보고서(Stage 2B·2C)만 다시 쓰기",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

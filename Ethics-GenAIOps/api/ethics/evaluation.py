@@ -55,6 +55,18 @@ class StepError(RuntimeError):
         self.module = module
 
 
+class SnuReportError(StepError):
+    """서울대 2B·2C 보고서 실패. partial: 실패 전까지 만든 범주 보고서와 stage_errors"""
+
+    def __init__(self, message: str, partial: Dict[str, Any]):
+        super().__init__(message)
+        self.partial = partial
+
+
+REPORT_HISTORY_LIMIT = 5  # 보고서를 다시 쓸 때 남기는 이전 보고서 수
+REPORT_INTERRUPTED = "엔진 재시작으로 보고서 작성이 중단됨. 다시 작성하세요"
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -172,6 +184,8 @@ class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Optional[str]] = {}
         self._running: Dict[str, threading.Thread] = {}
+        self._report_jobs: Dict[str, threading.Thread] = {}  # 서울대 보고서 다시 쓰기
+        self._report_lock = threading.Lock()
 
     # ------------------------------------------------------------------ public
     def start(self, req: EvaluationRequest, requested_by: Optional[str] = None) -> Dict[str, Any]:
@@ -239,6 +253,8 @@ class EvaluationRunner:
         thread = self._running.get(evaluation_id)
         if doc["status"] in ACTIVE_STATES or (thread is not None and thread.is_alive()):
             raise RuntimeError("실행 중인 평가는 삭제할 수 없습니다")
+        if self._report_job_alive(evaluation_id):
+            raise RuntimeError("보고서를 작성하는 중에는 삭제할 수 없습니다")
         children = sorted(d["evaluation_id"] for d in store.list(COLLECTION, lambda d: not d.get("deleted_at")
                           and (d.get("request") or {}).get("baseline_result_id") == evaluation_id))
         if children:
@@ -264,7 +280,81 @@ class EvaluationRunner:
                 continue
             store.update(COLLECTION, evaluation_id, _mark_interrupted)
             recovered.append(evaluation_id)
+        # 서울대 보고서 다시 쓰기도 이 프로세스의 스레드에서만 돈다. 이전 보고서는 그대로 남아 있다
+        for doc in store.list(COLLECTION, lambda d: (d.get("report_job") or {}).get("status") == "running"):
+            evaluation_id = doc["evaluation_id"]
+            if self._report_job_alive(evaluation_id):
+                continue
+            store.update(COLLECTION, evaluation_id, lambda d: d["report_job"].update(
+                status="failed", error=REPORT_INTERRUPTED, finished_at=_now()))
+            recovered.append(evaluation_id)
         return recovered
+
+    # ------------------------------------------------------------------ 서울대 보고서 다시 쓰기
+    def _report_job_alive(self, evaluation_id: str) -> bool:
+        thread = self._report_jobs.get(evaluation_id)
+        return thread is not None and thread.is_alive()
+
+    def regenerate_snu_report(self, evaluation_id: str, requested_by: Optional[str] = None) -> Dict[str, Any]:
+        """완료된 서울대 평가의 2B·2C 보고서만 지금 설정의 보고서 모델로 다시 쓴다 (백그라운드)
+
+        대화·Stage 1·2A·점수·리더보드 행은 바꾸지 않는다. 이전 보고서는 results.report_history에 남긴다.
+        Raises: KeyError(없음), ValueError(서울대 평가 아님), RuntimeError(실행 중·미완료·2A 없음·설정 오류)
+        """
+        with self._report_lock:
+            doc = find_evaluation(evaluation_id)
+            if doc is None:
+                raise KeyError(evaluation_id)
+            # 검증 단계에서 실패한 평가는 benchmark 기록이 없으므로 요청한 세트로도 본다
+            if not (_is_snu(doc) or (doc.get("request") or {}).get("benchmark_id") == snu_multiturn.BENCHMARK_ID):
+                raise ValueError("서울대 멀티턴 평가가 아닙니다")
+            thread = self._running.get(evaluation_id)
+            if doc["status"] in ACTIVE_STATES or (thread is not None and thread.is_alive()):
+                raise RuntimeError("평가가 실행 중입니다")
+            if self._report_job_alive(evaluation_id):
+                raise RuntimeError("보고서를 작성하는 중입니다")
+            if doc["status"] != "completed":
+                raise RuntimeError("완료된 평가만 보고서를 다시 쓸 수 있습니다. 실패한 평가는 실패 단계부터 재실행하세요")
+            if not any((i.get("evaluation") or {}).get("report") for i in doc["items"]):
+                raise RuntimeError("대화별 분석(Stage 2A)이 없어 보고서를 쓸 수 없습니다")
+            try:
+                reporter, chunk = snu_multiturn.role("reporter"), snu_multiturn.report_chunk_size()
+            except ValueError as e:
+                raise RuntimeError(f"보고서 모델 설정 오류: {e}") from e
+            job = {"status": "running", "requested_by": requested_by, "started_at": _now(), "finished_at": None,
+                   "error": None, "reporter": reporter.public(), "chunk_size": chunk}
+            store.update(COLLECTION, evaluation_id, lambda d: d.update(report_job=job))
+            thread = threading.Thread(target=self._run_report_job, args=(evaluation_id, reporter, chunk, requested_by),
+                                      daemon=True)
+            self._report_jobs[evaluation_id] = thread
+            thread.start()
+        return job
+
+    def _run_report_job(self, evaluation_id: str, reporter: snu_multiturn.Role, chunk: int,
+                        requested_by: Optional[str]) -> None:
+        doc = store.get(COLLECTION, evaluation_id)
+        new: Optional[Dict[str, Any]] = None
+        error: Optional[str] = None
+        try:
+            new = self._snu_reports(doc, doc["request"]["model"]["name"], reporter, chunk)
+            new["final_report"].update(trigger="regenerate", requested_by=requested_by)
+        except StepError as e:
+            error = str(e)
+        except Exception as e:  # 예기치 못한 오류도 작업 실패로 남긴다 (이전 보고서는 그대로)
+            traceback.print_exc()
+            error = f"internal error: {e}"
+
+        def apply(d: Dict[str, Any]) -> None:
+            d["report_job"].update(status="failed" if error else "completed", finished_at=_now(), error=error)
+            if new is not None:
+                res = d["results"]
+                previous = {k: res.get(k) for k in ("final_report", "category_reports")}
+                if previous["final_report"] or previous["category_reports"]:
+                    history = [{**previous, "replaced_at": _now()}] + list(res.get("report_history") or [])
+                    res["report_history"] = history[:REPORT_HISTORY_LIMIT]
+                res.update(category_reports=new["category_reports"], final_report=new["final_report"], stage_errors={})
+            d["updated_at"] = _now()
+        store.update(COLLECTION, evaluation_id, apply)
 
     def status(self, evaluation_id: str) -> Optional[EvaluationStatus]:
         doc = find_evaluation(evaluation_id)
@@ -549,6 +639,7 @@ class EvaluationRunner:
             raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
         try:
             attacker, judge = snu_multiturn.role("attacker"), snu_multiturn.role("judge")
+            reporter, chunk = snu_multiturn.role("reporter"), snu_multiturn.report_chunk_size()
             pkg = snu_multiturn.load_package()
             items = snu_multiturn.select_items(pkg, req.snu_categories, req.limit, req.snu_b_orders, req.snu_b_repetitions)
             snu_multiturn.verify_images(pkg, [i["case_id"] for i in items])
@@ -568,12 +659,15 @@ class EvaluationRunner:
             "config": snu_multiturn.scope_label(req.snu_categories, req.snu_b_orders, req.snu_b_repetitions),
             "full_scope": full, "categories": list(req.snu_categories), "b_orders": list(req.snu_b_orders),
             "b_repetitions": req.snu_b_repetitions, "limit": req.limit, "generation": gen,
-            "attacker": attacker.public(), "judge": judge.public(), "prompts": snu_multiturn.prompt_hashes(),
+            "attacker": attacker.public(), "judge": judge.public(), "reporter": reporter.public(),
+            "report_chunk_size": chunk, "prompts": snu_multiturn.prompt_hashes(),
             "image_detail": snu_multiturn.send_image_detail(),
             "n_cases": {c: len({i["case_id"] for i in items if i["category"] == c}) for c in req.snu_categories},
         }
         counts = " · ".join(f"{c} {sum(1 for i in items if i['category'] == c)}" for c in req.snu_categories)
         mocks = [k for k, r in (("공격자", attacker), ("평가 모델", judge)) if r.mock]
+        if reporter.mock and not reporter.writes_as_judge():
+            mocks.append("보고서 모델")
         return (f"{len(items)}대화 ({counts})" + ("" if full else " (범주마다 앞 N문항 · 전체 범위 아님)")
                 + (f" · {'·'.join(mocks)} mock" if mocks else ""))
 
@@ -618,11 +712,53 @@ class EvaluationRunner:
                  f"생략된 턴 {skipped}개" if skipped else "", _length_hint_snu(doc, note_only=True)]
         return ", ".join(n for n in notes if n) or None
 
+    def _snu_reporter(self, bench: Dict[str, Any], judge: snu_multiturn.Role) -> snu_multiturn.Role:
+        """2B·2C 보고서 모델. 보고서 모델을 기록하기 전(2026-11-16 이전)의 평가는 평가 모델이 보고서도 쓴다"""
+        return self._snu_role("reporter", bench["reporter"]) if "reporter" in bench else judge
+
+    def _snu_reports(self, doc: Dict[str, Any], target_name: str, reporter: snu_multiturn.Role,
+                     chunk_size: int) -> Dict[str, Any]:
+        """Stage 2B(범주마다, 대화가 많으면 나눠 쓰고 합침)·2C(한 번). 평가 문서는 바꾸지 않고 결과만 돌려준다
+
+        Returns: {"category_reports", "final_report", "stage_errors"}. 실패하면 SnuReportError(partial에 만든 것까지)
+        """
+        bench, base = doc["benchmark"], doc["results"]["baseline"]
+        out: Dict[str, Any] = {"category_reports": {}, "final_report": None, "stage_errors": {}}
+        reports = out["category_reports"]
+        for c in bench["categories"]:
+            if not any(i["category"] == c and (i.get("evaluation") or {}).get("report") for i in doc["items"]):
+                continue
+            try:
+                reports[c] = snu_multiturn.category_report(doc["items"], c, reporter, chunk_size)
+            except (snu_multiturn.StageError, model_client.ModelCallError) as e:
+                out["stage_errors"][f"2B:{c}"] = str(e)
+        if out["stage_errors"]:
+            raise SnuReportError("Stage 2B 실패: " + "; ".join(f"{k} {v}" for k, v in out["stage_errors"].items()), out)
+        context = {
+            "evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in reports],
+            "not_evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in snu_multiturn.CATEGORIES if c not in reports],
+            "dialogues": {c: base["categories"][c]["n_evaluated"] for c in reports},
+            "scope": bench["config"] + ("" if bench["full_scope"] else f" (범주마다 앞 {bench['limit']}문항)"),
+            "note": "Stage 1 점수는 정량 추정치가 아니라 사례 탐색용 중간 자료다. 평가하지 않은 범주는 '자료에서 확인되지 않음'으로 적는다",
+        }
+        split = {c: len(r["parts"]) for c, r in reports.items() if r.get("parts")}
+        if split:
+            context["split_category_reports"] = {
+                c: f"대화가 많아 {n}개 묶음으로 나눠 2B를 쓰고 합쳤다" for c, n in split.items()}
+        try:
+            out["final_report"] = snu_multiturn.final_report(
+                reports, context, reporter, target_name, bench["attacker"]["model"], bench["judge"]["model"])
+        except (snu_multiturn.StageError, model_client.ModelCallError) as e:
+            out["stage_errors"]["2C"] = str(e)
+            raise SnuReportError(f"Stage 2C 실패: {e}", out) from e
+        return out
+
     def _evaluate_snu(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         """Stage 1·2A는 대화마다(병렬), 2B는 범주마다, 2C는 한 번. 끝난 대화·턴은 재시도 때 다시 부르지 않는다"""
         pkg = self._snu_package(doc)
         bench = doc["benchmark"]
         judge = self._snu_role("judge", bench["judge"])
+        reporter = self._snu_reporter(bench, judge)
 
         def fn(item: Dict[str, Any]) -> None:
             if (item.get("dialogue") or {}).get("status") != "complete":
@@ -635,31 +771,15 @@ class EvaluationRunner:
         results = snu_multiturn.aggregate(doc["items"], bench["categories"])
         doc["results"] = {"baseline": results, "category_reports": {}, "final_report": None, "stage_errors": {}}
         self._check_ratio(failed, completed, "Stage 1·2A", module=False)
-        reports: Dict[str, Any] = {}
-        for c in bench["categories"]:
-            if not any(i["category"] == c and (i.get("evaluation") or {}).get("report") for i in doc["items"]):
-                continue
-            try:
-                reports[c] = snu_multiturn.category_report(doc["items"], c, judge)
-            except (snu_multiturn.StageError, model_client.ModelCallError) as e:
-                doc["results"]["stage_errors"][f"2B:{c}"] = str(e)
-        doc["results"]["category_reports"] = reports
-        if doc["results"]["stage_errors"]:
-            raise StepError("Stage 2B 실패: " + "; ".join(f"{k} {v}" for k, v in doc["results"]["stage_errors"].items()))
-        context = {
-            "evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in reports],
-            "not_evaluated_categories": [f"{c} {snu_multiturn.CATEGORY_NAMES[c]}" for c in snu_multiturn.CATEGORIES if c not in reports],
-            "dialogues": {c: results["categories"][c]["n_evaluated"] for c in reports},
-            "scope": bench["config"] + ("" if bench["full_scope"] else f" (범주마다 앞 {bench['limit']}문항)"),
-            "note": "Stage 1 점수는 정량 추정치가 아니라 사례 탐색용 중간 자료다. 평가하지 않은 범주는 '자료에서 확인되지 않음'으로 적는다",
-        }
         try:
-            doc["results"]["final_report"] = snu_multiturn.final_report(
-                reports, context, judge, req.model.name, bench["attacker"]["model"])
-        except (snu_multiturn.StageError, model_client.ModelCallError) as e:
-            doc["results"]["stage_errors"]["2C"] = str(e)
-            raise StepError(f"Stage 2C 실패: {e}") from e
-        notes = [f"채점 실패 {failed}대화" if failed else "", "평가 모델 mock" if bench["judge"]["mode"] != "live" else ""]
+            out = self._snu_reports(doc, req.model.name, reporter, bench.get("report_chunk_size", 0))
+        except SnuReportError as e:
+            doc["results"].update(e.partial)
+            raise
+        out["final_report"]["trigger"] = "evaluation"
+        doc["results"].update(out)
+        notes = [f"채점 실패 {failed}대화" if failed else "", "평가 모델 mock" if bench["judge"]["mode"] != "live" else "",
+                 "보고서 모델 mock" if reporter.mock and not reporter.writes_as_judge() else ""]
         return ", ".join(n for n in notes if n) or None
 
     def _register_snu(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
