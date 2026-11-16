@@ -344,6 +344,9 @@ export function ReportPage() {
   const nPaired = asDict(results.paired).n_paired;
   const own = ownRows[0];
   const baselineRow = pairRows.find((x) => x.origin_id !== r.evaluation_id && x.role !== "improved");
+  // 서울대 보고서 다시 쓰기: 끝난 평가의 요청자 본인 또는 관리자 (서버와 같은 기준)
+  const canRewriteReport = Boolean(me && r.status === "completed"
+    && (status.data?.requested_by === me.id || me.roles.includes("admin")));
 
   return (
     <>
@@ -359,7 +362,8 @@ export function ReportPage() {
       <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>
       {r.status !== "completed" && <div className="alert info">평가가 끝나지 않아 결과 일부만 있습니다.</div>}
 
-      {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow} />}
+      {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow}
+        reportJob={asDict(r.report_job)} canRewrite={canRewriteReport} />}
       {isKeti && own?.role === "improved" && <KetiComparison own={own} baseline={baselineRow} />}
       {isSnu ? null : isKeti ? <KetiTasks results={results} /> : (
         <section className="col">

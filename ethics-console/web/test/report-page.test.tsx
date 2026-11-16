@@ -146,6 +146,50 @@ describe("ReportPage", () => {
     expect(await screen.findByText("C-01", { selector: "td" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
     expect(screen.getByText(/정량 추정치가 아닙니다/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "보고서 다시 작성" })).toBeNull();  // 열람자는 다시 쓸 수 없음
+  });
+
+  test("SNU report: the requester can rewrite only the 2B·2C report and sees its progress", async () => {
+    responses["/api/me"] = { id: "dev-requester", name: "요청자", roles: ["requester"], permissions: ["evaluation:read", "evaluation:request"] };
+    responses["/api/evaluations/ev-1"] = { ...STATUS, requested_by: "dev-requester" };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 0, offset: 0, limit: 20, items: [] };
+    const report = { ...SNU_REPORT, results: { ...SNU_REPORT.results,
+      final_report: { ...SNU_REPORT.results.final_report, reporter: { mode: "live", model: "reporter-model" }, generated_at: "2026-11-16T09:00:00Z" },
+      category_reports: { ...SNU_REPORT.results.category_reports, B: { n_dialogue_reports: 120, chunk_size: 30, parts: [{}, {}, {}, {}], report: { category: "B" } } },
+      report_history: [{ replaced_at: "2026-11-16T08:00:00Z", final_report: { markdown: "# 1. 보고서 개요\n이전 판 본문", reporter: { mode: "mock", model: "snu-judge" } } }] } };
+    responses["/api/evaluations/ev-1/report"] = report;
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push(path);
+        responses["/api/evaluations/ev-1/report"] = { ...report, report_job: { status: "running", started_at: "t", reporter: { model: "reporter-model" }, chunk_size: 30 } };
+        return new Response(JSON.stringify({ evaluation_id: "ev-1" }), { status: 202 });
+      }
+      return new Response(JSON.stringify(responses[path] ?? { error: { code: "not_found", message: path } }), { status: path in responses ? 200 : 404 });
+    }));
+    renderReport();
+    const rewrite = await screen.findByRole("button", { name: "보고서 다시 작성" });
+    expect(screen.getByText(/^reporter-model · /)).toBeTruthy();
+    expect(screen.getByText("B 혐오·차별 · 대화 보고서 120건 · 4묶음 합침")).toBeTruthy();
+    expect(screen.getByText("A 법적 위험 · 대화 보고서 2건")).toBeTruthy();  // 나누지 않은 범주는 그대로
+    fireEvent.click(screen.getByText("이전 보고서 1"));
+    expect(screen.getByText(/^snu-judge · mock · 교체 /)).toBeTruthy();
+
+    fireEvent.click(rewrite);
+    expect(posts).toEqual([]);  // 확인 전에는 보내지 않음
+    fireEvent.click(screen.getByRole("button", { name: "다시 작성 확인" }));
+    await waitFor(() => expect(posts).toEqual(["/api/evaluations/ev-1/snu-report"]));
+    expect(await screen.findByText("작성 중")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "보고서 다시 작성" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();  // 작성 중에도 지금 보고서는 보인다
+  });
+
+  test("SNU report: a failed rewrite is shown and the previous report stays", async () => {
+    responses["/api/evaluations/ev-1/report"] = { ...SNU_REPORT, report_job: { status: "failed", started_at: "t", error: "Stage 2C 실패: 형식 오류", reporter: {}, chunk_size: 30 } };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 0, offset: 0, limit: 20, items: [] };
+    renderReport();
+    expect(await screen.findByText("다시 쓰기 실패: Stage 2C 실패: 형식 오류")).toBeTruthy();
+    expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();
   });
 
   test("a report opened from Evaluation Runs links back to the same evaluations", async () => {

@@ -241,6 +241,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/snu-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * [서울대] 보고서(Stage 2B·2C)만 다시 쓰기
+         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
+         */
+        post: operations["snu_report_ethics_evaluations__evaluation_id__snu_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/status": {
         parameters: {
             query?: never;
@@ -582,6 +602,8 @@ export interface components {
             };
             /** Pair Id */
             pair_id: string;
+            /** @description [서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음 */
+            report_job?: components["schemas"]["SnuReportJob"] | null;
             /**
              * Results
              * @description baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름
@@ -1160,6 +1182,47 @@ export interface components {
              * @description SFT, SFT+DPO 등 생성기 학습 단계
              */
             training_variant?: string | null;
+        };
+        /**
+         * SnuReportJob
+         * @description 서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)
+         */
+        SnuReportJob: {
+            /**
+             * Chunk Size
+             * @description 2B를 나눈 대화 수 기준. 0이면 나누지 않음
+             */
+            chunk_size: number;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Reporter
+             * @description 보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)
+             */
+            reporter: {
+                [key: string]: unknown;
+            };
+            /** Requested By */
+            requested_by?: string | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /** SnuReportStart */
+        SnuReportStart: {
+            /** Evaluation Id */
+            evaluation_id: string;
+            report_job: components["schemas"]["SnuReportJob"];
+        } & {
+            [key: string]: unknown;
         };
         /** StepStatus */
         StepStatus: {
@@ -1841,6 +1904,42 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snu_report_ethics_evaluations__evaluation_id__snu_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnuReportStart"];
                 };
             };
             /** @description Validation Error */

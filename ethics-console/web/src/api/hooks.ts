@@ -36,7 +36,21 @@ export const useEvaluation = (id: string) =>
   });
 
 export const useReport = (id: string) =>
-  useQuery({ queryKey: ["report", id], queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`) });
+  useQuery({
+    queryKey: ["report", id],
+    queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`),
+    // 서울대 보고서를 다시 쓰는 동안만 다시 불러온다
+    refetchInterval: (query) => (query.state.data?.report_job?.status === "running" ? 2_000 : false),
+  });
+
+/** 서울대 멀티턴: 끝난 평가의 2B·2C 보고서만 다시 쓴다. 진행은 리포트의 report_job으로 본다 */
+export function useRegenerateSnuReport(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
+  });
+}
 
 /** 서울대 멀티턴 대화별 결과 (범주 필터·쪽 나눔) */
 export const useSnuDialogues = (id: string, params: { category: string; offset: number; limit: number }) =>
