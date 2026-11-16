@@ -3,6 +3,7 @@ import type { Benchmark, LeaderboardRow } from "../src/api/types.ts";
 import { deltaClass, formatMetric, pct, pp } from "../src/lib/format.ts";
 import { applyFilters, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
 import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
+import { MENU } from "../src/components/Shell.tsx";
 
 function row(id: string, v3: Record<string, unknown>, model = id): LeaderboardRow {
   return {
@@ -129,5 +130,11 @@ describe("evaluation request", () => {
     expect(unavailableReason(bench("toxicity", { run_api: "POST /benchmark/{session_id}/run" }))).toBe("2차년도 평가 경로");
     expect(unavailableReason(bench("sogang-mm", { status: "pending" }))).toBe("준비 중");
     expect(unavailableReason(smoke)).toBeNull();
+  });
+});
+
+describe("menu", () => {
+  test("Result Submission is gone; checks live under Evaluation History", () => {
+    expect(MENU.map((m) => m.label)).toEqual(["Leaderboard", "Model Evaluation", "Evaluation History"]);
   });
 });

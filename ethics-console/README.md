@@ -8,8 +8,8 @@ React 화면(web/)  ──HTTP──▶  Node.js 서버(server/)  ──서비�
 
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
-| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가), N-5 결과 JSON 제출, N-6 승인 흐름 완료 |
-| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트, ETH-07 결과 제출·검토. ETH-05는 "준비 중" 화면. 다이퀘스트 Router·DataOps 연동은 2026-11-03 제거 |
+| `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가) 완료. N-5 결과 JSON 제출·N-6 승인 흐름은 2026-11-15 콘솔에서 제거(엔진 `/ethics/results` API는 남음) |
+| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트, 연동 점검(`/history/checks`). ETH-07 결과 제출·검토는 2026-11-15 제거. ETH-05는 "준비 중" 화면. 다이퀘스트 Router·DataOps 연동은 2026-11-03 제거 |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
 
@@ -63,10 +63,6 @@ npm run build     # dist/ (git 제외)
 | `GET /api/evaluations/:id/report` | `evaluation:read` | 리포트. 같은 pair 행도 행마다 공개범위 적용, 다른 사람에게는 이메일·내부 모델 주소를 지움 |
 | `GET /api/evaluations/:id/raw` | `evaluation:read` | 원시 실행 기록. 요청자 본인과 `internal:read`만(아니면 403) |
 | `GET /api/evaluations/:id/items` · `/users` · `/keti-items` | `evaluation:read` | 건국대 문항·사용자별, KETI 문항별. 엔진이 받는 질의 키만 전달 |
-| `POST /api/results/validate` · `POST /api/results` | `result:submit` | 제출 JSON(`RESULT_MAX_MB`). 제출자 기록, 201. 검증 실패는 엔진 422 그대로 |
-| `GET /api/results?state=&mine=true` · `/api/results/:id` | `result:read` | 제출자 본인, `result:review`·`internal:read`는 모두, 그 밖에는 승인된 public만 |
-| `POST /api/results/:id/approve` · `/reject` | `result:review` | `{ note, push }`. 반려는 사유 필수, 본인 제출은 검토 불가. 승인은 게시 승인(WP1 전문가 검증 아님). 진행 중 다른 검토는 엔진 409, 시간 제한은 `ENGINE_REVIEW_TIMEOUT_MS` |
-| `POST /api/results/:id/push` | `result:review` | 승인 때 외부 리더보드 전송이 실패한 제출을 재전송. 이미 보낸 행은 건너뜀 |
 
 오류는 모두 `{ "error": { "code", "message", "requestId", "details?" } }` 형식이고, 응답 헤더 `x-request-id`가 `requestId`와 같다.
 

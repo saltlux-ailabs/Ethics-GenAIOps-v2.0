@@ -869,6 +869,13 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
+             * Category Summary
+             * @description 범주 요약 {version, groups:[{id,label,metric,scale,entries:[{key,value,n}]}], truncated}. 없으면 null
+             */
+            category_summary?: {
+                [key: string]: unknown;
+            } | null;
+            /**
              * Delta
              * @default {}
              */

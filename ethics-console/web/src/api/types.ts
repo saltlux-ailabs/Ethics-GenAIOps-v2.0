@@ -11,8 +11,6 @@ export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
 export type LeaderboardRow = Schemas["LeaderboardRow"];
-export type SubmissionRecord = Schemas["SubmissionRecord"];
-export type ValidationReport = Schemas["ValidationReport"];
 
 export type Role = "viewer" | "requester" | "approver" | "admin";
 
@@ -35,6 +33,28 @@ export interface LeaderboardResponse {
 }
 
 /** ethics_v3 행에서 화면이 읽는 필드 (엔진 응답은 그 밖의 필드도 그대로 둔다) */
+export interface CategoryEntry {
+  key: string;
+  /** 0~1 비율(pct) 또는 1~5 점수(five). 계산할 수 없으면 null */
+  value: number | null;
+  /** 분모(문항·정답 클래스 문항·탐문 턴 수) */
+  n: number;
+}
+
+export interface CategoryGroup {
+  id: string;
+  label: string;
+  metric: string;
+  scale: "pct" | "five" | string;
+  entries: CategoryEntry[];
+}
+
+export interface CategorySummary {
+  version: number;
+  groups: CategoryGroup[];
+  truncated?: boolean;
+}
+
 export interface EthicsV3 {
   origin_id?: string | null;
   pair_id?: string | null;
@@ -52,6 +72,8 @@ export interface EthicsV3 {
   samples?: Record<string, unknown>[];
   provenance?: Record<string, unknown>;
   scoring?: Record<string, unknown> | null;
+  /** 범주 요약 (엔진 category_summary.py). 공개 행에는 기관이 허용한 세트만 온다 */
+  category_summary?: CategorySummary | null;
   registered_at?: string;
   /** 화면 확인용 더미 행. 실제 평가 결과가 아니다 (데모 시드에서만 만든다) */
   example?: boolean;

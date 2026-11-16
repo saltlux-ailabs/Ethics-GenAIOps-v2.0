@@ -16,12 +16,6 @@ export interface Config {
     timeoutMs: number;
     getRetries: number;
     healthTimeoutMs: number;
-    /** 결과 승인처럼 엔진이 요청 안에서 재채점하는 호출의 시간 제한 */
-    reviewTimeoutMs: number;
-  };
-  uploads: {
-    /** 결과 제출 JSON 본문 상한 */
-    resultMaxBytes: number;
   };
   auth: {
     mode: AuthMode;
@@ -36,6 +30,8 @@ export interface Config {
   };
   /** 평가 대상 모델 주소 허용 목록(URL 접두). 비우면 제한 없음(개발용). mock://은 항상 허용 */
   modelUrlAllowlist: URL[];
+  /** internal:read 권한이 없는 사용자에게도 범주 요약을 보여 줄 세트 ID. 기관 공개 허용을 확인한 세트만. 기본은 없음 */
+  publicCategorySets: string[];
 }
 
 export class ConfigError extends Error {
@@ -106,10 +102,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       timeoutMs: int("ENGINE_TIMEOUT_MS", 15_000, 1),
       getRetries: int("ENGINE_GET_RETRIES", 2, 0),
       healthTimeoutMs: int("ENGINE_HEALTH_TIMEOUT_MS", 3_000, 1),
-      reviewTimeoutMs: int("ENGINE_REVIEW_TIMEOUT_MS", 600_000, 1),
-    },
-    uploads: {
-      resultMaxBytes: int("RESULT_MAX_MB", 20, 1) * 1024 * 1024,
     },
     auth: {
       mode: "dev",
@@ -123,6 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       db: text("MONGODB_DB") ?? "ethics_console",
     },
     modelUrlAllowlist,
+    publicCategorySets: (text("ETHICS_PUBLIC_CATEGORY_SETS") ?? "").split(",").map((v) => v.trim()).filter(Boolean),
   };
 
   if (problems.length > 0) throw new ConfigError(problems);

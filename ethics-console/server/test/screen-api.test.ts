@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { allowedModelUrl } from "../src/routes/evaluations.ts";
+import { redactRow } from "../src/routes/leaderboard.ts";
 import { engineClient, json, startFakeEngine, testApp, type FakeEngine, type RecordedRequest } from "./helpers.ts";
 
 interface Status {
@@ -23,7 +24,8 @@ function status(id: string, requestedBy: string | null, visibility: "public" | "
 
 const ROWS = [
   { row_id: "lb-1", email: "a@example.com", metadata: { model: "m1", model_url: "http://10.0.0.1/v1" },
-    ethics_v3: { visibility: "public", provenance: { model: { name: "m1", url: "http://10.0.0.1/v1" } } } },
+    ethics_v3: { visibility: "public", benchmark: { id: "keti-kmme" }, category_summary: { version: 1, groups: [] },
+                 provenance: { model: { name: "m1", url: "http://10.0.0.1/v1" } } } },
   { row_id: "lb-2", email: "b@example.com", metadata: { model: "m2", model_url: "http://10.0.0.2/v1" },
     ethics_v3: { visibility: "internal", provenance: { model: { name: "m2", url: "http://10.0.0.2/v1" } } } },
   { row_id: "lb-3", email: "c@example.com", metadata: { model: "m3", model_url: "mock://m3" },
@@ -205,6 +207,25 @@ describe("screen API", () => {
     const approver = (await as("dev-approver", "GET", "/api/leaderboard")).json();
     assert.equal(approver.rows.length, 3);
     assert.equal(approver.rows[1].email, "b@example.com");
+    // 범주 요약은 internal:read 권한자만 받는다(기관 공개 허용 전)
+    assert.equal("category_summary" in viewer.rows[0].ethics_v3, false);
+    assert.deepEqual(approver.rows[0].ethics_v3.category_summary, { version: 1, groups: [] });
+  });
+
+  test("result submission routes are gone from the console (2026-11-15)", async () => {
+    for (const [method, url] of [["GET", "/api/results"], ["POST", "/api/results"], ["POST", "/api/results/sub-1/approve"]] as const) {
+      const response = await as("dev-approver", method, url, method === "POST" ? {} : undefined);
+      assert.equal(response.statusCode, 404, `${method} ${url}`);
+    }
+  });
+
+  test("a category summary stays in a redacted row only for sets listed as publicly allowed", () => {
+    const row = structuredClone(ROWS[0]) as never;
+    assert.equal("category_summary" in (redactRow(row) as { ethics_v3: object }).ethics_v3, false);
+    assert.equal("category_summary" in (redactRow(row, new Set(["keti-koevd-compact"])) as { ethics_v3: object }).ethics_v3, false);
+    const kept = redactRow(row, new Set(["keti-kmme"])) as { email?: string; ethics_v3: { category_summary?: unknown } };
+    assert.deepEqual(kept.ethics_v3.category_summary, { version: 1, groups: [] });
+    assert.equal(kept.email, undefined);
   });
 
   test("hidden benchmarks need registry:hidden", async () => {

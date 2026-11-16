@@ -58,6 +58,43 @@ function Mark({ mark, scale }: { mark: ChartMark; scale: ChartScale }) {
   );
 }
 
+export interface CompareRow {
+  key: string;
+  mine: number | null;
+  other: number | null;
+  nMine: number;
+  nOther: number | null;
+}
+
+/** 두 고정 실행의 범주 값을 한 축에 점 두 개로 놓는다. 고른 모델은 강조색, 비교 모델은 회색 */
+export function CategoryCompareView({ rows, scale, minN, mineLabel, otherLabel }: {
+  rows: CompareRow[]; scale: ChartScale; minN: number; mineLabel: string; otherLabel?: string;
+}) {
+  const fmt = (v: number | null) => (v == null ? "—" : scale === "five" ? v.toFixed(2) : `${(v * 100).toFixed(1)}%`);
+  return (
+    <ul className="chart-list compare-list" aria-label={otherLabel ? `${mineLabel} 대 ${otherLabel} 범주 비교` : `${mineLabel} 범주 값`}>
+      {rows.map((r) => {
+        const small = r.nMine < minN || (r.nOther != null && r.nOther < minN);
+        const text = otherLabel ? `${fmt(r.mine)} / ${fmt(r.other)}` : fmt(r.mine);
+        const counts = otherLabel ? `n ${r.nMine} / ${r.nOther ?? "—"}` : `n ${r.nMine}`;
+        return (
+          <li key={r.key}>
+            <span className={`chart-row compare-row${small ? " small-n" : ""}`} tabIndex={0}
+              aria-label={`${r.key} ${text} ${counts}${small ? " 표본 부족" : ""}`} title={`${r.key} · ${text} · ${counts}`}>
+              <span className="chart-name">{r.key}</span>
+              <span className={`chart-track${scale === "five" ? " chart-track-five" : " compare-track"}`} aria-hidden="true">
+                {r.other != null && <span className="chart-dot compare-other" style={{ left: `${position(r.other, scale)}%` }} />}
+                {r.mine != null && <span className="chart-dot compare-mine" style={{ left: `${position(r.mine, scale)}%` }} />}
+              </span>
+              <span className="chart-value num compare-value">{text}{small && <span className="compare-small"> 표본 부족</span>}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function ChartPanelView({ panel }: { panel: ChartPanel }) {
   const count = panel.sections.reduce((n, s) => n + s.marks.length, 0);
   return (

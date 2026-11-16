@@ -379,3 +379,23 @@ th .small { white-space: normal; font-weight: 400; }
 .chart-axis { display: grid; grid-template-columns: minmax(96px, 34%) 1fr 52px; gap: 8px; padding: 0 4px; }
 .chart-ticks { display: flex; justify-content: space-between; }
 .chart-note { margin: 0; font-size: 12px; }
+/* 범주 비교: 고른 모델(강조색)과 비교 모델(회색)의 점 두 개를 한 축에 */
+.compare-card { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; }
+.compare-list .chart-row { grid-template-columns: minmax(90px, 24%) 1fr auto; gap: 14px; }
+.compare-list .chart-track { margin: 0 6px; }
+.compare-track { background: none; }
+.compare-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--line); }
+.chart-dot.compare-mine { background: var(--accent); z-index: 1; }
+.chart-dot.compare-other { background: var(--chart-muted); }
+.compare-key-other { color: var(--chart-muted); }
+.compare-value { white-space: nowrap; }
+.compare-row.small-n .chart-dot { opacity: 0.45; }
+.compare-small { color: var(--warn); font-weight: 400; }
+/* Evaluation History 보기 전환(실행 목록 | 연동 점검). lb-seg 버튼과 같은 모양의 링크 */
+.history-tabs { align-self: flex-start; }
+.lb-seg a { border-radius: 8px; padding: 6px 12px; min-height: 32px; display: inline-flex; align-items: center; font-size: 13px; color: var(--muted); text-decoration: none; }
+.lb-seg a:hover { color: var(--fg); }
+.lb-seg a[aria-current="page"] { background: var(--panel); color: var(--fg); font-weight: 700; box-shadow: 0 1px 2px rgba(20, 24, 33, 0.12); }
+/* 연동 점검 표: 모델 이름 칸만 줄바꿈하고 나머지는 한 줄(좁으면 표가 가로로 스크롤된다) */
+.check-table td:not(:first-child), .check-table th { white-space: nowrap; }
+.check-table td:first-child { min-width: 180px; }

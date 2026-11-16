@@ -12,7 +12,6 @@ import { registerEvaluationRoutes } from "./routes/evaluations.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
 import { registerLeaderboardRoutes } from "./routes/leaderboard.ts";
 import { registerRegistryRoutes } from "./routes/registry.ts";
-import { registerResultRoutes } from "./routes/results.ts";
 
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -54,8 +53,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerHealthRoutes(app, { engine, db, healthTimeoutMs: config.engine.healthTimeoutMs, version: VERSION });
   registerAuthRoutes(app, { users: deps.users, secret: config.auth.sessionSecret, ttlMinutes: config.auth.sessionTtlMinutes });
   registerRegistryRoutes(app, { engine });
-  registerLeaderboardRoutes(app, { engine });
+  registerLeaderboardRoutes(app, { engine, publicCategorySets: config.publicCategorySets });
   registerEvaluationRoutes(app, { engine, config });
-  registerResultRoutes(app, { engine, config });
   return app;
 }

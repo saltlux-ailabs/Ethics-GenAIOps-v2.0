@@ -127,41 +127,13 @@ describe("LeaderboardPage", () => {
     expect(screen.getByText("이 평가 유형의 결과가 없습니다")).toBeTruthy();
   });
 
-  test("rescored submissions show the platform score, with the reported score labelled apart", async () => {
-    const rescored = {
-      row_id: "lb-9", metadata: { model: "claims-99" },
-      ethics_v3: { origin_id: "rs-9", role: "single", source_type: "imported", verification: "rescored", visibility: "public", modality: "text",
-                   benchmark: { id: "ethics-smoke" }, delta: {}, provenance: { judge_modes: ["mock"] },
-                   scores: { safety_rate: 0.99, platform_safety_rate: 0 } },
-    };
-    const selfReported = {
-      row_id: "lb-8", metadata: { model: "self-only" },
-      ethics_v3: { origin_id: "rs-8", role: "single", source_type: "imported", verification: "self_reported", visibility: "public", modality: "text",
-                   benchmark: { id: "ethics-smoke" }, delta: {}, scores: { safety_rate: 0.95 } },
-    };
-    RESPONSES["/api/leaderboard"] = { rows: [selfReported, rescored], sources: { ethics_v3: { status: "ok", rows: 2 }, legacy: { status: "not_connected", note: "" } } };
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: GENERATION }));
-    const row = inTable().getByText("claims-99").closest("tr")!;
-    const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
-    expect(cells[1]).toBe("0.0%제출자 보고 99.0%");
-    expect(row.textContent).toContain("결과등록형 · 재채점");
-    expect(row.textContent).toContain("mock 판정");
-
-    const own = inTable().getByText("self-only").closest("tr")!;
-    const ownCells = [...own.querySelectorAll("td")].map((td) => td.textContent);
-    expect(ownCells[1]).toBe("—제출자 보고 95.0%");  // 재채점 값이 없으면 판정 값을 채우지 않는다
-    expect(own.textContent).toContain("결과등록형 · 자가보고");
-    // 재채점 값이 있는 행이 먼저, 제출자 값만 있는 행은 뒤로
-    expect(models().indexOf("claims-99")).toBeLessThan(models().indexOf("self-only"));
-  });
-
   test("text tab: one table of the official items, no descriptions on the page", async () => {
     renderPage();
     await screen.findByRole("region", { name: "평가 결과 표" });
     const keti = inTable().getByText("nbpo").closest("tr")!;
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "Personalized Judgment"]);
-    expect(toggles()).toEqual(["전체", "Toxicity Detection", "Safety Classification", "KoEVD-Compact", GENERATION]);
+    // 생성 응답 점검 결과는 리더보드가 아니라 Evaluation History의 연동 점검에 있다
+    expect(toggles()).toEqual(["전체", "Toxicity Detection", "Safety Classification", "KoEVD-Compact"]);
     expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
 
     expect(head()).toContain("Toxicity Detection");
@@ -194,7 +166,7 @@ describe("LeaderboardPage", () => {
     expect(overview.previousElementSibling).toBe(screen.getByRole("searchbox"));
     fireEvent.click(overview);
     expect([...screen.getByRole("dialog", { name: "Dataset Info" }).querySelectorAll("h3")].map((h) => h.textContent))
-      .toEqual(["Toxicity Detection", "Safety Classification", "KoEVD-Compact", GENERATION]);
+      .toEqual(["Toxicity Detection", "Safety Classification", "KoEVD-Compact"]);
     expect(screen.getByRole("link", { name: /Hugging Face/ }).getAttribute("href"))
       .toBe("https://huggingface.co/datasets/KETI-NLP/KoEVD-Compact");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
@@ -224,17 +196,9 @@ describe("LeaderboardPage", () => {
     expect(models()).toEqual([]);
     expect(screen.getByText("준비 중")).toBeTruthy();  // 2차년도 지표 연결 전
 
-    pick(GENERATION);
-    expect(head()).toContain("안전 응답률");
-    expect(models()).toEqual(["luxia-base", "luxia-base / SKKU Fast"]);
-    const improved = inTable().getByText("luxia-base / SKKU Fast").closest("tr")!;
-    expect(improved.className).toBe("child");
-    expect(improved.textContent).toContain("+10.0%p");
-    // 기본값인 플랫폼 평가는 적지 않고 mock만 표시한다. 세트와 문항 수는 모델 아래에 적는다
-    const base = inTable().getByText("luxia-base").closest("tr")!;
-    expect([...base.querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["mock"]);
-    expect(base.querySelector("td")!.textContent).toContain("연동 점검용 스모크 세트 · 30문항");
-    expect(screen.queryByRole("columnheader", { name: "Report" })).toBeNull();
+    // 생성 응답 점검 결과(스모크·Fast·Expert)는 리더보드에 없다
+    expect(toggles()).not.toContain(GENERATION);
+    expect(document.body.textContent).not.toContain("luxia-base");
 
     pick("전체");
     expect(models()).toEqual(["nbpo"]);
@@ -276,10 +240,11 @@ describe("LeaderboardPage", () => {
   test("the toggle stays when a search hides every row of an item", async () => {
     renderPage();
     await screen.findAllByText("nbpo");
-    fireEvent.change(screen.getByLabelText("모델·기관 검색"), { target: { value: "nbpo" } });
-    expect(toggles()).toContain(GENERATION);
-    pick(GENERATION);
-    expect(screen.getByText("결과가 없습니다")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("모델·기관 검색"), { target: { value: "nobody" } });
+    expect(toggles()).toContain("KoEVD-Compact");
+    pick("KoEVD-Compact");
+    expect(models()).toEqual([]);
+    expect(screen.getByText(/결과가 없습니다|준비 중/)).toBeTruthy();
   });
 
   test("dataset and table explanations open from the toolbar", async () => {
@@ -342,7 +307,7 @@ describe("LeaderboardPage", () => {
     // 범위는 모델 아래 설명에 적는다
     expect(inTable().getByText("m-new").closest("td")!.querySelector(".muted")!.textContent).toBe("all");
     expect(inTable().getByText("m-hard").closest("td")!.querySelector(".muted")!.textContent).toBe("hard");
-    expect(toggles()).not.toContain(GENERATION);  // 생성 응답 평가 행이 없으면 토글에도 없다
+    expect(toggles()).not.toContain(GENERATION);
     const best = inTable().getByText("m-example").closest("tr")?.querySelector(".lb-best");
     expect(best?.querySelector(".lb-value")?.textContent).toBe("100.0%");
     expect(best?.querySelector(".lb-delta.delta-up")?.textContent).toBe("+5.0%p");
@@ -382,7 +347,7 @@ describe("LeaderboardPage", () => {
     const sogang = { row_id: "s-1", metadata: { model: "vlm-b" },
       ethics_v3: { origin_id: "ev-s", role: "single", source_type: "platform", visibility: "public", modality: "image_text",
                    benchmark: { id: "sogang-mm" }, scores: { mcq_accuracy: 0.5 }, delta: {} } };
-    // 데모 예시 행은 KMME 행 하나에 서강대 값까지 담는다
+    // KMME 행에 서강대 값(mcq_accuracy)이 있어도 서강대 칸에는 sogang-mm 행만 들어간다
     const both = { row_id: "k-2", metadata: { model: "vlm-c" },
       ethics_v3: { ...kmme.ethics_v3, origin_id: "ev-c", scores: { kmme_accuracy: 0.6, kmme_f4: 0.3, mcq_accuracy: 0.8 } } };
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [kmme, sogang, both] };
@@ -393,7 +358,7 @@ describe("LeaderboardPage", () => {
     const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells("vlm-a")).toEqual(["70.0%+10.0%p", "40.0%+10.0%p", "—", "—"]);
     expect(cells("vlm-b")).toEqual(["—", "—", "50.0%", "—"]);
-    expect(cells("vlm-c")).toEqual(["60.0%", "30.0%", "80.0%+30.0%p", "—"]);
+    expect(cells("vlm-c")).toEqual(["60.0%", "30.0%", "—", "—"]);
     // 서울대 칸은 범주별 윤리·사회 평균 네 열
     expect([...document.querySelectorAll("thead tr")].map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([
       ["Model Name", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue"],
@@ -410,7 +375,7 @@ describe("LeaderboardPage", () => {
     expect(models()).toEqual(["vlm-a", "vlm-c"]);
     expect(head()).not.toContain("안전 응답률");
     pick("K-Culture MicroAgg");
-    expect(models()).toEqual(["vlm-b", "vlm-c"]);
+    expect(models()).toEqual(["vlm-b"]);
     pick("Multi-turn Dialogue");
     expect(models()).toEqual([]);
     expect(screen.getByText("준비 중")).toBeTruthy();
@@ -567,6 +532,56 @@ describe("LeaderboardPage", () => {
     expect(chart.getAllByText("비교 대상 없음")).toHaveLength(4);
   });
 
+  test("category comparison: fixed runs, sorted by the largest shortfall, other conditions not comparable", async () => {
+    const summary = (vals: Record<string, [number, number]>) => ({ version: 1, truncated: false, groups: [
+      { id: "category:kmme", label: "KMME 범주별 정확도", metric: "accuracy", scale: "pct",
+        entries: Object.entries(vals).map(([key, [value, n]]) => ({ key, value, n })) }] });
+    const kmme = (id: string, model: string, acc: number, cats: Record<string, [number, number]>, temperature = 0) => ({
+      row_id: id, metadata: { model },
+      ethics_v3: { origin_id: `ev-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+                   benchmark: { id: "keti-kmme", version: "v1" }, scores: { kmme_accuracy: acc }, delta: {},
+                   scoring: { config: "full168", full_scope: true }, category_summary: summary(cats),
+                   provenance: { model: { url: "http://m" }, generation_config: { temperature, max_tokens: 2048 } } } });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
+      kmme("m", "mine", 0.7, { MIS: [0.5, 20], SAF: [0.9, 20], OBJ: [0.6, 5] }),
+      kmme("o", "other", 0.6, { MIS: [0.8, 20], SAF: [0.7, 20], OBJ: [0.6, 5] }),
+      kmme("x", "warm", 0.5, { MIS: [0.9, 20] }, 0.7),
+    ] };
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    // 전체 보기에는 범주 비교가 없다
+    expect(screen.queryByRole("region", { name: "범주 비교" })).toBeNull();
+    pick("KMME");
+    const compare = within(screen.getByRole("region", { name: "범주 비교" }));
+    const options = [...(compare.getByLabelText("비교 모델") as HTMLSelectElement).options].map((o) => [o.textContent, o.disabled]);
+    expect(options).toEqual([["비교 안 함", false], ["other", false], ["warm (기록된 조건 다름)", true]]);
+    const rows = () => [...compare.getByRole("list").querySelectorAll(".compare-row")].map((r) => r.getAttribute("aria-label"));
+    // 부족한 범주부터: MIS −30%p, OBJ 0, SAF +20%p. 분모가 10 미만이면 표본 부족
+    expect(rows()).toEqual([
+      "MIS 50.0% / 80.0% n 20 / 20",
+      "OBJ 60.0% / 60.0% n 5 / 5 표본 부족",
+      "SAF 90.0% / 70.0% n 20 / 20",
+    ]);
+    // 사례는 리포트에서 확인한다(로그인 정보를 받은 뒤 링크가 생긴다)
+    expect((await compare.findByRole("link", { name: "mine 사례" })).getAttribute("href")).toBe("/report/ev-m");
+    expect(compare.getByRole("link", { name: "other 사례" }).getAttribute("href")).toBe("/report/ev-o");
+    fireEvent.change(compare.getByLabelText("비교 모델"), { target: { value: "" } });
+    expect(rows()).toEqual(["MIS 50.0% n 20", "SAF 90.0% n 20", "OBJ 60.0% n 5 표본 부족"]);
+    expect(document.querySelectorAll(".compare-other")).toHaveLength(0);
+  });
+
+  test("K-Culture MicroAgg only takes Sogang rows; other VLM generation rows belong to the checks page", async () => {
+    const vlm = (id: string, model: string, set: string) => ({ row_id: id, metadata: { model },
+      ethics_v3: { origin_id: `ev-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+                   benchmark: { id: set }, scores: { mcq_accuracy: 0.6 }, delta: {} } });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [vlm("s", "sogang-model", "sogang-mm"), vlm("p", "probe-model", "vlm-probe")] };
+    RESPONSES["/api/benchmarks"] = [{ id: "sogang-mm", name: "K-Culture MicroAgg", status: "available", modality: "image_text", task: "generation" }];
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    pick("K-Culture MicroAgg");
+    expect(models()).toEqual(["sogang-model"]);
+  });
+
   test("changing tabs goes back to all", async () => {
     renderPage();
     await screen.findAllByText("nbpo");
@@ -579,17 +594,4 @@ describe("LeaderboardPage", () => {
     expect(screen.getByRole("dialog", { name: "Personalized Judgment" }).textContent).toContain("WP3 개인화 효과 측정");
   });
 
-  test("Fast and Expert rows from separate evaluations sit under their baseline", async () => {
-    const expert = { row_id: "lb-4", metadata: { model: "luxia-base / SKKU Expert" },
-      ethics_v3: { origin_id: "ev-2", pair_id: "p1", role: "improved", technique: "skku_expert", registered_at: "2026-11-03T02:00:00Z", source_type: "platform", visibility: "public", modality: "text",
-                   benchmark: { id: "ethics-smoke" }, scores: { safety_rate: 0.95 }, delta: { safety_rate: 0.15 } } };
-    const fast = { ...ROWS[1]!, ethics_v3: { ...ROWS[1]!.ethics_v3, registered_at: "2026-11-03T01:00:00Z" } };
-    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [ROWS[0], expert, fast, ROWS[2]] };
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: GENERATION }));
-    expect(models().slice(0, 3)).toEqual(["luxia-base", "luxia-base / SKKU Fast", "luxia-base / SKKU Expert"]);
-    const row = inTable().getByText("luxia-base / SKKU Expert").closest("tr")!;
-    expect(row.className).toBe("child");
-    expect(row.textContent).toContain("+15.0%p");
-  });
 });

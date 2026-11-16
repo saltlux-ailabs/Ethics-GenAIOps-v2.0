@@ -52,18 +52,6 @@ function handler(req: RecordedRequest, res: Parameters<Parameters<FakeEngine["ha
     }
     if (match[2] === "raw") return json(res, 200, { evaluation_id: found.evaluation_id, request: { email: "owner@example.com", model: { url: URL_A } } });
   }
-  const review = /^\/ethics\/results\/([^/]+)\/(approve|reject|push)$/.exec(url.pathname);
-  if (review) {
-    setTimeout(() => json(res, 200, { submission_id: review[1], state: "approved", action: review[2] }), 120);
-    return;
-  }
-  if (url.pathname === "/ethics/results") {
-    return json(res, 200, [{
-      submission_id: "sub-1", state: "approved", validation: {}, created_at: "t", updated_at: "t",
-      submitted_by: "kaist.user@example.com", reviewed_by: "dev-approver",
-      submission: { visibility: "public", email: "kaist.user@example.com", attachments: ["http://10.0.0.9/log.txt"], model_name: "nbpo" },
-    }]);
-  }
   json(res, 404, { detail: "Not Found" });
 }
 
@@ -74,8 +62,7 @@ describe("visibility boundaries", () => {
 
   before(async () => {
     engine = await startFakeEngine(handler);
-    // 일반 호출 제한 50ms, 승인 제한 2초: 승인(120ms)은 일반 제한으로는 시간 초과
-    app = testApp({ engine: engineClient(engine.url, { timeoutMs: 50, getRetries: 0 }), env: { ENGINE_REVIEW_TIMEOUT_MS: "2000" } });
+    app = testApp({ engine: engineClient(engine.url, { timeoutMs: 50, getRetries: 0 }) });
     await app.ready();
     for (const id of ["dev-viewer", "dev-requester", "dev-approver", "dev-admin"]) {
       tokens[id] = (await app.inject({ method: "POST", url: "/api/auth/dev-login", payload: { userId: id } })).json().token;
@@ -144,18 +131,6 @@ describe("visibility boundaries", () => {
     assert.equal(list.find((e) => e.evaluation_id === "ev-mine-public")?.requested_by, "dev-requester");
   });
 
-  test("approved submissions hide contact details from other viewers", async () => {
-    const [viewer] = (await send("dev-viewer", "GET", "/api/results")).json();
-    assert.equal(viewer.submission.email, undefined);
-    assert.equal(viewer.submission.attachments, undefined);
-    assert.equal(viewer.submitted_by, null);
-    assert.equal(viewer.reviewed_by, null);
-    assert.equal(viewer.submission.model_name, "nbpo");
-    const [approver] = (await send("dev-approver", "GET", "/api/results")).json();
-    assert.equal(approver.submission.email, "kaist.user@example.com");
-    assert.equal(approver.submitted_by, "kaist.user@example.com");
-  });
-
   const request = (extra: object) => ({ model: { name: "m", url: "mock://m" }, benchmark_id: "ethics-smoke", ...extra });
 
   test("a hidden evaluation cannot be used as a baseline", async () => {
@@ -173,19 +148,5 @@ describe("visibility boundaries", () => {
     const publicBaseline = await send("dev-requester", "POST", "/api/evaluations", request({ baseline_result_id: "ev-a" }));
     assert.equal(publicBaseline.statusCode, 202);
     assert.equal((await send("dev-requester", "POST", "/api/evaluations", request({ baseline_result_id: "missing" }))).statusCode, 404);
-  });
-
-  test("review calls get their own time limit", async () => {
-    const approved = await send("dev-approver", "POST", "/api/results/sub-1/approve", {});
-    assert.equal(approved.statusCode, 200, approved.body);
-    const rejected = await send("dev-approver", "POST", "/api/results/sub-1/reject", { note: "사유" });
-    assert.equal(rejected.statusCode, 200, rejected.body);
-  });
-
-  test("remote push retry needs result:review", async () => {
-    assert.equal((await send("dev-viewer", "POST", "/api/results/sub-1/push")).statusCode, 403);
-    const pushed = await send("dev-approver", "POST", "/api/results/sub-1/push");
-    assert.equal(pushed.statusCode, 200, pushed.body);
-    assert.equal(pushed.json().action, "push");
   });
 });

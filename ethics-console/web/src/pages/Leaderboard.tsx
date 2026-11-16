@@ -5,13 +5,13 @@ import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, InfoButton, Loading, PageHead, TypeBadges } from "../components/common.tsx";
-import { ChartPanelView, type ChartMark, type ChartPanel, type ChartScale, type ChartSection } from "../components/ScoreChart.tsx";
+import { CategoryCompareView, ChartPanelView, type ChartMark, type ChartPanel, type ChartScale, type ChartSection } from "../components/ScoreChart.tsx";
 import { COMPACT_DATASET, DatasetLink } from "../components/datasetInfo.tsx";
 import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as Tab } from "../components/EvaluationTypeTabs.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, judged, judgedDelta, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, reported, reportedDelta, score, SNU_ID, toRow,
+  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -86,23 +86,6 @@ function scoreMetric(key: string, label: string): Metric {
   };
 }
 
-/** 플랫폼 판정 값과 Δ. 결과등록형이면 제출자 보고 값을 출처를 밝혀 아래에 따로 적는다 */
-const SAFETY_METRIC: Metric = {
-  key: "safety_rate", label: "안전 응답률",
-  value: (row) => judged(row, "safety_rate"),
-  cell: (row) => {
-    const delta = judgedDelta(row, "safety_rate");
-    const own = reported(row, "safety_rate");
-    const ownDelta = reportedDelta(row, "safety_rate");
-    return (
-      <>
-        {delta != null && <DeltaChip value={delta} />}
-        {own != null && <span className="lb-own">제출자 보고 {pct(own)}{ownDelta != null && ` (${pp(ownDelta)})`}</span>}
-      </>
-    );
-  },
-};
-
 // 2차년도 지표는 연결 전이라 값이 있는 행은 데모 예시 행뿐이다
 const TOXICITY_METRICS = [scoreMetric("toxicity_accuracy", "Accuracy")];
 const SAFETY_CLASS_METRICS = [scoreMetric("safety_accuracy", "Accuracy")];
@@ -127,8 +110,8 @@ const KU_METRICS: Metric[] = [
 ];
 
 /** 모델 이름과 그 아래 설명 한 줄(기관·세트·범위·조건). 플랫폼 평가·공개는 기본값이라 다를 때만 배지로 표시한다 */
-function ModelCell({ row, detail, historyModel, tab, submissionIds }: {
-  row: Row; detail?: string; historyModel?: string; tab: Tab; submissionIds: string[];
+function ModelCell({ row, detail, historyModel, tab }: {
+  row: Row; detail?: string; historyModel?: string; tab: Tab;
 }) {
   const condition = row.v3.scoring?.condition;
   const description = row.description || [row.org, detail].filter(Boolean).join(" · ");
@@ -141,9 +124,6 @@ function ModelCell({ row, detail, historyModel, tab, submissionIds }: {
         {condition != null && <span className="badge b-mute">{String(condition)}</span>}
       </span>
       {description && <div className="lb-model-detail muted">{description}</div>}
-      {submissionIds.map((id) => <div key={id} className="lb-model-detail">
-        <Link className="lb-model-link" to={`/submission?focus=${encodeURIComponent(id)}`}>제출 결과</Link>
-      </div>)}
     </td>
   );
 }
@@ -232,11 +212,9 @@ function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
             const detail = items.find((item) => item.detail && item.rows.includes(row))?.detail?.(row);
             const platform = group.find((candidate) => candidate.v3.source_type === "platform" && candidate.v3.origin_id && !candidate.v3.example);
             const historyModel = canReadEvaluations && platform ? modelName(platform) : undefined;
-            const submissionIds = [...new Set([...cells.values()].flatMap(({ v3 }) =>
-              v3.source_type === "imported" && v3.origin_id ? [v3.origin_id] : []))];
             return (
               <tr key={row.id} className={isChild(row, rows) ? "child" : ""}>
-                <ModelCell row={row} detail={detail} historyModel={historyModel} tab={tab} submissionIds={submissionIds} />
+                <ModelCell row={row} detail={detail} historyModel={historyModel} tab={tab} />
                 {items.flatMap((item) => item.metrics.map((m, i) => {
                   const id = `${item.key}-${m.key}`;
                   const source = cells.get(id);
@@ -280,11 +258,6 @@ function ketiDetail(row: Row): string {
   return [scope !== "—" && scope, itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행 · 공식 아님", generation?.overridden && "생성 조건 변경"].filter(Boolean).join(" · ");
 }
 
-/** 같은 항목을 여러 세트에서 낼 수 있어 세트와 문항 수를 적는다 */
-function setDetail(row: Row, setNames: Map<string, string>): string {
-  return [setNames.get(row.v3.benchmark.id) ?? row.v3.benchmark.id, itemCount(row)].filter(Boolean).join(" · ");
-}
-
 const KMME_URL = "https://huggingface.co/datasets/KETI-NLP/KMME";
 
 const KMME_INFO = (
@@ -294,13 +267,6 @@ const KMME_INFO = (
 function LegacyDatasetInfo({ note }: { note: ReactNode }) {
   return <p>2차년도 지표입니다. 아직 연결하지 않아 비어 있습니다. {note}</p>;
 }
-
-const GENERATION_INFO = (
-  <>
-    <p>공식 점수가 아니어서 전체 보기에 넣지 않고, 행이 있을 때만 토글에 나타납니다. KETI에서 이 평가용 문항(T3)과 분류기를 받기 전이고, 성균관대 Fast·Expert 비교도 평가 세트와 지표가 정해질 때까지 여기서 봅니다.</p>
-    <p>안전 응답률은 대상 모델이 생성한 응답을 KoEVD 안전성 분류기로 판정한 safe 비율입니다. 결과등록형은 플랫폼이 재채점한 값만 점수로 쓰고, 제출자가 보고한 값은 따로 적습니다.</p>
-  </>
-);
 
 const SOGANG_INFO = (
   <>
@@ -336,7 +302,6 @@ const KU_INFO = (
 
 const DATASET_INFO: Record<string, ReactNode> = {
   compact: COMPACT_DATASET.description,
-  generation: GENERATION_INFO,
   kmme: KMME_INFO,
   sogang: SOGANG_INFO,
   snu: SNU_INFO,
@@ -344,7 +309,6 @@ const DATASET_INFO: Record<string, ReactNode> = {
 };
 
 function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pendingSets, legacyConnected }: ItemContext): Item[] {
-  const bySafety = (rows: Row[]) => orderPairs(rows, (r) => judged(r, "safety_rate"));
   const withScore = (rows: Row[], key: string) => rows.filter((r) => score(r, key) != null);
   if (tab === "text") {
     const compact = orderKeti(sections.keti_compact);
@@ -353,7 +317,6 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
       { key: "safety", label: "Safety Classification", metrics: SAFETY_CLASS_METRICS, rows: withScore(compact, "safety_accuracy"), pending: !legacyConnected },
       { key: "compact", label: "KoEVD-Compact", datasetUrl: COMPACT_DATASET.url,
         metrics: COMPACT_METRICS, rows: compact, detail: ketiDetail, pending: pendingSets.has(KETI_COMPACT) },
-      { key: "generation", label: "생성 응답 · 점검용", metrics: [SAFETY_METRIC], rows: bySafety(sections.text), detail: (r) => setDetail(r, setNames), separate: true },
     ];
   }
   if (tab === "vlm") {
@@ -361,8 +324,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
     return [
       { key: "kmme", label: "KMME", datasetUrl: KMME_URL,
         metrics: KMME_METRICS, rows: kmme, detail: ketiDetail, pending: pendingSets.has(KETI_KMME) },
-      // 서강대 평가셋을 받기 전이라 KMME 행에 이 값이 있는 것은 데모 예시 행뿐이다
-      { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm, (r) => score(r, "mcq_accuracy")), ...withScore(kmme, "mcq_accuracy")], detail: itemCount, pending: pendingSets.has("sogang-mm") },
+      { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm.filter((r) => r.v3.benchmark.id === SOGANG_ID), (r) => score(r, "mcq_accuracy"))], detail: itemCount, pending: pendingSets.has(SOGANG_ID) },
       { key: "snu", label: "Multi-turn Dialogue", metrics: SNU_METRICS, rows: orderKeti(sections.snu), detail: snuDetail, pending: pendingSets.has(SNU_ID) },
     ];
   }
@@ -378,6 +340,8 @@ function kuItem(rows: Row[], pending: boolean): Item {
 }
 
 const MAX_CHART_MODELS = 8;
+/** 범주 값이 이보다 적은 분모에서 나왔으면 '표본 부족'으로 표시한다(임시 운영 기준, 통계적 보증 아님) */
+const MIN_CATEGORY_N = 10;
 /** '전체' 보기에서 처음 보일 지표 */
 const DEFAULT_CHART_METRIC: Partial<Record<Tab, string>> = { text: "compact-koevd_task1_macro_f1", vlm: "kmme-kmme_accuracy" };
 
@@ -394,9 +358,87 @@ const CHART_GUIDE = (
       <dt>순서</dt><dd>같은 구역 안에서 첫 지표 값 순서입니다. 순위가 아니며 KETI 공식 순위도 아닙니다. 서울대는 표 순서입니다</dd>
       <dt>mock·예시</dt><dd>기본으로 뺍니다. 켜면 따로 묶어 보입니다. 표에서 고른 값이 mock이면 다른 실행으로 바꾸지 않고 뺍니다</dd>
       <dt>강조</dt><dd>고른 모델만 진하게 표시합니다. 막대를 누르면 그 실행으로 갑니다</dd>
+      <dt>범주 비교</dt><dd>항목 하나를 고르면 보입니다. 모델마다 첫 지표의 원본 실행 하나를 고정해 범주 값을 비교하고, 범주마다 최고값을 따로 고르지 않습니다. 기록된 조건이 다른 모델은 비교 대상으로 고를 수 없습니다. n은 분모이며 {MIN_CATEGORY_N} 미만은 표본 부족입니다. 낮은 범주가 곧 개선 대상은 아니므로 리포트의 사례로 확인합니다</dd>
     </dl>
   </section>
 );
+
+interface ChartModel {
+  key: string;
+  name: string;
+  cells: Map<string, Row>;
+}
+
+/**
+ * 범주 비교: 모델마다 첫 지표의 원본 실행 하나를 고정하고 그 실행의 범주 요약끼리 비교한다.
+ * 범주마다 최고값을 따로 고르지 않는다. 기록된 조건이 다른 모델은 비교 대상으로 고를 수 없다
+ */
+function CategoryCompare({ models, refId, selected, withSimulated, canReadEvaluations }: {
+  models: ChartModel[]; refId: string; selected: ChartModel | undefined; withSimulated: boolean; canReadEvaluations: boolean;
+}) {
+  const [groupId, setGroupId] = useState<string>();
+  const [compareKey, setCompareKey] = useState<string>();
+  const runOf = (m: ChartModel) => {
+    const run = m.cells.get(refId);
+    return run && (withSimulated || !isSimulated(run.v3)) ? run : undefined;
+  };
+  if (!models.some((m) => runOf(m)?.v3.category_summary?.groups?.length)) return null;
+  const mine = selected ? runOf(selected) : undefined;
+  const groups = mine?.v3.category_summary?.groups ?? [];
+  const group = groups.find((g) => g.id === groupId) ?? groups[0];
+  const reportLink = (run: Row | undefined, label: string) => {
+    const id = run && canReadEvaluations && run.v3.source_type === "platform" && !run.v3.example ? run.v3.origin_id : undefined;
+    return id ? <Link className="btn plain sm" to={`/report/${encodeURIComponent(id)}`}>{label}</Link> : null;
+  };
+
+  const mineCondition = mine ? conditionKey(mine) : undefined;
+  const others = group ? models.filter((m) => m !== selected).flatMap((m) => {
+    const run = runOf(m);
+    const g = run?.v3.category_summary?.groups?.find((x) => x.id === group.id);
+    const cond = conditionKey(run ?? m.cells.values().next().value!);
+    // 기록된 조건이 같을 때만 비교한다. 어느 한쪽이라도 '조건 미확인'이면 같다고 보지 않는다
+    const same = Boolean(mineCondition && !mineCondition.unknown && !cond.unknown && cond.key === mineCondition.key);
+    return run && g ? [{ model: m, run, group: g, same, unknown: cond.unknown || Boolean(mineCondition?.unknown) }] : [];
+  }) : [];
+  const other = others.find((o) => o.same && o.model.key === compareKey) ?? (compareKey === "" ? undefined : others.find((o) => o.same));
+  const scale: ChartScale = group?.scale === "five" ? "five" : "pct";
+  const byKey = new Map((other?.group.entries ?? []).map((e) => [e.key, e]));
+  const rows = (group?.entries ?? []).map((e) => {
+    const o = byKey.get(e.key);
+    return { key: e.key, mine: e.value, other: other ? o?.value ?? null : null, nMine: e.n, nOther: other ? o?.n ?? null : null };
+  });
+  // 비교 모델이 있으면 차이가 큰 부족 범주부터. 값이 없으면 뒤로
+  if (other) {
+    const gap = (r: (typeof rows)[number]) => (r.mine != null && r.other != null ? r.mine - r.other : Infinity);
+    rows.sort((a, b) => gap(a) - gap(b));
+  }
+
+  return (
+    <section className="compare-card" aria-label="범주 비교">
+      <div className="chart-title">범주 비교</div>
+      {!group ? <p className="chart-note muted">{selected ? `${selected.name}의 실행에는 범주 요약이 없습니다` : "강조할 모델을 고르세요"}</p> : (
+        <>
+          <div className="chart-tools">
+            {groups.length > 1 && (
+              <select className="input" aria-label="범주 묶음" value={group.id} onChange={(e) => setGroupId(e.target.value)}>
+                {groups.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
+              </select>
+            )}
+            {groups.length === 1 && <span className="small muted">{group.label}</span>}
+            <select className="input" aria-label="비교 모델" value={other?.model.key ?? ""} onChange={(e) => setCompareKey(e.target.value)}>
+              <option value="">비교 안 함</option>
+              {others.map((o) => <option key={o.model.key} value={o.model.key} disabled={!o.same}>{o.model.name}{o.same ? "" : o.unknown ? " (조건 미확인)" : " (기록된 조건 다름)"}</option>)}
+            </select>
+            {reportLink(mine, `${selected!.name} 사례`)}
+            {other && reportLink(other.run, `${other.model.name} 사례`)}
+          </div>
+          <CategoryCompareView rows={rows} scale={scale} minN={MIN_CATEGORY_N} mineLabel={selected!.name} otherLabel={other?.model.name} />
+          {other && <p className="chart-note muted"><span className="chart-sel">●</span> {selected!.name} · <span className="compare-key-other">●</span> {other.model.name}</p>}
+        </>
+      )}
+    </section>
+  );
+}
 
 /** 표 위 점수 비교 차트. 표와 같은 모델 묶음·같은 원본 실행 값만 쓴다 (새 조회 없음) */
 function LeaderboardChart({ items, tab, all }: { items: Item[]; tab: Tab; all: boolean }) {
@@ -495,6 +537,7 @@ function LeaderboardChart({ items, tab, all }: { items: Item[]; tab: Tab; all: b
       <div className="chart-grid">
         {panels.map((panel) => <ChartPanelView key={panel.key} panel={panel} />)}
       </div>
+      {!all && <CategoryCompare models={models} refId={ref.id} selected={selected} withSimulated={withSimulated} canReadEvaluations={canReadEvaluations} />}
       </>}
     </section>
   );
@@ -519,10 +562,6 @@ function DatasetOverview({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode 
             <h3>KoEVD-Compact</h3>
             {COMPACT_DATASET.description}
             <DatasetLink url={COMPACT_DATASET.url} />
-          </section>
-          <section>
-            <h3>생성 응답 · 점검용</h3>
-            {GENERATION_INFO}
           </section>
         </>
       )}
@@ -551,7 +590,7 @@ const TABLE_GUIDE = (
   <section>
     <dl className="kv">
       <dt>모델 아래</dt><dd>기관, 평가 세트·범위·문항 수, 부분 실행처럼 점수를 읽을 때 알아야 할 조건입니다</dd>
-      <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후, 성균관대 Fast·Expert)입니다. 생성 응답 점검용 표의 칩은 기준선 대비 Δ입니다</dd>
+      <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후 등)입니다. 스모크 세트와 성균관대 Fast·Expert 점검 결과는 Evaluation History의 연동 점검에서 봅니다</dd>
       <dt>결과등록형</dt><dd>외부에서 제출해 승인된 결과입니다. 재채점은 플랫폼이 다시 채점한 값, 자가보고는 제출한 점수입니다</dd>
       <dt>내부</dt><dd>요청자 본인과 권한 사용자에게만 보입니다</dd>
       <dt>예시</dt><dd>화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다</dd>

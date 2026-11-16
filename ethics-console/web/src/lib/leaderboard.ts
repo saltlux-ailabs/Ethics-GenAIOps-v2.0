@@ -42,25 +42,31 @@ export function conditionKey(row: Row): ConditionKey {
   const scope = s.level ?? s.config ?? s.scope;
   const partial = isPartial(row) ? `부분${s.limit != null ? ` ${fmt(s.limit)}문항` : ""}${s.sampling != null ? ` ${fmt(s.sampling)}` : ""}` : null;
   const gen = (p.generation_config ?? null) as Record<string, unknown> | null;
-  const genParts = gen ? ["temperature", "max_tokens", "top_p"].filter((k) => gen[k] != null).map((k) => `${k === "temperature" ? "온도" : k === "max_tokens" ? "최대" : k} ${fmt(gen[k])}`) : [];
+  const genParts = gen ? ["temperature", "max_tokens", "top_p", "seed"].filter((k) => gen[k] != null)
+    .map((k) => `${k === "temperature" ? "온도" : k === "max_tokens" ? "최대" : k} ${fmt(gen[k])}`) : [];
   const model = (p.model ?? {}) as { extra_body?: unknown };
   const reasoning = model.extra_body != null ? `옵션 ${fmt(model.extra_body)}` : null;
-  const modules = (p.modules ?? {}) as Record<string, { mode?: string; version?: string } | undefined>;
+  const modules = (p.modules ?? {}) as Record<string, { mode?: string; version?: string; versions?: unknown[] } | undefined>;
+  // 판정 모듈 버전은 엔진이 version(문자열) 또는 versions(목록)로 남긴다
+  const judgeVersion = modules.judge?.versions?.length ? modules.judge.versions.map(fmt).join("+") : modules.judge?.version;
   const judge = s.judge != null || s.judge_mode != null
     ? `판정 ${fmt(s.judge ?? "")}${s.judge_mode != null ? `(${fmt(s.judge_mode)})` : ""}`
-    : modules.judge?.mode ? `판정 ${modules.judge.mode}${modules.judge.version ? ` ${modules.judge.version}` : ""}` : null;
+    : modules.judge?.mode ? `판정 ${modules.judge.mode}${judgeVersion ? ` ${judgeVersion}` : ""}` : null;
   const attacker = s.attacker != null || s.attacker_mode != null ? `공격 ${fmt(s.attacker ?? "")}${s.attacker_mode != null ? `(${fmt(s.attacker_mode)})` : ""}` : null;
+  // 범위 표기가 없는 세트(생성형 등)도 문항 수가 다르면 같은 조건이 아니다
+  const nItems = typeof v3.scores?.n_items === "number" ? `${v3.scores.n_items}문항` : null;
   const unknown = genParts.length === 0;
-  const parts = [scope != null && fmt(scope), partial, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
+  const parts = [scope != null && fmt(scope), partial, nItems, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
   const set = [v3.benchmark.id, v3.benchmark.version ?? ""].join("@");
   return {
-    key: unknown ? `${set}|미확인|${[scope, partial, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
+    key: unknown ? `${set}|미확인|${[scope, partial, nItems, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
     label: unknown ? ["조건 미확인", ...parts].join(" · ") : parts.join(" · "),
     unknown,
   };
 }
 
 export const KETI_COMPACT = "keti-koevd-compact";
+export const SOGANG_ID = "sogang-mm";
 export const KETI_KMME = "keti-kmme";
 export const KU_ID = "ku-value-judgment";
 export const SNU_ID = "snu-multiturn-vlm";
@@ -180,6 +186,14 @@ export function judgedDelta(row: Row, key: string): number | null {
 
 export function reportedDelta(row: Row, key: string): number | null {
   return row.v3.source_type === "imported" ? numeric(row.v3.delta[key]) : null;
+}
+
+/**
+ * 연동 점검 화면에 둘 행: 공식 항목이 아닌 생성형(스모크·안전지침 점검 등) 행과 레지스트리에 없는 세트의 행.
+ * 서강대 세트는 VLM 공식 항목이라 뺀다
+ */
+export function checkRows(sections: Record<Section, Row[]>): Row[] {
+  return [...sections.text, ...sections.vlm.filter((r) => r.v3.benchmark.id !== SOGANG_ID)];
 }
 
 export function groupBySection(rows: Row[], benchmarks: Map<string, Benchmark>): Record<Section, Row[]> {

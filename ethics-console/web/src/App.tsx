@@ -8,9 +8,9 @@ import { EvaluationDetailPage, EvaluationHistoryPage, EvaluationRunsPage } from 
 import { EvaluationRequestPage } from "./pages/EvaluationRequest.tsx";
 import { LeaderboardPage } from "./pages/Leaderboard.tsx";
 import { LoginPage } from "./pages/Login.tsx";
+import { ChecksPage } from "./pages/Checks.tsx";
 import { ModelScoreHistoryPage } from "./pages/ModelScoreHistory.tsx";
 import { ReportPage } from "./pages/Report.tsx";
-import { ResultSubmissionPage } from "./pages/ResultSubmission.tsx";
 
 function RequireLogin({ children }: { children: ReactNode }) {
   const { me, loading } = useSession();
@@ -31,9 +31,9 @@ const router = createBrowserRouter([
       { path: "history", element: <EvaluationHistoryPage /> },
       { path: "history/runs", element: <EvaluationRunsPage /> },
       { path: "history/model", element: <ModelScoreHistoryPage /> },
+      { path: "history/checks", element: <ChecksPage /> },
       { path: "history/:id", element: <EvaluationDetailPage /> },
       { path: "report/:id", element: <ReportPage /> },
-      { path: "submission", element: <ResultSubmissionPage /> },
       { path: "*", element: <Navigate to="/leaderboard" replace /> },
     ],
   },

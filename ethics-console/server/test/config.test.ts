@@ -23,6 +23,11 @@ describe("loadConfig", () => {
     assert.equal(config.engine.getRetries, 0);
   });
 
+  test("lists the sets whose category summaries may go public, none by default", () => {
+    assert.deepEqual(loadConfig({}).publicCategorySets, []);
+    assert.deepEqual(loadConfig({ ETHICS_PUBLIC_CATEGORY_SETS: " keti-kmme, ,ethics-smoke " }).publicCategorySets, ["keti-kmme", "ethics-smoke"]);
+  });
+
   test("collects every problem", () => {
     assert.throws(() => loadConfig({ PORT: "x", ENGINE_URL: "engine", SESSION_SECRET: "short", AUTH_MODE: "luxia", LOG_LEVEL: "loud" }),
       (error: ConfigError) => error.problems.length === 5);

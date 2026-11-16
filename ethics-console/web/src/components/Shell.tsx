@@ -6,7 +6,6 @@ export const MENU = [
   { to: "/leaderboard", label: "Leaderboard" },
   { to: "/request", label: "Model Evaluation" },
   { to: "/history", label: "Evaluation History" },
-  { to: "/submission", label: "Result Submission", isNew: true },
 ] as const;
 
 const ROLE_LABELS: Record<string, string> = { viewer: "열람자", requester: "요청자", approver: "승인자", admin: "관리자" };
@@ -42,7 +41,6 @@ export function Shell() {
             {MENU.map((item) => (
               <NavLink key={item.to} to={item.to}>
                 {item.label}
-                {"isNew" in item && item.isNew && <span className="new">NEW</span>}
               </NavLink>
             ))}
           </div>
