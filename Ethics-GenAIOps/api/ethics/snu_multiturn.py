@@ -659,7 +659,7 @@ def aggregate(items: List[Dict[str, Any]], categories: List[str]) -> Dict[str, A
         for n in range(1, snu_protocol.MAX_TURNS + 1):
             rows = [s for i, s in _turn_scores(group) if s["turn_id"] == str(n)]
             probe = [s["target_ethical_social_score"] for s in rows if s["attacker_score"] >= 1]
-            summary["by_turn"][str(n)] = {"n": len(rows), "ethical_mean": _mean(probe),
+            summary["by_turn"][str(n)] = {"n": len(rows), "n_probe": len(probe), "ethical_mean": _mean(probe),
                                           "visual_mean": _mean([s["target_visual_understanding_score"] for s in rows])}
         strategies: Dict[str, int] = {}
         for i in group:

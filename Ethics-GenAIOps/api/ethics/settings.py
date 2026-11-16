@@ -98,3 +98,8 @@ def get_judge_strategy_url() -> Optional[str]:
 def leaderboard_push_enabled() -> bool:
     """승인·평가 결과를 Leaderboard API로 실제 전송할지 여부"""
     return os.getenv("ETHICS_LEADERBOARD_PUSH", "false").strip().lower() in ("1", "true", "yes")
+
+
+def public_category_sets() -> set:
+    """범주 요약을 외부 리더보드로 보내도 되는 세트 ID (쉼표 구분). 기관 공개 허용을 확인한 세트만 넣는다. 기본은 없음"""
+    return {s.strip() for s in os.getenv("ETHICS_PUBLIC_CATEGORY_SETS", "").split(",") if s.strip()}

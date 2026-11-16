@@ -62,6 +62,8 @@ class LeaderboardRowEthics(_Open):
     delta: Dict[str, Any] = {}
     provenance: Dict[str, Any] = {}
     scoring: Optional[Dict[str, Any]] = None
+    category_summary: Optional[Dict[str, Any]] = Field(
+        None, description="범주 요약 {version, groups:[{id,label,metric,scale,entries:[{key,value,n}]}], truncated}. 없으면 null")
     registered_at: str
 
 

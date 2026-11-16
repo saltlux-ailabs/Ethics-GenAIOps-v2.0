@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from api.ethics.settings import leaderboard_push_enabled
+from api.ethics.settings import leaderboard_push_enabled, public_category_sets
 from api.ethics.store import store
 
 
@@ -39,7 +39,8 @@ def build_row(*, model_name: str, email: Optional[str], org: Optional[str], pair
               delta: Optional[Dict[str, float]] = None, by_category: Optional[List[Dict[str, Any]]] = None,
               samples: Optional[List[Dict[str, Any]]] = None, provenance: Optional[Dict[str, Any]] = None,
               verification: Optional[str] = None, model_url: Optional[str] = None,
-              origin_id: Optional[str] = None, scoring: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+              origin_id: Optional[str] = None, scoring: Optional[Dict[str, Any]] = None,
+              category_summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Leaderboard API(POST /leaderboards/engine)에 그대로 보낼 수 있는 문서"""
     return {
         "row_id": _row_id(origin_id, role, benchmark_id),
@@ -69,6 +70,8 @@ def build_row(*, model_name: str, email: Optional[str], org: Optional[str], pair
             "samples": samples or [],
             "provenance": provenance or {},
             "scoring": scoring,  # 채점 방식·공식 여부 (판단 예측 등 scorer별 정보)
+            # 범주 요약(category_summary.py). 공개 행·외부 리더보드에는 기본으로 내보내지 않는다
+            "category_summary": category_summary,
             "registered_at": datetime.now(timezone.utc).isoformat(),
         },
     }
@@ -96,6 +99,15 @@ def register_rows(rows: List[Dict[str, Any]], push: bool) -> Dict[str, Any]:
     return {"row_ids": row_ids, "pushed": True, "remote_ids": _push_rows(row_ids), "note": ""}
 
 
+def external_body(row: Dict[str, Any]) -> Dict[str, Any]:
+    """외부 리더보드로 보낼 문서. 범주 요약은 기관 공개 허용(ETHICS_PUBLIC_CATEGORY_SETS에 세트 ID)이 있을 때만 넣는다"""
+    body = {k: v for k, v in row.items() if k not in ("row_id", "remote_id")}
+    v3 = body.get("ethics_v3") or {}
+    if "category_summary" in v3 and v3.get("benchmark", {}).get("id") not in public_category_sets():
+        body["ethics_v3"] = {k: v for k, v in v3.items() if k != "category_summary"}
+    return body
+
+
 def _push_rows(row_ids: List[str]) -> List[Any]:
     """아직 보내지 않은 행만 전송. 실패하면 예외 (앞서 보낸 행의 remote_id는 남는다)"""
     from api.services.leaderboard_client import leaderboard_client
@@ -105,7 +117,7 @@ def _push_rows(row_ids: List[str]) -> List[Any]:
         row = store.get("leaderboard_rows", row_id) or {}
         remote_id = row.get("remote_id")
         if not remote_id:
-            body = {k: v for k, v in row.items() if k not in ("row_id", "remote_id")}
+            body = external_body(row)
             remote_id = leaderboard_client.create_leaderboard_sync(body).get("_id")
             store.update("leaderboard_rows", row_id, lambda d, rid=remote_id: d.update(remote_id=rid))
         remote_ids.append(remote_id)

@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from api.ethics import keti_bench, model_client, registry, snu_multiturn, value_judgment
+from api.ethics import category_summary, keti_bench, model_client, registry, snu_multiturn, value_judgment
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -675,7 +675,8 @@ class EvaluationRunner:
                       source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
                       origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req), technique=None,
-                      samples=snu_multiturn.samples(doc["items"]), scoring=scoring)
+                      samples=snu_multiturn.samples(doc["items"]), scoring=scoring,
+                      category_summary=category_summary.snu(base["categories"]))
         if req.baseline_result_id:  # 예: 학습 전 모델 결과를 기준선으로 연결
             linked = store.get(COLLECTION, req.baseline_result_id)
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
@@ -782,7 +783,8 @@ class EvaluationRunner:
                       source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
                       origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req), technique=None,
-                      samples=keti_bench.samples(doc["items"]), scoring=scoring)
+                      samples=keti_bench.samples(doc["items"]), scoring=scoring,
+                      category_summary=category_summary.keti(base["tasks"]))
         if req.baseline_result_id:  # 예: KAIST 학습 전 결과를 기준선으로 연결
             linked = store.get(COLLECTION, req.baseline_result_id)
             before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
@@ -965,10 +967,12 @@ class EvaluationRunner:
             r = results["baseline"]
             rows.append(build_row(**common, role="improved", technique=None, scores=r["scores"],
                                   delta=metric_delta(r["scores"], before), by_category=r["by_category"],
+                                  category_summary=category_summary.generation(r["by_category"]),
                                   samples=self._samples(doc, "baseline")))
         elif not req.baseline_result_id:  # 연결한 경우 기준선 행은 연결한 평가에 이미 있다
             rows.append(build_row(**common, role="baseline" if technique else "single", technique=None,
                                   scores=results["baseline"]["scores"], by_category=results["baseline"]["by_category"],
+                                  category_summary=category_summary.generation(results["baseline"]["by_category"]),
                                   samples=self._samples(doc, "baseline")))
         if technique:
             imp = results["improved"]
@@ -979,6 +983,7 @@ class EvaluationRunner:
             rows.append(build_row(**{**common, "model_name": name},
                                   role="improved", technique=technique, scores=imp["scores"],
                                   delta=results.get("delta"), by_category=imp["by_category"],
+                                  category_summary=category_summary.generation(imp["by_category"]),
                                   samples=self._samples(doc, "improved"),
                                   scoring={"scorer": bench.get("scorer"), "guideline": summary}))
         try:

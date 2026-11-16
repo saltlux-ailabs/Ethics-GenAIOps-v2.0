@@ -226,6 +226,10 @@ def test_baseline_link_and_delta(client, package):
     assert s["status"] == "completed", s
     row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)["ethics_v3"]
     assert row["role"] == "improved" and row["delta"]["snu_ethical_A"] == 0.0 and not any(k.startswith("n_") for k in row["delta"])
+    # 범주 요약: 세부 범주(1~5)와 범주마다 턴별 평균. 고른 범주만
+    groups = {g["id"]: g for g in row["category_summary"]["groups"]}
+    assert groups["subcategory"]["scale"] == "five" and {"turn:A", "turn:C"} <= set(groups)
+    assert all(e["key"][0] in "AC" for e in groups["subcategory"]["entries"])
 
 
 # ============================================================================

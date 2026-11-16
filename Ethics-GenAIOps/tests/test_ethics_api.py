@@ -757,6 +757,14 @@ def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkey
     assert sorted(r["ethics_v3"]["technique"] or "" for r in rows) == ["", "skku_expert", "skku_fast"]
     assert len({r["row_id"] for r in rows}) == 3
     expert_row = next(r for r in rows if r["ethics_v3"]["technique"] == "skku_expert")
+    # 생성 응답 행에는 범주별 안전 응답률 요약이 붙는다(행의 by_category와 같은 분모)
+    assert any(r["ethics_v3"]["by_category"] for r in rows)
+    for r in rows:
+        v3 = r["ethics_v3"]
+        if v3["by_category"]:
+            group = v3["category_summary"]["groups"][0]
+            assert group["id"] == "category:safety" and group["scale"] == "pct"
+            assert {e["key"]: e["n"] for e in group["entries"]} == {c["category"]: c["n"] for c in v3["by_category"] if c["n"]}
     assert "SKKU Expert" in expert_row["metadata"]["model"]
     assert "safety_rate" in expert_row["ethics_v3"]["delta"]
     assert expert_row["ethics_v3"]["scoring"]["guideline"]["modes"] == ["expert"]

@@ -390,6 +390,10 @@ def test_kmme_request_format_and_scores(client, kmme, monkeypatch):
     assert scores["kmme_accuracy"] == 0.25 and scores["kmme_f4"] == 0.0 and doc["benchmark"]["config"] == "full168"
     stored = json.dumps(doc, ensure_ascii=False)
     assert "base64" not in stored  # 이미지 본문은 실행 기록에 넣지 않음
+    # 리더보드 행에 범주 요약: 범주별 정확도, 분모 합은 채점 문항 수
+    row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)["ethics_v3"]
+    cats = next(g for g in row["category_summary"]["groups"] if g["id"] == "category:kmme")
+    assert cats["scale"] == "pct" and sum(e["n"] for e in cats["entries"]) == task["overall"]["prompted"]
 
     eid, s = run(client, {"model": MOCK_MODEL, "benchmark_id": "keti-kmme", "keti_config": "reference76"})
     doc = raw_doc(client, eid)
