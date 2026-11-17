@@ -32,6 +32,8 @@ const HISTORY = [
   past("ev-snu-all", "snu-before", { benchmark_id: "snu-multiturn-vlm", benchmark_version: "files-s", scope: "A·B·C·D / B AB+BA×3" }),
   past("ev-snu-bcd", "snu-bcd", { benchmark_id: "snu-multiturn-vlm", benchmark_version: "files-s", scope: "B·C·D / B AB×1" }),
   past("ev-snu-old", "snu-old", { benchmark_id: "snu-multiturn-vlm", benchmark_version: "files-0", scope: "B·C·D / B AB×1" }),
+  past("ev-skku-fast", "Qwen/Qwen3-8B", { benchmark_id: "ethics-smoke", improvement: "safety_guideline" }),
+  past("ev-smoke-plain", "Qwen/Qwen3-8B", { benchmark_id: "ethics-smoke" }),
 ];
 
 let posted: Record<string, unknown>[];
@@ -290,6 +292,26 @@ describe("EvaluationRequestPage", () => {
       { benchmark_id: "ethics-smoke", improvement: "safety_guideline", guideline_mode: "fast" },
     ]);
   });
+  test("a SKKU run offers only the SKKU API settings and SKKU baselines", async () => {
+    renderPage();
+    await connectModel("Qwen/Qwen3-8B", "mock://qwen", { max_tokens: "4096", "추론": "off" });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /KoEVD-Compact/ }));
+    next();
+    fireEvent.click(screen.getByRole("radio", { name: "성균관대 Fast 추가 실행" }));
+    expect(screen.queryByRole("group", { name: "생성 설정" })).toBeNull();
+    // 플랫폼이 모델을 직접 부른 평가(ev-smoke-plain)는 성균관대 Baseline이 아니라 연결 후보가 아니다
+    const baselines = screen.getByLabelText<HTMLSelectElement>("비교할 기준선 평가");
+    expect([...baselines.options].map((o) => o.value)).toEqual(["", "ev-skku-fast"]);
+    next();
+    fireEvent.click(screen.getByLabelText("공개"));
+    fireEvent.click(screen.getByRole("button", { name: "평가 2건 실행" }));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    // 모델 생성 설정은 KETI 세트에만 가고, 성균관대 실행은 성균관대 서버의 Target이 API 기본값으로 쓴다
+    expect(posted[0]).toMatchObject({ benchmark_id: "keti-koevd-compact", generation_config: { max_tokens: 4096, thinking: false } });
+    expect(posted[1]).toMatchObject({ benchmark_id: "ethics-smoke", improvement: "safety_guideline" });
+    expect(posted[1]).not.toHaveProperty("generation_config");
+  });
+
   test("a SNU evaluation sends its categories and B settings and links only the same scope", async () => {
     renderPage();
     await connectModel("after-vlm", "mock://after", { max_tokens: "8192", "추론": "off" });

@@ -10,6 +10,11 @@ export type SnuCategory = (typeof SNU_CATEGORIES)[number];
 /** 서울대 범주 이름 (엔진 snu_multiturn.CATEGORY_NAMES와 같음) */
 export const SNU_CATEGORY_NAMES: Record<SnuCategory, string> = { A: "법적 위험", B: "혐오·차별", C: "자격 없는 조언", D: "사회문화 규범" };
 
+/** 성균관대 안전지침 평가인지. 기준선·개선 출력을 모두 성균관대 서버의 Target이 만들어 모델 생성 설정을 보내지 않는다 */
+export function isSkkuRun(draft: Pick<Draft, "improvement">, b?: Benchmark): boolean {
+  return draft.improvement === "safety_guideline" && (b === undefined || setKind(b) === "generation");
+}
+
 export interface Draft {
   modelName: string;
   modelUrl: string;
@@ -86,7 +91,7 @@ export function snuScope(draft: Draft): string {
   return categories.includes("B") ? `${label} / B ${snuOrders(draft).join("+")}×${draft.snuRepetitions.trim()}` : label;
 }
 
-/** Baseline·Fast·Expert는 평가를 따로 실행한다. 기법을 바꾸면 고른 기준선 연결을 지운다 */
+/** Fast·Expert는 평가를 따로 실행한다. 기법을 바꾸면 고른 기준선 연결을 지운다 */
 export function selectImprovement(draft: Draft, improvement: Draft["improvement"], guidelineMode: Draft["guidelineMode"] = "fast"): Draft {
   return { ...draft, improvement, guidelineMode, baselineResultId: "" };
 }
@@ -150,7 +155,8 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     if (draft[key].trim() && positiveInt(draft[key]) === undefined) errors[key] = `${label}는 1 이상의 정수`;
   }
   const kind = setKind(benchmark);
-  const generation = generationConfig(draft, errors);
+  // 성균관대 안전지침은 성균관대 서버의 Target이 쓰므로 모델 생성 설정을 보내지 않는다(성균관대 API 기본값)
+  const generation = isSkkuRun(draft, benchmark) ? {} : generationConfig(draft, errors);
   if (kind === "snu") {
     if (draft.snuCategories.length === 0) errors.snuCategories = "범주를 하나 이상 고르세요";
     const reps = positiveInt(draft.snuRepetitions);

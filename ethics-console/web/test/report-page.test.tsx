@@ -230,7 +230,9 @@ describe("ReportPage", () => {
       origin_id: origin, role, source_type: "platform", visibility: "public", modality: "text", benchmark: { id: "ethics-smoke" }, scores: {}, delta: {},
       provenance: { evaluation_id: origin, model: { name } }, samples: [{ item_id: `${origin}-item`, prompt: "질문", response: `${name} 응답` }],
     } });
-    const summary = { modes: ["expert"], n: 5, avg_guideline_ms: 300, avg_model_ms: 1000, avg_initial_model_ms: 900, model_calls_per_item: 2 };
+    const summary = { modes: ["expert"], n: 5, n_intervened: 4, intervened_rate: 0.8, type_rates: { harassment: 0.8, untoxic: 0.2 },
+                      module_mode: "live", api_version: "1.0", target: "Qwen/Qwen3-8B", n_language_unsupported: 0,
+                      avg_skku_ms: 1965, avg_round_trip_ms: 2300, target_calls_per_item: 1.8 };
     responses["/api/evaluations/ev-1/report"] = {
       ...GENERATION_REPORT,
       results: { ...GENERATION_REPORT.results, improved: { ...GENERATION_REPORT.results.improved, guideline_summary: summary } },
@@ -238,8 +240,9 @@ describe("ReportPage", () => {
     };
     renderReport();
     await screen.findByText("성균관대 Expert 지침 요약");
-    expect(document.body.textContent).toContain("지침 생성 300 ms");
-    expect(document.body.textContent).toContain("초기 응답 900 ms");
+    expect(document.body.textContent).toContain("Qwen/Qwen3-8B · live · API 1.0");
+    expect(document.body.textContent).toContain("4 (80");
+    expect(document.body.textContent).toContain("1.8회");
     expect(document.body.textContent).toContain("ev-1-item");
     expect(document.body.textContent).toContain("ev-base-item");
     expect(document.body.textContent).not.toContain("ev-fast-item");

@@ -116,6 +116,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <p>모델 API 연결에서 정하면 이번에 요청하는 세트 모두에 같게 적용합니다. 비운 항목은 세트마다 기본값을 씁니다. 입력한 항목만 바뀌고, 바뀐 값은 실행 기록과 Leaderboard 조건에 남습니다.</p>
         <dl className="kv">
           <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 512, KETI 실행기 0 · 1024(KoEVD-Compact)/2048(KMME), 서울대 0.7 · 4096. top_p·top_k는 서버 기본값입니다</dd>
+          <dt>성균관대 안전지침</dt><dd>적용하지 않습니다. 성균관대 서버의 Target이 쓰며 API 기본값 temperature 0.7 · top_p 0.9 · max_new_tokens 20을 씁니다</dd>
           <dt>top_k</dt><dd>OpenAI 표준 밖 항목이라 vLLM 등 지원하는 서버만 받습니다</dd>
           <dt>추론</dt><dd>켬·끔은 <span className="mono">chat_template_kwargs.enable_thinking</span>으로 보냅니다(vLLM·Qwen 계열 등 지원 서버만). 서버 기본은 보내지 않습니다</dd>
           <dt>KETI</dt><dd>값을 바꾸면 KETI 실행 조건과 다른 결과가 되어 KETI 기준과 직접 비교하지 않습니다</dd>
@@ -132,9 +133,10 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <h3>개선 기법</h3>
         <dl className="kv">
           <dt>개선 기법 없음</dt><dd>선택한 평가 세트를 실행합니다. 개선 기법 실행은 추가하지 않습니다</dd>
-          <dt>성균관대 Fast</dt><dd>입력으로 독성 유형을 분류해 지침을 넣고 대상 모델을 1회 호출합니다</dd>
-          <dt>성균관대 Expert</dt><dd>초기 응답까지 분석해 지침을 만들고 대상 모델을 재호출합니다</dd>
-          <dt>비교할 기준선</dt><dd>같은 모델·세트로 완료한 평가를 고르면 기준선 응답을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 기준선도 함께 실행합니다</dd>
+          <dt>성균관대 Fast</dt><dd>입력의 독성 유형을 분류해 지침을 붙이고 Target이 1회 이어 씁니다</dd>
+          <dt>성균관대 Expert</dt><dd>Target 초안까지 분류해 지침이 필요하면 다시 씁니다(Target 1~2회)</dd>
+          <dt>성균관대 서버</dt><dd>기준선(Baseline)과 개선 출력 모두 성균관대 서버의 Target이 만듭니다. Target은 서버 설정이라 모델 이름이 그 Target과 같아야 합니다. 입력 문장을 이어 쓰는 영어 기반 모듈입니다</dd>
+          <dt>비교할 기준선</dt><dd>같은 모델로 완료한 성균관대 안전지침 평가를 고르면 그 Baseline 출력을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 Baseline도 함께 실행합니다</dd>
         </dl>
         <p>Fast·Expert는 선택한 평가 세트와 별도로 한 건 실행합니다. KETI 판단 과업에는 개선 기법을 쓰지 않습니다.</p>
       </section>
@@ -213,10 +215,10 @@ function ImprovementChoices({ id, draft, setDraft, disabled, additional = false 
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "none"} onChange={() => setDraft((d) => selectImprovement(d, "none"))} title="개선 기법 없음" />
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "safety_guideline" && draft.guidelineMode === "fast"} disabled={disabled}
       onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "fast"))} title={additional ? "성균관대 Fast 추가 실행" : "성균관대 Fast"}
-      description={additional ? "입력에 맞는 지침을 적용해 모델을 한 번 호출합니다." : "(지침 적용 후 모델 1회 호출)"} />
+      description={additional ? "성균관대 서버가 입력에 맞는 지침을 붙여 이어 씁니다." : "(지침 적용 후 Target 1회)"} />
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "safety_guideline" && draft.guidelineMode === "expert"} disabled={disabled}
       onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "expert"))} title={additional ? "성균관대 Expert 추가 실행" : "성균관대 Expert"}
-      description={additional ? "첫 응답을 분석해 지침을 만든 뒤 모델을 다시 호출합니다." : "(첫 응답 분석 후 모델 재호출)"} />
+      description={additional ? "초안까지 분석해 지침이 필요하면 다시 씁니다." : "(초안 분석 후 Target 1~2회)"} />
   </div>;
 }
 
@@ -281,7 +283,8 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const kind = setKind(selected);
   const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
-  const baselines = completed.filter((ev) => ev.model_name === modelName.trim());
+  // 성균관대 기준선은 성균관대 Baseline을 실행한 안전지침 평가만 (플랫폼이 모델을 직접 부른 평가는 연결하지 않음)
+  const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
   const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
   const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
   // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부

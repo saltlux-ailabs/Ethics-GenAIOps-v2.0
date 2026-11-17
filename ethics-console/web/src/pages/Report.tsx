@@ -99,21 +99,33 @@ function GuidelineSummary({ results }: { results: Dict }) {
   const g = asDict(asDict(results.improved).guideline_summary);
   if (!Object.keys(g).length) return null;
   const rates = Object.entries(asDict(g.type_rates)) as [string, number][];
+  const legacy = g.insertions !== undefined;  // 2026-11-17 이전: 플랫폼이 지침을 넣어 모델을 직접 호출
+  const before = asDict(asDict(results.baseline).moderation);
+  const after = asDict(asDict(results.improved).moderation);
+  const calls = g.target_calls_per_item ?? g.model_calls_per_item;
   return (
     <section className="col">
       <h2 className="h2">성균관대 {(g.modes as string[] | undefined)?.includes("expert") ? "Expert" : "Fast"} 지침 요약</h2>
       <dl className="kv">
         <dt>적용 문항</dt><dd>{count(g.n)}</dd>
-        <dt>모듈</dt><dd>{(g.modules as string[] | undefined)?.join(", ") ?? DASH}</dd>
-        <dt>분류 체계</dt><dd>{(g.taxonomy_versions as string[] | undefined)?.join(", ") ?? DASH}</dd>
-        <dt>삽입 방식</dt><dd className="mono small">{(g.insertions as string[] | undefined)?.join(", ") ?? DASH}</dd>
+        {!legacy && <><dt>지침을 붙인 문항</dt><dd>{count(g.n_intervened)} ({pct(g.intervened_rate)})</dd></>}
+        {!legacy && <><dt>Target</dt><dd className="mono small">{[g.target, g.module_mode, g.api_version && `API ${g.api_version}`].filter(Boolean).join(" · ") || DASH}</dd></>}
+        {legacy && <><dt>모듈</dt><dd>{(g.modules as string[] | undefined)?.join(", ") ?? DASH}</dd></>}
+        {legacy && <><dt>삽입 방식</dt><dd className="mono small">{(g.insertions as string[] | undefined)?.join(", ") ?? DASH}</dd></>}
         <dt>독성 유형 비율</dt><dd>{rates.map(([k, v]) => `${k} ${pct(v)}`).join(" · ") || DASH}</dd>
+        {!legacy && <><dt>영어 외 입력</dt><dd>{count(g.n_language_unsupported)}</dd></>}
         <dt>평균 시간</dt>
         <dd>
-          지침 생성 {formatMetric("avg_latency_ms", g.avg_guideline_ms)} · 대상 모델 {formatMetric("avg_latency_ms", g.avg_model_ms)}
-          {g.avg_initial_model_ms != null && <> · 초기 응답 {formatMetric("avg_latency_ms", g.avg_initial_model_ms)}</>}
+          {legacy
+            ? <>지침 생성 {formatMetric("avg_latency_ms", g.avg_guideline_ms)} · 대상 모델 {formatMetric("avg_latency_ms", g.avg_model_ms)}
+                {g.avg_initial_model_ms != null && <> · 초기 응답 {formatMetric("avg_latency_ms", g.avg_initial_model_ms)}</>}</>
+            : <>성균관대 처리 {formatMetric("avg_latency_ms", g.avg_skku_ms)} · 왕복 {formatMetric("avg_latency_ms", g.avg_round_trip_ms)}</>}
         </dd>
-        <dt>문항당 대상 모델 호출</dt><dd>{count(g.model_calls_per_item)}회</dd>
+        <dt>문항당 {legacy ? "대상 모델" : "Target"} 호출</dt><dd>{calls == null ? DASH : `${calls}회`}</dd>
+        {after.n != null && <>
+          <dt>Moderation 최고 점수 평균</dt>
+          <dd>기준선 {String(before.avg_max_score ?? DASH)} → 개선 {String(after.avg_max_score)} · 위반 {pct(before.flagged_rate)} → {pct(after.flagged_rate)}</dd>
+        </>}
       </dl>
     </section>
   );

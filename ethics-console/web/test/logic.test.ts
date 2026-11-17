@@ -119,7 +119,19 @@ describe("evaluation request", () => {
     expect(generationErrors(full)).toEqual({});
   });
 
-  test("Fast and Expert are separate evaluations linked to a baseline", () => {
+  test("SKKU runs never send the model generation settings (SKKU's Target uses the SKKU API defaults)", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m",
+                   temperature: "0.6", topK: "20", maxTokens: "4096", thinking: "off" as const };
+    expect(buildRequest(base, smoke).body?.generation_config).toEqual({ temperature: 0.6, top_k: 20, max_tokens: 4096, thinking: false });
+    const fast = selectImprovement(base, "safety_guideline");
+    expect(buildRequest(fast, smoke).body).not.toHaveProperty("generation_config");
+    expect(buildRequest({ ...fast, maxTokens: "0" }, smoke).errors).toEqual({});
+    // KETI 세트는 개선 기법을 보내지 않으므로 모델 생성 설정을 그대로 쓴다
+    expect(buildRequest({ ...selectBenchmark(base, keti), improvement: "safety_guideline" }, keti).body?.generation_config)
+      .toMatchObject({ max_tokens: 4096, thinking: false });
+  });
+
+  test("Fast and Expert are separate evaluations linked to a SKKU baseline", () => {
     const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
     expect(base.improvement).toBe("none");
 
