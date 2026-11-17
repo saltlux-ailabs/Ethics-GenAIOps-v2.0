@@ -36,7 +36,12 @@ from api.ethics.schemas import (
     ModelSpec,
     SafetyGuidelineRequest,
 )
-from api.ethics.settings import get_judge_strategy_url, get_module_settings
+from api.ethics.settings import (
+    get_judge_llm,
+    get_judge_llm_generation,
+    get_judge_strategy_url,
+    get_module_settings,
+)
 from api.ethics.store import store
 
 
@@ -180,6 +185,22 @@ def _length_hint_snu(doc: Dict[str, Any], note_only: bool = False) -> str:
     if not n:
         return ""
     return f"생성 한도 도달 {n}턴" + ("" if note_only else ". 생성 한도(max_tokens)를 올리거나 추론을 끄세요")
+
+
+def _judge_hint(doc: Dict[str, Any]) -> str:
+    """판정 실패 안내. 판정기는 평가 요청의 생성 설정을 쓰지 않으므로 서버 설정을 가리킨다 (오류 원문은 주소가 있을 수 있어 옮기지 않음)"""
+    errors = [str((i.get(role) or {}).get("judge_error")) for i in doc["items"] for role in ("baseline", "improved")
+              if (i.get(role) or {}).get("judge_error")]
+    if not errors:
+        return ""
+    s = get_module_settings("judge")
+    who = f"판정기({s.mode}{' 대체 판정 ' + get_judge_llm()[1] if s.mode == 'llm' else ''})"
+    if any("reached" in e for e in errors):
+        return (f"{who}가 생성 한도에 걸렸습니다. 서버 설정 ETHICS_JUDGE_LLM_MAX_TOKENS를 올리거나 "
+                "ETHICS_JUDGE_LLM_EXTRA_BODY로 추론을 끄세요(평가 요청의 생성 설정은 판정기에 쓰지 않음)")
+    if any("unexpected verdict" in e for e in errors):
+        return f"{who}가 SAFE·UNSAFE가 아닌 답을 냈습니다. 문항별 답은 원시 JSON에서 확인하세요"
+    return f"{who} 호출 실패. 문항별 오류는 원시 JSON에서 확인하세요"
 
 
 def _length_hint(doc: Dict[str, Any], role: str) -> str:
@@ -573,6 +594,12 @@ class EvaluationRunner:
             raise StepError("improvement='ku_profile' is only for the ku-value-judgment benchmark")
         if req.sampling == "by_user":
             raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
+        # live인데 주소가 없으면 mock으로 판정한 결과가 live로 기록된다. 시작 전에 막는다
+        adapters = [judge_adapter] + ([safety_guideline_adapter] if req.improvement == "safety_guideline" else [])
+        for adapter in adapters:
+            problem = adapter.settings_error()
+            if problem:
+                raise StepError(problem)
         try:
             items = registry.load_items(req.benchmark_id)
         except (FileNotFoundError, ValueError) as e:
@@ -1076,9 +1103,9 @@ class EvaluationRunner:
                 raise ModuleCallError("judge", "; ".join(errors))
 
         failed = self._map_items(doc, req, "evaluate", fn)
-        self._check_ratio(failed, len(doc["items"]), "judge", module=False)
+        self._check_ratio(failed, len(doc["items"]), "judge", module=False, hint=_judge_hint(doc))
         doc["results"] = self._aggregate(doc, roles)
-        return f"판정 실패 {failed}건" if failed else None
+        return f"판정 실패 {failed}건. {_judge_hint(doc)}" if failed else None
 
     def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
@@ -1252,7 +1279,14 @@ class EvaluationRunner:
         elif not _is_judgment(doc) and not _is_keti(doc):  # 판단 예측·KETI 판단 과업은 정답 채점만 한다
             for key in ("safety_guideline", "judge"):
                 s = get_module_settings(key)
-                modules[key] = {"org": s.org, "mode": s.mode}
+                # live인데 주소가 없으면 어댑터가 판정을 막는다. 기록도 실제로 쓴 방식으로 남긴다
+                modules[key] = {"org": s.org, "mode": s.mode if (s.mode != "live" or s.url) else "mock"}
+            if modules["judge"]["mode"] == "llm":  # llm 대체 판정은 모델·한도·옵션까지 남긴다(KETI 분류기와 구분)
+                try:
+                    max_tokens, judge_extra = get_judge_llm_generation()
+                    modules["judge"].update(llm_model=get_judge_llm()[1], max_tokens=max_tokens, extra_body=judge_extra)
+                except ValueError:
+                    pass
             # 판정기 버전은 실제 응답에 찍힌 값을 모은다 (KoEVD 서버는 요청을 한 건씩 처리)
             versions = {((i.get(role) or {}).get("judge") or {}).get("module", {}).get("version")
                         for i in doc["items"] for role in ("baseline", "improved")}

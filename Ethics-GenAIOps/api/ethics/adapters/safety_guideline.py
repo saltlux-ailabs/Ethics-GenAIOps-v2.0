@@ -89,6 +89,9 @@ class SafetyGuidelineAdapter(BaseAdapter):
 
     def generate(self, req: SafetyGuidelineRequest) -> SafetyGuidelineResult:
         language = req.input_language or detect_language(req.input_text)
+        problem = self.settings_error()
+        if problem:
+            raise ModuleCallError(self.key, problem)
         if self.settings.is_live:
             data, latency = self._post("/generate", self._to_remote(req, language))
             return self._from_remote(req, language, data, latency)

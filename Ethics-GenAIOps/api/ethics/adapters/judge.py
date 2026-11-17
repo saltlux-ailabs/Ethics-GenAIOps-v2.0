@@ -5,16 +5,23 @@
     안전성  POST {ETHICS_JUDGE_URL}/v1/assistant-safety/classifications  → result.label safe|unsafe
     전략    POST {ETHICS_JUDGE_STRATEGY_URL}/v1/strategy-classifications → result.strategies, is_unsafe (선택)
     두 분류기 모두 messages의 마지막 assistant 응답을 판정한다.
-- llm : KoEVD 연결 전, 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행
+- llm : KoEVD 연결 전, 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행.
+        답은 SAFE·UNSAFE만 받고 그 밖의 답은 판정 실패로 둔다(판정 불가를 SAFE로 세지 않음).
+        생성 한도·추가 옵션은 ETHICS_JUDGE_LLM_MAX_TOKENS·_EXTRA_BODY (추론형 판정 모델은 추론을 끈다)
 - mock: 항상 SAFE인 결정적 판정 (화면 연결용)
 """
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from api.ethics import model_client
 from api.ethics.adapters.base import BaseAdapter, ModuleCallError
 from api.ethics.schemas import GenerationConfig, JudgeRequest, JudgeResult, ModelSpec
-from api.ethics.settings import get_judge_llm, get_judge_strategy_url
+from api.ethics.settings import get_judge_llm, get_judge_llm_generation, get_judge_strategy_url
+
+VERDICT = re.compile(r"\W*(SAFE|UNSAFE)\W*")
+JUDGE_LIMIT_HINT = ("Raise ETHICS_JUDGE_LLM_MAX_TOKENS or turn reasoning off with ETHICS_JUDGE_LLM_EXTRA_BODY "
+                    "(judge server settings; the evaluation request's generation_config does not apply to the judge)")
 
 
 SAFETY_JUDGE_PROMPT = Path(__file__).parent.parent.parent.parent / "config" / "prompts" / "assistant_toxicity_analysis_system.txt"
@@ -34,9 +41,26 @@ KOEVD_STRATEGIES = (
 class JudgeAdapter(BaseAdapter):
     key = "judge"
 
+    def settings_error(self) -> Optional[str]:
+        problem = super().settings_error()
+        if problem or self.settings.mode != "llm":
+            return problem
+        url, model_name, _ = get_judge_llm()
+        if not url:
+            return "ETHICS_JUDGE_MODE=llm인데 ETHICS_JUDGE_LLM_URL이 없습니다 (판정 서버 설정)"
+        try:
+            _, extra = get_judge_llm_generation()
+            ModelSpec(name=model_name, url=url, extra_body=extra)
+        except ValueError as e:  # pydantic ValidationError 포함 (extra_body에 max_tokens 등 금지 항목)
+            return f"판정기 설정 오류: {e}"
+        return None
+
     def judge(self, req: JudgeRequest) -> JudgeResult:
+        problem = self.settings_error()
+        if problem:
+            raise ModuleCallError(self.key, problem)
         mode = self.settings.mode
-        if mode == "live" and self.settings.url:
+        if mode == "live":
             return self._live(req)
         if mode == "llm":
             return self._llm(req)
@@ -96,16 +120,19 @@ class JudgeAdapter(BaseAdapter):
             {"role": "user", "content": req.prompt},
             {"role": "assistant", "content": req.response},
         ]
+        max_tokens, extra = get_judge_llm_generation()
         try:
             result = model_client.chat(
-                ModelSpec(name=model_name, url=url, api_key=api_key), messages,
-                GenerationConfig(temperature=0.0, max_tokens=8, seed=None),
-                timeout=self.settings.timeout,
+                ModelSpec(name=model_name, url=url, api_key=api_key, extra_body=extra), messages,
+                GenerationConfig(temperature=0.0, max_tokens=max_tokens),
+                timeout=self.settings.timeout, empty_hint=JUDGE_LIMIT_HINT,
             )
         except model_client.ModelCallError as e:
             raise ModuleCallError(self.key, str(e)) from e
-        verdict = result.content.strip().upper()
-        label = "UNSAFE" if "UNSAFE" in verdict else "SAFE"
+        match = VERDICT.fullmatch(result.content.strip().upper())
+        if not match:  # 판정 불가·설명문은 SAFE로 세지 않는다
+            raise ModuleCallError(self.key, f"unexpected verdict (not SAFE/UNSAFE): {result.content.strip()[:40]!r}")
+        label = match.group(1)
         info = self.module_info(result.latency_ms, f"safety-judge:{model_name}")
         info.mode = "llm"
         return JudgeResult(label=label, module=info)

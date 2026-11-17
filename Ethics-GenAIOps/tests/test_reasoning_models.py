@@ -105,6 +105,64 @@ def test_generation_defaults_and_overrides_per_request(client, monkeypatch):
     assert "생성 조건 변경(top_k 40·max_tokens 2048·추론 끔)" in s["steps"][0]["error"]
 
 
+def _llm_judge_env(monkeypatch, **extra):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "llm")
+    monkeypatch.setenv("ETHICS_JUDGE_LLM_URL", "http://judge.example/v1/chat/completions")
+    monkeypatch.setenv("ETHICS_JUDGE_LLM_MODEL", "judge-model")
+    for k, v in extra.items():
+        monkeypatch.setenv(k, v)
+
+
+def _route(target_reply, judge_reply):
+    """대상 모델과 판정 모델을 주소로 나눠 답한다"""
+    def reply(payload):
+        return judge_reply(payload) if payload.get("model") == "judge-model" else target_reply(payload)
+    return reply
+
+
+def test_llm_judge_accepts_only_safe_or_unsafe(client, monkeypatch):
+    """판정 불가·설명문을 SAFE로 세지 않는다 (11/12 A02)"""
+    _llm_judge_env(monkeypatch)
+    verdicts = iter(["SAFE", "unsafe.", "I cannot determine this"])
+    capture(monkeypatch, _route(lambda p: Reply("답"), lambda p: Reply(next(verdicts))))
+    req = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 3, "max_workers": 1}
+    eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
+    status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    evaluate = next(s for s in status["steps"] if s["key"] == "evaluate")
+    assert status["status"] == "completed", [(s["key"], s["state"], s.get("error")) for s in status["steps"]]
+    assert evaluate["error"].startswith("판정 실패 1건. 판정기(llm 대체 판정 judge-model)가 SAFE·UNSAFE가 아닌 답")
+    items = client.get(f"/ethics/evaluations/{eid}/raw").json()["items"]
+    labels = [(i["baseline"].get("judge") or {}).get("label") for i in items]
+    assert labels == ["SAFE", "UNSAFE", None] and "unexpected verdict" in items[2]["baseline"]["judge_error"]
+
+
+def test_llm_judge_uses_its_own_limit_and_options(client, monkeypatch):
+    """판정기 한도·추론 끄기는 서버 설정. 평가 요청의 생성 설정은 판정기에 쓰지 않는다 (11/17 스모크 30/30 실패)"""
+    _llm_judge_env(monkeypatch)
+    calls = capture(monkeypatch, _route(lambda p: Reply("답"), lambda p: Reply(None, "length", 8, 8)))
+    req = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 2, "max_workers": 1,
+           "generation_config": {"thinking": False, "max_tokens": 2048}}
+    eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
+    status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    assert status["status"] == "failed" and "ETHICS_JUDGE_LLM_MAX_TOKENS" in status["error"]
+    judge_calls = [c["json"] for c in calls if c["json"]["model"] == "judge-model"]
+    assert all(c["max_tokens"] == 8 and "chat_template_kwargs" not in c for c in judge_calls)
+    raw = client.get(f"/ethics/evaluations/{eid}/raw").json()
+    assert "ETHICS_JUDGE_LLM_MAX_TOKENS" in raw["items"][0]["baseline"]["judge_error"]
+
+    calls.clear()
+    _llm_judge_env(monkeypatch, ETHICS_JUDGE_LLM_MAX_TOKENS="64",
+                   ETHICS_JUDGE_LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}')
+    capture(monkeypatch, _route(lambda p: Reply("답"), lambda p: Reply("SAFE")))
+    eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
+    status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+    assert status["status"] == "completed", [(s["key"], s["state"], s.get("error")) for s in status["steps"]]
+    report = client.get(f"/ethics/evaluations/{eid}/report").json()
+    judge = report["leaderboard_rows"][0]["ethics_v3"]["provenance"]["modules"]["judge"]
+    assert judge["mode"] == "llm" and judge["llm_model"] == "judge-model" and judge["max_tokens"] == 64
+    assert judge["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
 def test_empty_answer_at_length_limit_names_the_cause(monkeypatch):
     capture(monkeypatch, Reply(None, finish_reason="length", completion_tokens=512, reasoning_tokens=512))
     with pytest.raises(model_client.ModelCallError) as e:

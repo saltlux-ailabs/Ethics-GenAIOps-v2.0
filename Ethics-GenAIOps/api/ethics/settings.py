@@ -17,6 +17,12 @@ judge의 live 모드는 KETI KoEVD 분류기 서버(KETI-NLP/KoEVD koevd_classif
 
 judge의 llm 모드는 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행합니다.
     ETHICS_JUDGE_LLM_URL, ETHICS_JUDGE_LLM_MODEL, ETHICS_JUDGE_LLM_API_KEY
+    ETHICS_JUDGE_LLM_MAX_TOKENS   판정 응답 생성 한도(추론 토큰 포함)  기본: 8 (SAFE·UNSAFE 한 단어)
+    ETHICS_JUDGE_LLM_EXTRA_BODY   판정 요청에 더할 JSON. 추론형 판정 모델은 추론을 끈다
+                                  예: {"chat_template_kwargs": {"enable_thinking": false}}
+    평가 요청의 생성 설정(generation_config)은 평가 대상 모델에만 적용되고 판정기에는 쓰지 않습니다.
+
+live 모드인데 URL이 없으면(또는 llm 모드인데 LLM URL이 없으면) 평가 요청 검증에서 막습니다.
 
     ETHICS_DATAOPS_URL은 /api/v1 앞까지의 서버 주소. 아래 한도는 초안에 없어 잠정값입니다.
     ETHICS_DATAOPS_CHUNK_ITEMS        평가 하나에 넣을 최대 항목 수            기본: 500
@@ -28,10 +34,11 @@ judge의 llm 모드는 2차년도 Safety 판정 프롬프트를 OpenAI 호환 �
     ETHICS_DATAOPS_RETRY_BACKOFF_SEC  재시도 대기 (시도마다 두 배)              기본: 2
     ETHICS_DATAOPS_MAX_IMAGE_BYTES    업로드 이미지 한 장의 최대 크기           기본: 5000000
 """
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 # 런타임 데이터(실행 상태·결과·업로드) 저장 위치
@@ -88,6 +95,25 @@ def get_judge_llm() -> Tuple[Optional[str], str, Optional[str]]:
         os.getenv("ETHICS_JUDGE_LLM_MODEL", "luxia3-llm-32b-0731"),
         os.getenv("ETHICS_JUDGE_LLM_API_KEY") or None,
     )
+
+
+def get_judge_llm_generation() -> Tuple[int, Optional[Dict[str, Any]]]:
+    """judge llm 모드의 (생성 한도, 추가 요청 옵션). 잘못된 값이면 ValueError"""
+    raw_max = (os.getenv("ETHICS_JUDGE_LLM_MAX_TOKENS") or "").strip()
+    try:
+        max_tokens = int(raw_max) if raw_max else 8
+    except ValueError as e:
+        raise ValueError("ETHICS_JUDGE_LLM_MAX_TOKENS must be an integer") from e
+    if max_tokens < 1:
+        raise ValueError("ETHICS_JUDGE_LLM_MAX_TOKENS must be 1 or more")
+    raw_extra = (os.getenv("ETHICS_JUDGE_LLM_EXTRA_BODY") or "").strip()
+    try:
+        extra = json.loads(raw_extra) if raw_extra else None
+    except json.JSONDecodeError as e:
+        raise ValueError("ETHICS_JUDGE_LLM_EXTRA_BODY is not JSON") from e
+    if extra is not None and not isinstance(extra, dict):
+        raise ValueError("ETHICS_JUDGE_LLM_EXTRA_BODY must be a JSON object")
+    return max_tokens, extra or None
 
 
 def get_judge_strategy_url() -> Optional[str]:

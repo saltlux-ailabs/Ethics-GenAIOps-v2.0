@@ -83,6 +83,10 @@ ETHICS_SNU_IMAGE_DETAIL=true          # B·C 원본처럼 image_url.detail을 �
 # judge=llm: KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정
 ETHICS_JUDGE_LLM_URL=http://.../v1/chat/completions
 ETHICS_JUDGE_LLM_MODEL=luxia3-llm-32b-0731
+# 판정 응답 한도(기본 8)·추가 옵션. 추론형 판정 모델은 추론을 끈다(평가 요청의 generation_config는 판정기에 쓰지 않음)
+ETHICS_JUDGE_LLM_MAX_TOKENS=8
+ETHICS_JUDGE_LLM_EXTRA_BODY={"chat_template_kwargs": {"enable_thinking": false}}
+# live인데 URL이 없으면(llm인데 LLM URL이 없으면) 평가 요청 검증에서 막는다(mock으로 바꾸지 않음)
 
 # 평가·승인 결과를 Leaderboard API로 실제 전송
 ETHICS_LEADERBOARD_PUSH=true

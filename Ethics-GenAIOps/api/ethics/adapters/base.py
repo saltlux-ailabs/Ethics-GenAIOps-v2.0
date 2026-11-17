@@ -39,6 +39,17 @@ class BaseAdapter:
         return ModuleInfo(key=s.key, name=s.name, org=s.org, mode=mode,
                           version=version, latency_ms=latency_ms)
 
+    def settings_error(self) -> Optional[str]:
+        """평가를 시작하면 안 되는 설정 문제(없으면 None). live인데 URL이 없으면 mock으로 몰래 바꾸지 않고 막는다"""
+        try:
+            s = self.settings
+        except ValueError as e:
+            return str(e)
+        if s.mode == "live" and not s.url:
+            prefix = f"ETHICS_{s.key.upper()}"
+            return f"{prefix}_MODE=live인데 {prefix}_URL이 없습니다 ({s.org} {s.name} 서버 설정)"
+        return None
+
     def describe(self) -> Dict[str, Any]:
         """연동 상태 (GET /ethics/modules)"""
         s = self.settings

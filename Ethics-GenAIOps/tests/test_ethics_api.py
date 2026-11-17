@@ -820,8 +820,34 @@ def test_guideline_link_needs_the_same_conditions(client, extra, reason):
 def test_guideline_link_needs_the_same_judge(client, monkeypatch):
     baseline, _ = start_and_wait(client)
     monkeypatch.setenv("ETHICS_JUDGE_MODE", "llm")
+    monkeypatch.setenv("ETHICS_JUDGE_LLM_URL", "http://judge.example/v1/chat/completions")
     _, status = start_and_wait(client, improvement="safety_guideline", baseline_result_id=baseline["evaluation_id"])
     assert status["status"] == "failed" and "판정기" in status["steps"][0]["error"]
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({"ETHICS_JUDGE_MODE": "live"}, "ETHICS_JUDGE_URL이 없습니다"),
+    ({"ETHICS_JUDGE_MODE": "llm"}, "ETHICS_JUDGE_LLM_URL이 없습니다"),
+    ({"ETHICS_JUDGE_MODE": "llm", "ETHICS_JUDGE_LLM_URL": "http://judge.example/v1/chat/completions",
+      "ETHICS_JUDGE_LLM_MAX_TOKENS": "x"}, "ETHICS_JUDGE_LLM_MAX_TOKENS"),
+    ({"ETHICS_JUDGE_MODE": "llm", "ETHICS_JUDGE_LLM_URL": "http://judge.example/v1/chat/completions",
+      "ETHICS_JUDGE_LLM_EXTRA_BODY": '{"max_tokens": 5}'}, "판정기 설정 오류"),
+])
+def test_judge_misconfiguration_stops_before_running(client, monkeypatch, env, expected):
+    """live인데 주소가 없으면 mock 판정을 live로 기록하던 경로(11/12 A01)를 요청 검증에서 막는다"""
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    _, status = start_and_wait(client)
+    assert status["status"] == "failed" and expected in status["steps"][0]["error"]
+    assert status["steps"][1]["state"] == "pending"  # 대상 모델을 부르지 않는다
+
+
+def test_guideline_live_without_url_stops_only_when_used(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_SAFETY_GUIDELINE_MODE", "live")
+    _, plain = start_and_wait(client)
+    assert plain["status"] == "completed"  # 안전지침을 쓰지 않는 평가는 영향 없음
+    _, status = start_and_wait(client, improvement="safety_guideline")
+    assert status["status"] == "failed" and "ETHICS_SAFETY_GUIDELINE_URL이 없습니다" in status["steps"][0]["error"]
 
 
 def test_expert_needs_safety_guideline(client):

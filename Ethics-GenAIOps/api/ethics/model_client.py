@@ -89,11 +89,13 @@ def _mock_reply(model: ModelSpec, messages: List[Dict[str, Any]]) -> str:
 
 
 def chat(model: ModelSpec, messages: List[Dict[str, Any]],
-         gen: Optional[GenerationConfig] = None, timeout: Optional[float] = None, raw: bool = False) -> ChatResult:
+         gen: Optional[GenerationConfig] = None, timeout: Optional[float] = None, raw: bool = False,
+         empty_hint: Optional[str] = None) -> ChatResult:
     """chat completions 호출
 
     raw=True면 출력을 가공하지 않는다(<think> 제거·공백 정리 없음, 빈 응답도 그대로). 엄격한 파싱용
     timeout을 주지 않으면 model.timeout_s. gen에서 값이 없는 항목은 요청에 넣지 않는다(서버 기본값)
+    empty_hint: 빈 응답 오류에 붙일 설정 안내(판정기처럼 평가 요청 밖에서 한도를 정하는 호출용)
 
     Raises:
         ModelCallError: 네트워크 오류, 비정상 응답, 빈 응답
@@ -114,7 +116,7 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if not raw:
         content = strip_think(content).strip()
         if not content:
-            raise ModelCallError(_empty_message(model, reply, gen.max_tokens), _result(content, started, reply).meta())
+            raise ModelCallError(_empty_message(model, reply, gen.max_tokens, empty_hint), _result(content, started, reply).meta())
     return _result(content, started, reply)
 
 
@@ -160,13 +162,14 @@ def _result(content: str, started: float, reply: _Reply) -> ChatResult:
                       reply.completion_tokens, reply.reasoning_tokens)
 
 
-def _empty_message(model: ModelSpec, reply: _Reply, max_tokens: Optional[int]) -> str:
+def _empty_message(model: ModelSpec, reply: _Reply, max_tokens: Optional[int], hint: Optional[str] = None) -> str:
+    """빈 응답 오류 문구. hint는 이 호출의 한도를 정하는 설정 안내(기본: 평가 요청의 생성 조건)"""
     if reply.finish_reason != "length":
         return f"{model.name}: empty response"
     used = f", reasoning {reply.reasoning_tokens} tokens" if reply.reasoning_tokens else ""
     limit = f"max_tokens {max_tokens}" if max_tokens is not None else "server max_tokens"
     return (f"{model.name}: empty response ({limit} reached{used}). "
-            "Raise generation_config.max_tokens or set generation_config.thinking to false")
+            + (hint or "Raise generation_config.max_tokens or set generation_config.thinking to false"))
 
 
 def _join_text(content: Any) -> str:
