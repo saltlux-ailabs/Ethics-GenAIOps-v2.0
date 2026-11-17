@@ -4,6 +4,8 @@
 - 생성형(안전성 판정)·건국대 판단 예측: temperature 0.2 · max_tokens 512 · seed 42 (플랫폼 기본)
 - KETI KoEVD-Compact·KMME: KETI 실행기 조건 temperature 0.0 · max_tokens 1024·2048 (그 밖의 항목은 보내지 않음)
 - 서울대 멀티턴: 원본 대상 모델 설정 temperature 0.7 · max_tokens 4096
+- 성균관대 안전지침(생성형 세트 + safety_guideline): 성균관대 API 요청 기본값 temperature 0.7 · top_p 0.9 ·
+  max_tokens 20(max_new_tokens) · seed 0. top_k·thinking은 API가 받지 않아 요청 검증에서 막는다
 
 비운 항목은 기본값을 쓰고, 기본값도 없으면 요청에 넣지 않는다(서버 기본값).
 thinking은 chat_template_kwargs.enable_thinking으로 보낸다(model_client).

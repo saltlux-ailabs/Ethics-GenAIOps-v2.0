@@ -37,8 +37,8 @@ from api.ethics.schemas import (
     JudgeRequest,
     JudgeResult,
     RetryRequest,
-    SafetyGuidelineRequest,
-    SafetyGuidelineResult,
+    SafetyPromptRequest,
+    SafetyPromptResult,
     Submission,
     ValidationReport,
 )
@@ -106,10 +106,19 @@ def benchmark_sample_candidates(benchmark_id: str, n: int = Query(20, ge=1, le=2
     return ku_report.sample_candidates(_ku_dataset(benchmark_id), n, split_share)
 
 
-@router.post("/safety-guideline/generate", response_model=SafetyGuidelineResult, summary="[성균관대] 안전지침 생성")
-def generate_guideline(req: SafetyGuidelineRequest) -> SafetyGuidelineResult:
+@router.get("/safety-guideline/health", summary="[성균관대] Dynamic Safety Prompt 서버 상태 (Target·올린 방법)")
+def guideline_health() -> Dict[str, Any]:
     try:
-        return safety_guideline_adapter.generate(req)
+        return safety_guideline_adapter.health()
+    except ModuleCallError as e:
+        raise _module_error(e)
+
+
+@router.post("/safety-guideline/{mode}", response_model=SafetyPromptResult,
+             summary="[성균관대] Baseline·Fast·Expert 한 문장 실행 (Target은 성균관대 서버 설정, mock은 고정 응답 모델)")
+def run_guideline(mode: Literal["baseline", "fast", "expert"], req: SafetyPromptRequest) -> SafetyPromptResult:
+    try:
+        return safety_guideline_adapter.run(mode, req)
     except ModuleCallError as e:
         raise _module_error(e)
 

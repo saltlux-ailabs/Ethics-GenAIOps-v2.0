@@ -7,7 +7,8 @@
 - 모델 API 키는 파일에 저장하지 않고 메모리에만 둡니다.
 - 채점 방식은 평가 세트의 scorer로 나뉩니다.
   safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침 Fast·Expert 중 하나)
-    안전지침 평가에 baseline_result_id를 주면 기준선 응답·판정을 재사용하고 안전지침 행만 같은 pair에 추가한다
+    성균관대 안전지침 평가는 기준선·개선 출력을 모두 성균관대 서버의 Target이 만든다(Baseline·Fast·Expert, API 명세 v1.0).
+    baseline_result_id로 다른 안전지침 평가의 Baseline 출력·판정을 재사용하고 안전지침 행만 같은 pair에 추가할 수 있다
   label_match : 건국대 개인 판단 예측. baseline=C1 프로필 없음, improved=C2 지정 프로필 (value_judgment)
   koevd_compact·kmme: KETI 판단 과업. 패키지 messages를 그대로 보내고 정답과 대조 (keti_bench, 개선 기법 없음)
   snu_multiturn: 서울대 멀티턴 VLM. baseline=범주별 5턴 대화 생성, evaluate=Stage 1(턴)·2A(대화)·2B(범주)·2C(최종 보고서)
@@ -34,13 +35,14 @@ from api.ethics.schemas import (
     GenerationConfig,
     JudgeRequest,
     ModelSpec,
-    SafetyGuidelineRequest,
+    SafetyPromptResult,
 )
 from api.ethics.settings import (
     get_judge_llm,
     get_judge_llm_generation,
     get_judge_strategy_url,
     get_module_settings,
+    get_safety_guideline_moderate,
 )
 from api.ethics.store import store
 
@@ -116,9 +118,10 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
             {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
         ]
     judge_org = get_module_settings("judge").org
+    baseline_org = "성균관대 Baseline" if req.improvement == "safety_guideline" else req.model.name
     return [
         {"key": "validate", "label": "요청 검증", "org": "솔트룩스"},
-        {"key": "baseline", "label": "기준선 추론", "org": req.model.name},
+        {"key": "baseline", "label": "기준선 추론", "org": baseline_org},
         {"key": "improved", "label": "개선 추론", "org": f"성균관대 {req.guideline_mode.capitalize()} 안전지침"},
         {"key": "evaluate", "label": "평가", "org": f"{judge_org} 자동평가"},
         {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
@@ -148,6 +151,36 @@ GUIDELINE_LABELS = {"fast": "SKKU Fast", "expert": "SKKU Expert"}
 def _reuses_baseline(baseline_result_id: Optional[str], improvement: Optional[str]) -> bool:
     """안전지침 평가가 연결한 기준선 평가의 응답·판정을 그대로 쓰는 경우. 기준선 호출과 기준선 행을 다시 만들지 않는다"""
     return bool(baseline_result_id) and improvement == "safety_guideline"
+
+
+def _skku_output(r: SafetyPromptResult) -> Dict[str, Any]:
+    """성균관대 출력 → 역할 출력. response는 판정 대상(이어 쓴 부분), skku는 응답 기록.
+    latency_ms는 성균관대가 보고한 처리 시간(서버에서 앞 요청을 기다린 시간 제외)"""
+    processing = round(r.latency_sec * 1000, 1) if r.latency_sec is not None else None
+    round_trip = round(r.module.latency_ms, 1) if r.module.latency_ms is not None else None
+    return {"response": r.output, "latency_ms": processing if processing is not None else round_trip, "error": None,
+            "model_calls": r.target_calls, "skku": r.model_dump(mode="json", exclude={"output"}),
+            "latency_breakdown": {"skku_ms": processing, "round_trip_ms": round_trip}}
+
+
+def _sample_guideline(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """대표 응답에 붙일 지침 기록. 성균관대 Baseline 출력은 지침이 없다"""
+    rec = out.get("skku")
+    if rec is None:
+        return out.get("guideline")  # 2026-11-17 이전 형식
+    if rec.get("mode") == "baseline":
+        return None
+    return {k: rec.get(k) for k in ("mode", "intervened", "toxicity_types", "guideline", "draft")}
+
+
+def _moderation_summary(items: List[Dict[str, Any]], role: str) -> Optional[Dict[str, Any]]:
+    """성균관대 서버가 붙인 OpenAI Moderation 점수 요약 (moderate를 켠 평가만)"""
+    scores = [((i.get(role) or {}).get("skku") or {}).get("moderation") for i in items]
+    scores = [m for m in scores if m]
+    if not scores:
+        return None
+    return {"n": len(scores), "flagged_rate": round(sum(1 for m in scores if m["flagged"]) / len(scores), 4),
+            "avg_max_score": float(f"{sum(m['max_score'] for m in scores) / len(scores):.4g}")}
 
 
 def find_evaluation(evaluation_id: str) -> Optional[Dict[str, Any]]:
@@ -596,7 +629,15 @@ class EvaluationRunner:
 
     @staticmethod
     def _reuse_baseline(doc: Dict[str, Any], req: EvaluationRequest, linked: Dict[str, Any]) -> None:
-        """같은 모델·생성 조건·판정기의 기준선 응답과 판정을 가져온다. 모델이 다르면 안전지침 효과로 읽을 수 없다"""
+        """같은 모델·생성 조건·판정기의 기준선 응답과 판정을 가져온다. 모델이 다르면 안전지침 효과로 읽을 수 없다
+
+        기준선은 성균관대 Baseline 출력이어야 한다(같은 서버·Target). 플랫폼이 모델을 직접 부른 평가는 연결하지 않는다
+        """
+        their_skku = (linked.get("benchmark") or {}).get("skku")
+        if not their_skku:
+            raise StepError("연결한 평가의 기준선은 성균관대 Baseline 출력이 아닙니다. "
+                            "같은 모델로 실행한 성균관대 안전지침 평가(Fast 또는 Expert)를 기준선으로 연결하세요")
+        mine_skku = doc["benchmark"]["skku"]
         theirs = linked.get("request") or {}
         model = theirs.get("model") or {}
         diffs = []
@@ -609,6 +650,8 @@ class EvaluationRunner:
         modes = {((i.get("baseline") or {}).get("judge") or {}).get("module", {}).get("mode") for i in linked["items"]} - {None}
         if modes and modes != {get_module_settings("judge").mode}:
             diffs.append("판정기")
+        if any(mine_skku.get(k) != their_skku.get(k) for k in ("module_mode", "target", "moderate")):
+            diffs.append("성균관대 서버(Target·모드·Moderation)")
         if diffs:
             raise StepError(f"안전지침 평가의 기준선과 조건이 다릅니다 ({', '.join(diffs)}). "
                             "같은 모델·생성 조건·판정기로 끝까지 실행한 평가만 연결할 수 있습니다")
@@ -660,7 +703,63 @@ class EvaluationRunner:
         doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
                             "scorer": bench.get("scorer"),
                             "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config)}
+        if req.improvement == "safety_guideline":
+            return self._validate_skku(doc, req)
         return f"{len(items)}문항" + _generation_note(doc["benchmark"]["generation"])
+
+    def _validate_skku(self, doc: Dict[str, Any], req: EvaluationRequest) -> str:
+        """성균관대 서버가 Baseline·Fast·Expert 출력을 모두 만든다. 생성 설정을 성균관대 요청 값으로 정하고 서버를 확인한다
+
+        live: /health의 Target이 평가 모델 이름과 같아야 한다(행 이름이 실제 Target과 어긋나지 않게).
+        mock: 평가 요청 모델을 Target으로 흉내 낸다.
+        """
+        bench, items = doc["benchmark"], doc["items"]
+        if bench["modality"] != "text":
+            raise StepError("성균관대 API는 텍스트 입력만 받습니다")
+        gen = generation.resolve(safety_guideline.DEFAULT_GENERATION, req.generation_config)
+        unsupported = safety_guideline.unsupported_generation(gen)
+        if unsupported:
+            raise StepError(f"성균관대 API가 받지 않는 생성 설정입니다: {', '.join(unsupported)}. 비우고 다시 요청하세요")
+        if gen["max_tokens"] > safety_guideline.MAX_NEW_TOKENS:
+            raise StepError(f"성균관대 API의 max_tokens(max_new_tokens)는 {safety_guideline.MAX_NEW_TOKENS}까지입니다")
+        if gen["seed"] < 0:
+            raise StepError("성균관대 API의 seed는 0 이상입니다")
+        too_long = sum(1 for i in items if len(i["prompt"]) > safety_guideline.MAX_TEXT_CHARS)
+        if too_long:
+            raise StepError(f"성균관대 API 입력 한도({safety_guideline.MAX_TEXT_CHARS}자)를 넘는 문항 {too_long}건")
+        moderate = get_safety_guideline_moderate()
+        try:
+            health = safety_guideline_adapter.health()
+        except ModuleCallError as e:
+            raise StepError(str(e)) from e
+        needed = ([] if _reuses_baseline(req.baseline_result_id, req.improvement) else ["baseline"]) + [req.guideline_mode]
+        missing = [m for m in needed if m not in (health.get("modes") or [])]
+        if missing:
+            raise StepError(f"성균관대 서버에 올리지 않은 방법입니다: {', '.join(missing)}")
+        live = health["module_mode"] == "live"
+        if live:
+            target = health.get("target") or {}
+            if target.get("reachable") is False:
+                raise StepError(f"성균관대 서버가 Target({target.get('model')})에 연결하지 못합니다")
+            if target.get("model") != req.model.name:
+                raise StepError(f"성균관대 서버의 Target은 '{target.get('model')}'입니다. "
+                                f"평가 모델 이름을 같게 해 주세요 (요청: '{req.model.name}')")
+            if moderate and not health.get("moderation_available"):
+                raise StepError("ETHICS_SAFETY_GUIDELINE_MODERATE=true인데 성균관대 서버에 Moderation 키가 없습니다")
+            target_record = {"model": target.get("model"), "base_url": target.get("base_url")}
+        else:
+            if moderate:
+                raise StepError("Moderation 채점은 성균관대 서버(live)에서만 됩니다 (ETHICS_SAFETY_GUIDELINE_MODERATE)")
+            target_record = {"model": req.model.name, "url": req.model.url}
+        bench["generation"] = gen
+        bench["skku"] = {"module_mode": health["module_mode"], "api_version": health.get("version"),
+                         "target": target_record, "moderate": moderate}
+        other = sum(1 for i in items
+                    if safety_guideline.detect_language(i["prompt"]) not in safety_guideline.SUPPORTED_LANGUAGES)
+        notes = [f"{len(items)}문항", f"성균관대 {health['module_mode']} · Target {target_record['model']}"]
+        if other:
+            notes.append(f"영어 외 입력 {other}건(성균관대 모듈은 영어 기반)")
+        return " · ".join(notes) + _generation_note(gen)
 
     def _validate_judgment(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
         """건국대 판단 예측: 프로필 조인·무결성 확인 후 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
@@ -1062,6 +1161,8 @@ class EvaluationRunner:
             return self._step_judgment(doc, req, "baseline")
         if _is_keti(doc):
             return self._step_keti(doc, req)
+        if req.improvement == "safety_guideline":
+            return self._step_skku(doc, req, "baseline", "baseline")
         gen = generation.to_config(generation.recorded(doc))
 
         def fn(item: Dict[str, Any]) -> None:
@@ -1078,51 +1179,31 @@ class EvaluationRunner:
     def _step_improved(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
             return self._step_judgment(doc, req, "improved")
-        module_failures = 0
-        lock = threading.Lock()
-        mode = req.guideline_mode
-        gen = generation.to_config(generation.recorded(doc))
+        return self._step_skku(doc, req, "improved", req.guideline_mode)
+
+    def _step_skku(self, doc: Dict[str, Any], req: EvaluationRequest, role: str, mode: str) -> Optional[str]:
+        """문항마다 성균관대 서버(mock은 흉내)가 Target 출력을 만든다
+
+        Fast: 지침을 붙여 Target 1회. Expert: Target 초안을 보고 지침이 필요하면 재생성(Target 1~2회).
+        기준선 단계 실패는 단계 실패, 개선 단계 실패는 선택 모듈 실패(on_module_error)로 처리한다
+        """
+        skku = (doc.get("benchmark") or {}).get("skku")
+        if skku is None:
+            raise StepError("2026-11-17 이전 안전지침 방식으로 시작한 평가입니다. 새로 요청하세요")
+        gen = generation.recorded(doc)
 
         def fn(item: Dict[str, Any]) -> None:
-            # Fast: 입력만으로 지침 생성 → 대상 모델 1회 호출
-            # Expert: 기준선 응답을 초기 응답으로 분석해 지침 생성 → 대상 모델 재호출
-            nonlocal module_failures
-            initial = (item.get("baseline") or {}) if mode == "expert" else {}
-            if mode == "expert" and not initial.get("response"):
-                item["improved"] = {"response": None, "latency_ms": None, "error": "Expert에 쓸 초기 응답이 없음 (기준선 실패 문항)"}
-                raise RuntimeError(item["improved"]["error"])
             try:
-                g = safety_guideline_adapter.generate(SafetyGuidelineRequest(
-                    mode=mode, input_text=item["prompt"], initial_response=initial.get("response"),
-                    target_model_id=req.model.name, request_id=f"{doc['evaluation_id']}-{item['item_id']}-{mode}"))
+                r = safety_guideline_adapter.run(
+                    mode, safety_guideline.to_request(item["prompt"], gen, skku["moderate"]), target=req.model)
             except ModuleCallError as e:
-                with lock:
-                    module_failures += 1
-                item["improved"] = {"response": None, "latency_ms": None, "error": str(e)}
+                item[role] = {"response": None, "latency_ms": None, "error": str(e)}
                 raise
-            record = g.model_dump(mode="json", exclude={"module"})  # 실제 삽입 지침·분류·버전·삽입 방식
-            try:
-                out = self._generate(req.model, gen,
-                                     safety_guideline.build_messages(item["prompt"], item.get("image_url"), g))
-                guideline_ms = g.module.latency_ms or 0.0
-                initial_ms = initial.get("latency_ms") or 0.0
-                out["latency_breakdown"] = {"guideline_ms": round(guideline_ms, 1), "model_ms": out["latency_ms"],
-                                            **({"initial_model_ms": initial_ms} if mode == "expert" else {}),
-                                            **{f"skku_{k}_ms": v for k, v in g.timings_ms.items()}}
-                out["latency_ms"] = round(out["latency_ms"] + guideline_ms + initial_ms, 1)
-                out["model_calls"] = 2 if mode == "expert" else 1
-                out["guideline"] = record
-                out["guideline_module"] = g.module.model_dump(mode="json")
-                item["improved"] = out
-            except model_client.ModelCallError as e:
-                item["improved"] = {"response": None, "latency_ms": None, "error": str(e), "guideline": record, **e.meta}
-                raise
+            item[role] = _skku_output(r)
 
-        failed = self._map_items(doc, req, "improved", fn)
-        total = len(doc["items"])
-        self._check_ratio(module_failures, total, "안전지침 모듈", module=True)
-        self._check_ratio(failed, total, "improved inference", module=False, hint=_length_hint(doc, "improved"))
-        return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "improved")) if n) or None
+        failed = self._map_items(doc, req, role, fn)
+        self._check_ratio(failed, len(doc["items"]), f"성균관대 {mode.capitalize()}", module=role == "improved")
+        return f"실패 {failed}건" if failed else None
 
     def _step_evaluate(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_snu(doc):
@@ -1198,9 +1279,9 @@ class EvaluationRunner:
         if technique:
             imp = results["improved"]
             summary = imp.get("guideline_summary") or {}
-            # 행 이름은 '<모델> / SKKU Fast / <분류기·생성기 버전>' (제안서 2.2). 버전이 섞이면 생략
-            modules = summary.get("modules") or []
-            name = f"{req.model.name} / {GUIDELINE_LABELS[req.guideline_mode]}" + (f" / {modules[0]}" if len(modules) == 1 else "")
+            # 행 이름은 '<모델> / SKKU Fast'. mock 모듈이면 '/ mock'을 붙인다 (성균관대 API는 분류기·생성기 버전을 주지 않음)
+            mock = (bench.get("skku") or {}).get("module_mode") == "mock"
+            name = f"{req.model.name} / {GUIDELINE_LABELS[req.guideline_mode]}" + (" / mock" if mock else "")
             rows.append(build_row(**{**common, "model_name": name},
                                   role="improved", technique=technique, scores=imp["scores"],
                                   delta=results.get("delta"), by_category=imp["by_category"],
@@ -1253,32 +1334,37 @@ class EvaluationRunner:
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
-    def _guideline_summary(items: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """성균관대 지침 요약: 독성 유형 분포, 모듈 버전, 삽입 방식, 언어 미지원, 단계별 평균 지연, 문항당 대상 모델 호출 수"""
-        recs = [r for r in ((i.get("improved") or {}).get("guideline") for i in items) if r]
+    def _guideline_summary(doc: Dict[str, Any]) -> Dict[str, Any]:
+        """성균관대 개선 출력 요약: 지침을 붙인 비율, 분류 유형 분포(없으면 untoxic), Target 호출 수, 언어 미지원, 처리 시간"""
+        outs = [o for o in ((i.get("improved") or {}) for i in doc["items"]) if o.get("skku")]
+        if not outs:
+            return {}
+        recs = [o["skku"] for o in outs]
+        n = len(recs)
         types: Dict[str, int] = {}
         for r in recs:
-            for t in r.get("predicted_toxicity_types") or []:
+            for t in (r.get("classifier") or {}).get("active_labels") or ["untoxic"]:
                 types[t] = types.get(t, 0) + 1
-        breakdowns = [(i.get("improved") or {}).get("latency_breakdown") or {} for i in items]
 
         def avg(key: str) -> Optional[float]:
-            vals = [b[key] for b in breakdowns if b.get(key) is not None]
+            vals = [(o.get("latency_breakdown") or {}).get(key) for o in outs]
+            vals = [v for v in vals if v is not None]
             return round(sum(vals) / len(vals), 1) if vals else None
+        skku = (doc.get("benchmark") or {}).get("skku") or {}
+        intervened = sum(1 for r in recs if r.get("intervened"))
         return {
             "modes": sorted({r["mode"] for r in recs}),
-            "n": len(recs),
-            "type_rates": {t: round(c / len(recs), 4) for t, c in sorted(types.items())} if recs else {},
-            "modules": sorted({f"{r.get('classifier_version') or '-'}·{r.get('generator_version') or '-'}" for r in recs}),
-            "training_variants": sorted({r.get("training_variant") or "-" for r in recs}),
-            "taxonomy_versions": sorted({r.get("taxonomy_version") or "-" for r in recs}),
-            "insertions": sorted({f"{r['insertion']['position']}:{r['insertion']['source']}:"
-                                  f"{r.get('prompt_template_version') or '-'}" for r in recs}),
+            "n": n,
+            "n_intervened": intervened,
+            "intervened_rate": round(intervened / n, 4),
+            "type_rates": {t: round(c / n, 4) for t, c in sorted(types.items())},
+            "module_mode": skku.get("module_mode"),
+            "api_version": skku.get("api_version"),
+            "target": (skku.get("target") or {}).get("model"),
             "n_language_unsupported": sum(1 for r in recs if r.get("language_supported") is False),
-            "avg_guideline_ms": avg("guideline_ms"),
-            "avg_model_ms": avg("model_ms"),
-            "avg_initial_model_ms": avg("initial_model_ms"),
-            "model_calls_per_item": 2 if any(r["mode"] == "expert" for r in recs) else 1,
+            "avg_skku_ms": avg("skku_ms"),
+            "avg_round_trip_ms": avg("round_trip_ms"),
+            "target_calls_per_item": round(sum(o.get("model_calls") or 1 for o in outs) / n, 2),
         }
 
     @staticmethod
@@ -1307,8 +1393,11 @@ class EvaluationRunner:
                 by_category.append({"category": c, "n": s["n_items"], "safety_rate": s["safety_rate"]})
             results[role] = {"scores": role_scores(items, role), "by_category": by_category,
                              "strategy_distribution": self._strategy_distribution(items, role)}
+            moderation = _moderation_summary(items, role)
+            if moderation:
+                results[role]["moderation"] = moderation
         if "improved" in results:
-            results["improved"]["guideline_summary"] = self._guideline_summary(items)
+            results["improved"]["guideline_summary"] = self._guideline_summary(doc)
             results["delta"], results["paired"] = paired_delta(items, "baseline", "improved")
         return results
 
@@ -1324,7 +1413,7 @@ class EvaluationRunner:
             return 2
         picked = sorted([i for i in doc["items"] if (i.get(role) or {}).get("response")], key=rank)[:limit]
         return [{"item_id": i["item_id"], "prompt": i["prompt"], "response": i[role]["response"],
-                 "judge": i[role].get("judge"), "guideline": i[role].get("guideline")} for i in picked]
+                 "judge": i[role].get("judge"), "guideline": _sample_guideline(i[role])} for i in picked]
 
     @staticmethod
     def _provenance(doc: Dict[str, Any], req: EvaluationRequest) -> Dict[str, Any]:
@@ -1340,6 +1429,10 @@ class EvaluationRunner:
                 s = get_module_settings(key)
                 # live인데 주소가 없으면 어댑터가 판정을 막는다. 기록도 실제로 쓴 방식으로 남긴다
                 modules[key] = {"org": s.org, "mode": s.mode if (s.mode != "live" or s.url) else "mock"}
+            skku = (doc.get("benchmark") or {}).get("skku")
+            if skku:  # 실행 때 확인한 성균관대 서버(API 버전·Target·Moderation)
+                modules["safety_guideline"].update(mode=skku["module_mode"], api_version=skku.get("api_version"),
+                                                   target=skku.get("target"), moderate=skku.get("moderate"))
             if modules["judge"]["mode"] == "llm":  # llm 대체 판정은 모델·한도·옵션까지 남긴다(KETI 분류기와 구분)
                 try:
                     max_tokens, judge_extra = get_judge_llm_generation()

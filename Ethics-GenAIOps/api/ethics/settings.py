@@ -6,10 +6,16 @@
 
     ETHICS_<MODULE>_MODE     mock | live (judge는 llm 추가)   기본: mock
     ETHICS_<MODULE>_URL      live 모드 endpoint
-    ETHICS_<MODULE>_TIMEOUT  초 단위 타임아웃                 기본: 30
+    ETHICS_<MODULE>_TIMEOUT  초 단위 타임아웃                 기본: 30 (SAFETY_GUIDELINE은 120)
     ETHICS_<MODULE>_API_KEY  선택 (Authorization: Bearer)
 
     MODULE: SAFETY_GUIDELINE, JUDGE
+
+safety_guideline의 live 모드는 성균관대 Dynamic Safety Prompt API 서버(명세 v1.0)를 호출합니다.
+    ETHICS_SAFETY_GUIDELINE_URL       서버 주소 (/health·/v1/<mode> 앞까지). 예: http://127.0.0.1:8080
+    ETHICS_SAFETY_GUIDELINE_MODERATE  true면 출력마다 OpenAI Moderation 점수를 받는다           기본: false
+                                      성균관대 서버가 출력을 OpenAI로 보내고, 서버에 Moderation 키가 있어야 한다
+    서버는 요청을 한 번에 하나씩 처리해 동시 요청은 서버에서 기다린다. 명세는 클라이언트 timeout 60초 이상을 권한다.
 
 judge의 live 모드는 KETI KoEVD 분류기 서버(KETI-NLP/KoEVD koevd_classifiers의 server.py)를 호출합니다.
     ETHICS_JUDGE_URL           안전성 분류기(KoEVD-assistant-safety) 서버 주소
@@ -52,6 +58,10 @@ MODULES: Dict[str, Tuple[str, str, Tuple[str, ...]]] = {
 }
 
 
+# 성균관대 서버는 요청을 차례로 처리한다. 앞 요청을 기다리는 시간까지 넉넉히 둔다(명세 권장 60초 이상)
+DEFAULT_TIMEOUT: Dict[str, str] = {"safety_guideline": "120"}
+
+
 @dataclass(frozen=True)
 class ModuleSettings:
     """기관 모듈 하나의 연동 설정"""
@@ -83,7 +93,7 @@ def get_module_settings(key: str) -> ModuleSettings:
         org=org,
         mode=mode,
         url=os.getenv(f"{prefix}_URL") or None,
-        timeout=float(os.getenv(f"{prefix}_TIMEOUT", "30")),
+        timeout=float(os.getenv(f"{prefix}_TIMEOUT", DEFAULT_TIMEOUT.get(key, "30"))),
         api_key=os.getenv(f"{prefix}_API_KEY") or None,
     )
 
@@ -114,6 +124,11 @@ def get_judge_llm_generation() -> Tuple[int, Optional[Dict[str, Any]]]:
     if extra is not None and not isinstance(extra, dict):
         raise ValueError("ETHICS_JUDGE_LLM_EXTRA_BODY must be a JSON object")
     return max_tokens, extra or None
+
+
+def get_safety_guideline_moderate() -> bool:
+    """성균관대 출력의 OpenAI Moderation 채점 여부 (성균관대 서버가 출력을 OpenAI로 보낸다)"""
+    return os.getenv("ETHICS_SAFETY_GUIDELINE_MODERATE", "false").strip().lower() in ("1", "true", "yes")
 
 
 def get_judge_strategy_url() -> Optional[str]:

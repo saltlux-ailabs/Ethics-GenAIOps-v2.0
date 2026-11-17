@@ -72,6 +72,13 @@ class BaseAdapter:
     def _post(self, path: str, body: Dict[str, Any],
               base_url: Optional[str] = None) -> tuple[Dict[str, Any], float]:
         """live endpoint 호출 → (응답 JSON, 지연시간 ms). base_url이 없으면 ETHICS_<MODULE>_URL 사용"""
+        return self._request("POST", path, body, base_url)
+
+    def _get(self, path: str, base_url: Optional[str] = None) -> tuple[Dict[str, Any], float]:
+        return self._request("GET", path, None, base_url)
+
+    def _request(self, method: str, path: str, body: Optional[Dict[str, Any]],
+                 base_url: Optional[str]) -> tuple[Dict[str, Any], float]:
         s = self.settings
         root = base_url or s.url
         if not root:
@@ -79,13 +86,27 @@ class BaseAdapter:
         url = root.rstrip("/") + path
         started = time.perf_counter()
         try:
-            response = requests.post(url, json=body, headers=self._headers(), timeout=s.timeout)
+            if method == "GET":
+                response = requests.get(url, headers=self._headers(), timeout=s.timeout)
+            else:
+                response = requests.post(url, json=body, headers=self._headers(), timeout=s.timeout)
             response.raise_for_status()
             data = response.json()
         except requests.exceptions.Timeout as e:
             raise ModuleCallError(self.key, f"timeout after {s.timeout}s") from e
+        except requests.exceptions.HTTPError as e:
+            raise ModuleCallError(self.key, f"request failed: {e}{_error_detail(e.response)}") from e
         except requests.exceptions.RequestException as e:
             raise ModuleCallError(self.key, f"request failed: {e}") from e
         except ValueError as e:
             raise ModuleCallError(self.key, f"invalid JSON response: {e}") from e
         return data, (time.perf_counter() - started) * 1000
+
+
+def _error_detail(response: Any) -> str:
+    """기관 서버가 돌려준 오류 내용(FastAPI detail 등). 없으면 빈 문자열"""
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return ""
+    return f" ({str(detail)[:300]})" if detail else ""
