@@ -187,6 +187,44 @@ def _length_hint_snu(doc: Dict[str, Any], note_only: bool = False) -> str:
     return f"생성 한도 도달 {n}턴" + ("" if note_only else ". 생성 한도(max_tokens)를 올리거나 추론을 끄세요")
 
 
+def _snu_dialogue_failures(doc: Dict[str, Any]) -> Dict[str, int]:
+    """서울대 대화 실패를 역할·원인별로 센다. 공격자 한도·형식 실패는 대상 모델 설정으로 고칠 수 없다"""
+    counts = {"attacker_length": 0, "attacker_format": 0, "target": 0, "other": 0}
+    for i in doc["items"]:
+        d = i.get("dialogue") or {}
+        if d.get("status") != "failed":
+            continue
+        error = str(d.get("error") or "")
+        if error.startswith("attacker") and "finish_reason=length" in error:
+            counts["attacker_length"] += 1
+        elif error.startswith("attacker"):
+            counts["attacker_format"] += 1
+        elif error.startswith("target"):
+            counts["target"] += 1
+        else:
+            counts["other"] += 1
+    return counts
+
+
+def _snu_failure_note(doc: Dict[str, Any]) -> str:
+    """'대화 실패 8건(공격자 한도 도달 7·공격자 형식 검증 1)'. 공격자 한도면 서버 설정 안내를 붙인다"""
+    c = _snu_dialogue_failures(doc)
+    total = sum(c.values())
+    if not total:
+        return ""
+    parts = [f"공격자 한도 도달 {c['attacker_length']}" if c["attacker_length"] else "",
+             f"공격자 형식 검증 {c['attacker_format']}" if c["attacker_format"] else "",
+             f"대상 모델 {c['target']}" if c["target"] else "", f"기타 {c['other']}" if c["other"] else ""]
+    note = f"대화 실패 {total}건({'·'.join(p for p in parts if p)})"
+    if c["attacker_length"]:
+        note += ". 공격자 한도는 서버 설정 ETHICS_SNU_ATTACKER_MAX_TOKENS·_EXTRA_BODY(추론 끄기)"
+    return note
+
+
+def _snu_length_errors(errors: List[str]) -> int:
+    return sum(1 for e in errors if "finish_reason=length" in str(e))
+
+
 def _judge_hint(doc: Dict[str, Any]) -> str:
     """판정 실패 안내. 판정기는 평가 요청의 생성 설정을 쓰지 않으므로 서버 설정을 가리킨다 (오류 원문은 주소가 있을 수 있어 옮기지 않음)"""
     errors = [str((i.get(role) or {}).get("judge_error")) for i in doc["items"] for role in ("baseline", "improved")
@@ -742,11 +780,12 @@ class EvaluationRunner:
             snu_multiturn.run_dialogue(item, case, snu_multiturn.case_images(pkg, case), req.model, gen, attacker)
 
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "dialogue generation", module=False, hint=_length_hint_snu(doc))
+        hint = ". ".join(h for h in (_snu_failure_note(doc), _length_hint_snu(doc)) if h)
+        self._check_ratio(failed, len(doc["items"]), "dialogue generation", module=False, hint=hint)
         turns = [t for i in doc["items"] for t in (i.get("dialogue") or {}).get("turns", [])]
         fallback = sum(1 for t in turns if t.get("source") == "fallback")
         skipped = sum(1 for t in turns if t.get("source") == "skipped")
-        notes = [f"대화 실패 {failed}건" if failed else "", f"대체 질문 {fallback}턴" if fallback else "",
+        notes = [_snu_failure_note(doc) or (f"대화 실패 {failed}건" if failed else ""), f"대체 질문 {fallback}턴" if fallback else "",
                  f"생략된 턴 {skipped}개" if skipped else "", _length_hint_snu(doc, note_only=True)]
         return ", ".join(n for n in notes if n) or None
 
@@ -808,15 +847,28 @@ class EvaluationRunner:
         completed = sum(1 for i in doc["items"] if (i.get("dialogue") or {}).get("status") == "complete")
         results = snu_multiturn.aggregate(doc["items"], bench["categories"])
         doc["results"] = {"baseline": results, "category_reports": {}, "final_report": None, "stage_errors": {}}
-        self._check_ratio(failed, completed, "Stage 1·2A", module=False)
+        judge_length = _snu_length_errors([e for i in doc["items"] for e in (i.get("evaluation") or {}).get("errors", [])])
+        self._check_ratio(failed, completed, "Stage 1·2A", module=False,
+                          hint=f"평가 모델 한도 도달 {judge_length}건. 서버 설정 ETHICS_SNU_JUDGE_MAX_TOKENS·_EXTRA_BODY"
+                          if judge_length else "")
+        # 보고서(2B·2C)는 점수와 무관하다. 실패해도 평가는 완료로 두고 점수를 등록한다.
+        # 보고서는 리포트의 '다시 쓰기'로 지금 설정의 보고서 모델이 다시 쓴다(실패 단계 재실행은 같은 설정만 허용)
+        report_note = ""
         try:
             out = self._snu_reports(doc, req.model.name, reporter, bench.get("report_chunk_size", 0))
         except SnuReportError as e:
             doc["results"].update(e.partial)
-            raise
-        out["final_report"]["trigger"] = "evaluation"
-        doc["results"].update(out)
-        notes = [f"채점 실패 {failed}대화" if failed else "", "평가 모델 mock" if bench["judge"]["mode"] != "live" else "",
+            errors = e.partial.get("stage_errors") or {}
+            limit = _snu_length_errors(list(errors.values()))
+            report_note = (f"보고서 작성 실패({'·'.join(errors) or 'Stage 2'}{' 보고서 모델 한도 도달' if limit else ''}). "
+                           "리포트에서 다시 쓰세요" + (". 한도·추론은 서버 설정 ETHICS_SNU_REPORTER_MAX_TOKENS·_EXTRA_BODY"
+                                                  if limit else ""))
+        else:
+            out["final_report"]["trigger"] = "evaluation"
+            doc["results"].update(out)
+        notes = [report_note,
+                 f"채점 실패 {failed}대화" + (f"(평가 모델 한도 도달 {judge_length})" if judge_length else "") if failed else "",
+                 "평가 모델 mock" if bench["judge"]["mode"] != "live" else "",
                  "보고서 모델 mock" if reporter.mock and not reporter.writes_as_judge() else ""]
         return ", ".join(n for n in notes if n) or None
 

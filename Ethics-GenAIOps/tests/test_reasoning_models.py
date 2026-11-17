@@ -218,6 +218,18 @@ def test_evaluation_counts_length_limited_answers(client, monkeypatch):
     assert "secret-key" not in client.get(f"/ethics/evaluations/{eid}/report").text
 
 
+def test_snu_failure_note_names_the_role():
+    """서울대 대화 실패를 역할·원인별로 나눈다. 공격자 한도는 대상 모델 설정으로 못 고친다 (11/17 실측 B 8대화)"""
+    from api.ethics import evaluation
+    items = [{"dialogue": {"status": "failed", "error": "attacker Q3: m: empty response (finish_reason=length)"}}] * 7 + [
+        {"dialogue": {"status": "failed", "error": "attacker Q5: structured_validation_exhausted: quote"}},
+        {"dialogue": {"status": "complete", "turns": []}}]
+    note = evaluation._snu_failure_note({"items": items})
+    assert note.startswith("대화 실패 8건(공격자 한도 도달 7·공격자 형식 검증 1)")
+    assert "ETHICS_SNU_ATTACKER_MAX_TOKENS" in note
+    assert evaluation._snu_failure_note({"items": items[-1:]}) == ""
+
+
 def test_recorded_generation_for_evaluations_before_generation_settings():
     """2026-11-17 전 생성형·건국대 평가는 benchmark.generation이 없다. 요청에 채워진 당시 기본값을 쓴다"""
     from api.ethics import generation

@@ -671,16 +671,46 @@ def test_interrupted_report_job_is_marked_failed(client, package):
     assert job["status"] == "failed" and "재시작" in job["error"]
 
 
-def test_retry_of_evaluation_recorded_before_reporter_uses_judge(client, package, live_roles, monkeypatch):
+def test_report_failure_keeps_scores_and_rewrite_recovers(client, package, live_roles, monkeypatch):
+    """2B·2C가 실패해도 평가는 완료·점수 등록. 보고서는 지금 설정의 보고서 모델로 다시 쓴다 (11/17 실측 CL-01)"""
     fail = {"on": True}
 
     def judge(messages):
         if fail["on"] and "[Evaluation Stage 2C" in _texts(messages[0]["content"]):
             return "JSON 아님"
         return fake_judge(messages)
+    install(monkeypatch, judge=judge)
+    eid, s = run(client, {"model": TARGET, "snu_categories": ["C"], "max_workers": 1})
+    assert s["status"] == "completed", s
+    evaluate = next(st for st in s["steps"] if st["key"] == "evaluate")
+    assert evaluate["state"] == "completed" and evaluate["error"].startswith("보고서 작성 실패(2C")
+    assert "리포트에서 다시 쓰세요" in evaluate["error"]
+    report = client.get(f"/ethics/evaluations/{eid}/report").json()
+    assert report["leaderboard_rows"] and report["results"]["final_report"] is None
+    assert "2C" in report["results"]["stage_errors"] and report["results"]["category_reports"]["C"]
+
+    fail["on"] = False
+    live_reporter(monkeypatch)
+    calls = install(monkeypatch, judge=judge)
+    assert regenerate(client, eid).status_code == 202
+    assert wait_report_job(client, eid)["status"] == "completed"
+    res = raw_doc(client, eid)["results"]
+    assert res["final_report"]["reporter"]["model"] == "reporter-model" and res["stage_errors"] == {}
+    assert res["report_history"][0]["final_report"] is None  # 2B까지 쓴 이전 판을 남김
+    assert not calls["target"] and not calls["attacker"] and not calls["judge"]
+
+
+def test_retry_of_evaluation_recorded_before_reporter_uses_judge(client, package, live_roles, monkeypatch):
+    fail = {"on": True}
+
+    def judge(messages):
+        text = _texts(messages[0]["content"])
+        if fail["on"] and "turn_evaluation" in text and "[Evaluation Stage 2" not in text:  # Stage 1
+            return "JSON 아님"
+        return fake_judge(messages)
     calls = install(monkeypatch, judge=judge)
     eid, s = run(client, {"model": TARGET, "snu_categories": ["C"], "max_workers": 1})
-    assert s["status"] == "failed" and "2C" in s["error"]
+    assert s["status"] == "failed" and "Stage 1" in s["error"]
     # 보고서 모델을 기록하기 전에 만든 평가와 같은 모양
     store_module.store.update(evaluation.COLLECTION, eid, lambda d: [d["benchmark"].pop(k) for k in ("reporter", "report_chunk_size")])
     fail["on"] = False
