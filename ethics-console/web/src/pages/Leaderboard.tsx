@@ -1,6 +1,7 @@
 // ETH-01 Leaderboard. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
 import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
+import { PageLink as Link } from "../components/PageBack.tsx";
 import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -605,10 +606,29 @@ export function LeaderboardPage() {
   const lb = useLeaderboard();
   const benchmarks = useBenchmarks();
   const { can } = useSession();
-  const [tab, setTab] = useState<Tab>("text");
-  const [itemKey, setItemKey] = useState("all");
-  const [filters, setFilters] = useState<Filters>({ q: "", type: "all", visibility: "all" });
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const canInternal = can("internal:read");
+  const tabParam = params.get("tab");
+  const tab: Tab = tabParam === "ku" || tabParam === "vlm" ? tabParam : "text";
+  const itemKey = params.get("item") ?? "all";
+  const query = params.get("q") ?? "";
+  const typeParam = params.get("type");
+  const visibilityParam = params.get("visibility");
+  const filters = useMemo<Filters>(() => ({
+    q: query,
+    type: typeParam === "platform" || typeParam === "imported" ? typeParam : "all",
+    visibility: canInternal && (visibilityParam === "public" || visibilityParam === "internal") ? visibilityParam : "all",
+  }), [query, typeParam, visibilityParam, canInternal]);
+
+  function updateParams(changes: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true, state });
+  }
 
   const context = useMemo<ItemContext>(() => ({
     setNames: new Map((benchmarks.data ?? []).map((b) => [b.id, b.name])),
@@ -649,32 +669,32 @@ export function LeaderboardPage() {
       <PageHead title="Leaderboard"
         action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
-      <EvaluationTypeTabs tab={tab} onChange={(key) => { setTab(key); setItemKey("all"); }} />
+      <EvaluationTypeTabs tab={tab} onChange={(key) => updateParams({ tab: key === "text" ? null : key, item: null })} />
       <section className="lb-card">
         <div className="lb-tools">
           {items.length > 0 && (
             <div className="lb-seg" role="group" aria-label="평가 항목">
               {[{ key: "all", label: "전체" }, ...items].map(({ key, label }) => (
-                <button key={key} type="button" aria-pressed={active === key} onClick={() => setItemKey(key)}>{label}</button>
+                <button key={key} type="button" aria-pressed={active === key} onClick={() => updateParams({ item: key === "all" ? null : key })}>{label}</button>
               ))}
             </div>
           )}
           <div className="row lb-filters">
             <InfoButton title="표 읽는 법">{TABLE_GUIDE}</InfoButton>
-            <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => setFilters((f) => ({ ...f, type: e.target.value as Filters["type"] }))}>
+            <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => updateParams({ type: e.target.value === "all" ? null : e.target.value })}>
               <option value="all">유형 전체</option>
               <option value="platform">플랫폼 평가</option>
               <option value="imported">결과등록형</option>
             </select>
             {canInternal && (
-              <select className="input" aria-label="공개범위" value={filters.visibility} onChange={(e) => setFilters((f) => ({ ...f, visibility: e.target.value as Filters["visibility"] }))}>
+              <select className="input" aria-label="공개범위" value={filters.visibility} onChange={(e) => updateParams({ visibility: e.target.value === "all" ? null : e.target.value })}>
                 <option value="all">공개범위 전체</option>
                 <option value="public">공개</option>
                 <option value="internal">내부</option>
               </select>
             )}
             <input className="input" type="search" aria-label="모델·기관 검색" placeholder="모델·기관 검색" value={filters.q}
-              onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
+              onChange={(e) => updateParams({ q: e.target.value })} />
             <InfoButton key={`${tab}-${infoKey}`} title={infoTitle} label="Dataset Info" className="btn sm dataset-info-btn">
               {datasetInfo ? <section>{datasetInfo}</section> : <DatasetOverview tab={tab} legacyNote={legacyNote} />}
               {datasetUrl && <DatasetLink url={datasetUrl} />}

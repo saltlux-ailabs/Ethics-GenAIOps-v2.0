@@ -1,6 +1,7 @@
 // LUXIA Playground 셸 모양(상단 바 + 좌측 메뉴 그룹)을 따른 화면 틀. LUXIA 셸로 옮길 때는 메뉴 항목과 <Outlet />만 가져간다
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { useSession } from "../auth/session.tsx";
+import { PageBack } from "./PageBack.tsx";
 
 export const MENU = [
   { to: "/leaderboard", label: "Leaderboard" },
@@ -16,6 +17,7 @@ function Group({ name, color }: { name: string; color: string }) {
 
 export function Shell() {
   const { me, logout } = useSession();
+  const location = useLocation();
   return (
     <>
       <header className="top">
@@ -39,7 +41,7 @@ export function Shell() {
           <div className="grp keep"><i style={{ background: "#0EA5E9" }} />Ethics GenAIOps</div>
           <div className="sub">
             {MENU.map((item) => (
-              <NavLink key={item.to} to={item.to}>
+              <NavLink key={item.to} to={item.to} replace={location.pathname === item.to}>
                 {item.label}
               </NavLink>
             ))}
@@ -51,6 +53,7 @@ export function Shell() {
         </nav>
         <div className="main">
           <main className="panel" tabIndex={-1}>
+            <PageBack />
             <Outlet />
           </main>
         </div>

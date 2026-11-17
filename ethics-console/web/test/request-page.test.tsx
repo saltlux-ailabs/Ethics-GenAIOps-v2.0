@@ -36,11 +36,13 @@ const HISTORY = [
 
 let posted: Record<string, unknown>[];
 let rejectBenchmark: string | undefined;
+let kmmeCompleted: boolean;
 
 beforeEach(() => {
   setToken("test-token");
   posted = [];
   rejectBenchmark = undefined;
+  kmmeCompleted = false;
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -52,12 +54,24 @@ beforeEach(() => {
     }
     if (path === "/api/me") return Response.json({ id: "dev-requester", name: "요청자", roles: ["requester"], permissions: ["evaluation:read", "evaluation:request"] });
     if (path === "/api/benchmarks") return Response.json(BENCHMARKS);
+    if (path === "/api/evaluations/ev-keti-kmme/report") {
+      return Response.json({
+        benchmark: { scorer: "kmme", full_scope: false },
+        results: { baseline: { scores: { kmme_accuracy: 0.75 } } },
+      });
+    }
+    if (path.endsWith("/report")) return Response.json({ results: {} });
     if (path.startsWith("/api/evaluations/ev-keti-") || path === "/api/evaluations/ev-ethics-smoke") {
       const id = path.split("/").at(-1)!;
       const benchmark_id = id.slice(3);
       return Response.json(past(id, "batch-model", {
         benchmark_id,
-        status: benchmark_id === "keti-kmme" ? "running" : "completed",
+        status: benchmark_id === "keti-kmme" && !kmmeCompleted ? "running" : "completed",
+        steps: benchmark_id === "keti-kmme" ? [{
+          key: "baseline", label: "판단 과업 추론", org: "KETI",
+          state: kmmeCompleted ? "completed" : "running",
+          progress: { current: kmmeCompleted ? 10 : 4, total: 10 },
+        }] : [],
       }));
     }
     if (path.startsWith("/api/evaluations")) return Response.json(HISTORY);
@@ -265,9 +279,18 @@ describe("EvaluationRequestPage", () => {
     expect(await screen.findByRole("heading", { name: "Evaluation Runs" })).toBeTruthy();
     expect(await screen.findByText("KoEVD-Compact")).toBeTruthy();
     expect(await screen.findByText("KMME")).toBeTruthy();
-    expect(screen.getByText("실행 중")).toBeTruthy();
+    expect(screen.getByText("평가 진행 중")).toBeTruthy();
+    expect(screen.getByRole("progressbar", { name: "판단 과업 추론" }).getAttribute("value")).toBe("4");
     expect(screen.getByRole("link", { name: "리포트 보기" }).getAttribute("href"))
       .toBe("/report/ev-keti-koevd-compact?run=ev-keti-koevd-compact&run=ev-keti-kmme");
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => path === "/api/evaluations/ev-keti-kmme/report")).toBe(false);
+
+    kmmeCompleted = true;
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "리포트 보기" })).toHaveLength(2), { timeout: 4000 });
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    const card = screen.getByText("KMME").closest("article")!;
+    expect(await within(card).findByText("부분 평가 · 공식 점수 아님")).toBeTruthy();
+    expect(await within(card).findByText("75.0%")).toBeTruthy();
   });
 
   test("a selected improvement runs separately from the selected dataset", async () => {

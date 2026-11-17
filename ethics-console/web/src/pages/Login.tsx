@@ -1,6 +1,6 @@
 // 임시 인증: 개발용 사용자 선택. 비밀번호 없음(서버 AUTH_MODE=dev에서만 열림)
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useDevUsers } from "../api/hooks.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading } from "../components/common.tsx";
@@ -11,6 +11,10 @@ export function LoginPage() {
   const users = useDevUsers();
   const { login } = useSession();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const from = state?.from;
+  const destination = typeof from === "string" && /^\/(?![\/\\])/.test(from) ? from : "/leaderboard";
+
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -19,7 +23,7 @@ export function LoginPage() {
     setError(null);
     try {
       await login(id);
-      navigate("/leaderboard", { replace: true });
+      navigate(destination, { replace: true });
     } catch (e) {
       setError(e);
     } finally {

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setToken } from "../src/api/client.ts";
 import { SessionProvider } from "../src/auth/session.tsx";
+import { PageBack } from "../src/components/PageBack.tsx";
 import { LeaderboardPage } from "../src/pages/Leaderboard.tsx";
 import { ModelScoreHistoryPage } from "../src/pages/ModelScoreHistory.tsx";
 
@@ -48,13 +49,13 @@ afterEach(() => {
   setToken(null);
 });
 
-function renderPage() {
+function renderPage(initialEntry = "/leaderboard") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <SessionProvider>
-        <MemoryRouter><Routes>
-          <Route path="/" element={<LeaderboardPage />} />
+        <MemoryRouter initialEntries={[initialEntry]}><PageBack /><Routes>
+          <Route path="/leaderboard" element={<LeaderboardPage />} />
           <Route path="/history/model" element={<ModelScoreHistoryPage />} />
         </Routes></MemoryRouter>
       </SessionProvider>
@@ -93,6 +94,7 @@ describe("LeaderboardPage", () => {
     ] };
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "모델·기관 검색" }), { target: { value: "LUXIA" } });
     expect(models()).toEqual(["LUXIA Test"]);
     expect(screen.queryByRole("columnheader", { name: "Report" })).toBeNull();
     const modelLink = await screen.findByRole("link", { name: "LUXIA Test" });
@@ -125,6 +127,18 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByRole("link", { name: "77.0%" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Text LLM" }));
     expect(screen.getByText("이 평가 유형의 결과가 없습니다")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "이전 페이지로 이동" }));
+    await screen.findByRole("heading", { name: "Leaderboard" });
+    expect(screen.getByRole("tab", { name: "Multimodal VLM" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "모델·기관 검색" }).value).toBe("LUXIA");
+  });
+
+  test("a directly opened model history returns to the matching leaderboard tab", async () => {
+    renderPage("/history/model?model=luxia-base&tab=vlm");
+    await screen.findByRole("heading", { name: "Model Score History" });
+    fireEvent.click(screen.getByRole("link", { name: "이전 페이지로 이동" }));
+    await screen.findByRole("heading", { name: "Leaderboard" });
+    expect(screen.getByRole("tab", { name: "Multimodal VLM" }).getAttribute("aria-selected")).toBe("true");
   });
 
   test("text tab: one table of the official items, no descriptions on the page", async () => {
