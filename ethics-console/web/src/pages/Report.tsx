@@ -1,6 +1,7 @@
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
 import { useState, type CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
@@ -140,7 +141,7 @@ function KetiComparison({ own, baseline }: { own: EthicsV3; baseline: EthicsV3 |
     <section className="col">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h2 className="h2">기준선 비교</h2>
-        {baseline?.origin_id && <Link className="btn plain sm" to={`/report/${encodeURIComponent(baseline.origin_id)}`}>기준선 리포트</Link>}
+        {baseline?.origin_id && <PageLink className="btn plain sm" to={`/report/${encodeURIComponent(baseline.origin_id)}`}>기준선 리포트</PageLink>}
       </div>
       <div className="tablewrap">
         <table>

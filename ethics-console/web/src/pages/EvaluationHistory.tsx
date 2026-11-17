@@ -1,9 +1,11 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { PageLink as Link } from "../components/PageBack.tsx";
 import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
+import { EvaluationRunResult } from "../components/EvaluationRunResult.tsx";
 import { HistoryTabs } from "../components/HistoryTabs.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
@@ -54,17 +56,28 @@ const HISTORY_INFO = (
   </>
 );
 
+const RUN_STATUS = {
+  queued: { label: "평가 대기", icon: "–" },
+  running: { label: "평가 진행 중", icon: "●" },
+  completed: { label: "평가 완료", icon: "✓" },
+  failed: { label: "평가 실패", icon: "!" },
+};
+
 function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: string }) {
+  const state = RUN_STATUS[ev.status];
   return (
-    <div className="row" style={{ justifyContent: "space-between" }}>
-      <div className="col" style={{ gap: 2 }}>
-        <b>{ev.model_name ?? "(모델 이름 없음)"} <span className="small muted">{benchmarkName ?? ev.benchmark_id}</span></b>
-        <span className="small muted">
-          {improvementLabel(ev)}{ev.baseline_result_id && <> · 기준선 <span className="mono">{ev.baseline_result_id}</span></>} · 요청자 {ev.requested_by ?? "—"} · {dateTime(ev.created_at)} · <span className="mono">{ev.evaluation_id}</span>
-        </span>
+    <header className="run-card-header" data-status={ev.status}>
+      <div>
+        <h2>{ev.model_name ?? "(모델 이름 없음)"}</h2>
+        <p className="small muted"><span>{benchmarkName ?? ev.benchmark_id}</span>
+          {ev.scope && <> · {ev.scope}</>} · {dateTime(ev.created_at)}
+        </p>
       </div>
-      <span className="badges"><VisibilityBadge visibility={ev.visibility} /><StatusBadge status={ev.status} /></span>
-    </div>
+      <div className="run-card-status">
+        <span role="status"><span aria-hidden="true">{state.icon}</span> {state.label}</span>
+        <VisibilityBadge visibility={ev.visibility} />
+      </div>
+    </header>
   );
 }
 
@@ -98,6 +111,7 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 export function EvaluationHistoryPage() {
   const { me, can } = useSession();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const modelSearch = params.get("model") ?? "";
   const modelQuery = modelSearch.trim().toLowerCase();
   const [mine, setMine] = useState(false);
@@ -136,7 +150,7 @@ export function EvaluationHistoryPage() {
     const next = new URLSearchParams(params);
     if (value) next.set("model", value);
     else next.delete("model");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
     changeSelection(new Set());
   }
 
@@ -273,13 +287,14 @@ export function EvaluationDetailPage() {
 export function EvaluationRunsPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const ids = [...new Set(params.getAll("run").filter(Boolean))];
   const benchmarks = useBenchmarks();
   const names = new Map(benchmarks.data?.map((benchmark) => [benchmark.id, benchmark.name]));
 
   function onDeleted(id: string) {
     const remaining = ids.filter((current) => current !== id);
-    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true });
+    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true, state: remaining.length ? state : undefined });
   }
 
   return (
@@ -338,32 +353,51 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
   const reportSearch = runIds ? evaluationRunsSearch(runIds) : "";
 
   return (
-    <div className="box">
+    <article className="box run-card">
       <Summary ev={status} benchmarkName={benchmarkName} />
-      <Steps steps={status.steps} />
-      {status.interrupted_at && <div className="alert">엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다. 멈춘 단계부터 다시 실행할 수 있습니다.</div>}
-      {status.error && !status.interrupted_at && <div className="alert">{status.error}</div>}
-      {failed && canRetry && (
-        <div className="col">
-          <div className="row">
-            <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
-            {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
-              <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
-            )}
-            <label className="field" style={{ flex: "1 1 220px" }}>
-              <span className="sr">모델 API 키</span>
-              <input type="password" autoComplete="off" placeholder="API 키" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-            </label>
-          </div>
-          {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
-        </div>
+      <Steps steps={status.steps} result={status.status === "completed"
+        ? <EvaluationRunResult status={status} reportPath={reportPath + reportSearch} />
+        : undefined} />
+      {status.status === "failed" && (
+        <section className="run-failure" aria-label="평가 실패">
+          <strong>{failed?.label ? failed.label + " 단계 실패" : "평가 실패"}</strong>
+          {status.interrupted_at
+            ? <p>엔진 재시작으로 {dateTime(status.interrupted_at)}에 멈췄습니다.</p>
+            : (failed?.error || status.error) && <p>{failed?.error || status.error}</p>}
+          {failed && canRetry && (
+            <>
+              <div className="row">
+                <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
+                {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
+                  <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
+                )}
+                <label className="field">
+                  <span className="sr">모델 API 키</span>
+                  <input type="password" autoComplete="off" placeholder="API 키 (필요한 경우)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+                </label>
+              </div>
+              {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
+            </>
+          )}
+        </section>
       )}
-      <div className="row">
-        {status.status === "completed" && <Link className="btn" to={reportPath + reportSearch}>리포트 보기</Link>}
-        {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
-        <span style={{ marginLeft: "auto" }}><DeleteEvaluation ev={status} onDeleted={onDeleted} /></span>
-      </div>
-      {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
-    </div>
+      <details className="run-details">
+        <summary>실행 정보</summary>
+        <p className="small muted">
+          {improvementLabel(status)}{status.baseline_result_id && <> · 기준선 <span className="mono">{status.baseline_result_id}</span></>}
+          {" · "}요청자 {status.requested_by ?? "—"} · <span className="mono">{id}</span>
+        </p>
+        <ul className="run-step-notes">
+          {status.steps.map((step) => (
+            <li key={step.key}><strong>{step.label}</strong> · {step.org}{step.error && <> · {step.error}</>}</li>
+          ))}
+        </ul>
+        <div className="run-details-actions">
+          {canSeeRaw && <button type="button" className="btn plain sm" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
+          <DeleteEvaluation ev={status} onDeleted={onDeleted} />
+        </div>
+        {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} title="원시 실행 기록을 불러오지 못했습니다" /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+      </details>
+    </article>
   );
 }

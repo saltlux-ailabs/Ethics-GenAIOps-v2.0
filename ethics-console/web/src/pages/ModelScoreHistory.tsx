@@ -1,7 +1,8 @@
 // 모델 평가 현황(Model Overview). 한 모델의 세트별 최근 결과 카드, 실행 이력 점도표, 고른 실행의 범주 요약, 점수 이력 표.
 // 리더보드 응답만 쓴다(새 API·폴링 없음). 점수 합산·순위는 만들지 않는다. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
+import { PageLink as Link } from "../components/PageBack.tsx";
 import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
@@ -155,6 +156,7 @@ function RunCategories({ row, name }: { row: Row; name: string }) {
 
 export function ModelScoreHistoryPage() {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const model = params.get("model")?.trim() ?? "";
   const requestedTab = params.get("tab");
   const dataset = params.get("dataset") ?? "";
@@ -214,21 +216,21 @@ export function ModelScoreHistoryPage() {
     const next = new URLSearchParams(params);
     if (id) next.set("dataset", id);
     else next.delete("dataset");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   }
 
   function selectTab(nextTab: EvaluationTab) {
     const next = new URLSearchParams(params);
     next.set("tab", nextTab);
     next.delete("dataset");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   }
 
   function openCard(card: SetCard) {
     const next = new URLSearchParams(params);
     next.set("tab", card.tab);
     next.set("dataset", card.setId);
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
     setSelectedId(card.runs[0]!.id);
     setMetricId(card.metrics[0] ? `${card.setId}|${card.metrics[0]}` : undefined);
   }

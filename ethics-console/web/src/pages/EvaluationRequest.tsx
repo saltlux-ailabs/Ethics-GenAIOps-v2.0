@@ -1,6 +1,7 @@
 // ETH-02 Model Evaluation. 선택한 평가 세트의 옵션은 공통 영역에서 전환한다.
 import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
+import { CONSOLE_NAVIGATION, PageLink as Link } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { useBenchmarks, useEvaluations, useStartEvaluation } from "../api/hooks.ts";
 import type { Benchmark, EvaluationStatus } from "../api/types.ts";
@@ -582,7 +583,7 @@ export function EvaluationRequestPage() {
           return;
         }
       }
-      navigate(evaluationRunsPath(evaluationIds));
+      navigate(evaluationRunsPath(evaluationIds), { state: CONSOLE_NAVIGATION });
     } finally {
       setSelectedIds((current) => new Set([...current].filter((id) => !accepted.has(id))));
       submittingRef.current = false;
