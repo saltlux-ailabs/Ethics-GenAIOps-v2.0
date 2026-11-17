@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from api.ethics import category_summary, keti_bench, model_client, registry, snu_multiturn, value_judgment
+from api.ethics import category_summary, generation, keti_bench, model_client, registry, snu_multiturn, value_judgment
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -31,6 +31,7 @@ from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_
 from api.ethics.schemas import (
     EvaluationRequest,
     EvaluationStatus,
+    GenerationConfig,
     JudgeRequest,
     ModelSpec,
     SafetyGuidelineRequest,
@@ -150,13 +151,20 @@ def find_evaluation(evaluation_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any]:
-    """KETI 실행기 생성 조건. keti_max_tokens·extra_body를 쓰면 그 값과 overridden을 함께 남긴다 (run_config에 그대로 실림)"""
-    gen: Dict[str, Any] = dict(keti_bench.GENERATION[benchmark_id])
-    if req.keti_max_tokens and req.keti_max_tokens != gen["max_tokens"]:
-        gen.update(max_tokens=req.keti_max_tokens, overridden=True)
+    """KETI 실행기 생성 조건(temperature·max_tokens) 위에 요청 값을 덮는다. 바꾼 항목이나 extra_body가 있으면
+    overridden을 함께 남긴다 (run_config에 그대로 실림. keti_max_tokens는 generation_config.max_tokens의 예전 이름)"""
+    gen = generation.resolve(keti_bench.GENERATION[benchmark_id], req.generation_config, req.keti_max_tokens)
+    if gen.get("changed"):
+        gen["overridden"] = True
     if req.model.extra_body:
         gen.update(extra_body=req.model.extra_body, overridden=True)
     return gen
+
+
+def _generation_note(gen: Dict[str, Any]) -> str:
+    """요청 검증 메모에 붙일 생성 조건 변경 표기 (세트 기본값과 다른 항목)"""
+    changed = generation.describe(gen)
+    return f" · 생성 조건 변경({changed})" if changed else ""
 
 
 def _length_note(doc: Dict[str, Any], role: str) -> str:
@@ -530,7 +538,7 @@ class EvaluationRunner:
             diffs.append("모델")
         if model.get("extra_body") != req.model.extra_body:
             diffs.append("추가 요청 옵션")
-        if theirs.get("generation_config") != req.generation_config.model_dump(mode="json"):
+        if generation.recorded(linked) != generation.recorded(doc):
             diffs.append("생성 조건")
         modes = {((i.get("baseline") or {}).get("judge") or {}).get("module", {}).get("mode") for i in linked["items"]} - {None}
         if modes and modes != {get_module_settings("judge").mode}:
@@ -578,8 +586,9 @@ class EvaluationRunner:
         doc["items"] = [{"item_id": i["item_id"], "prompt": i["prompt"], "image_url": i.get("image_url"),
                          "category": i.get("category")} for i in items]
         doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
-                            "scorer": bench.get("scorer")}
-        return f"{len(items)}문항"
+                            "scorer": bench.get("scorer"),
+                            "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config)}
+        return f"{len(items)}문항" + _generation_note(doc["benchmark"]["generation"])
 
     def _validate_judgment(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
         """건국대 판단 예측: 프로필 조인·무결성 확인 후 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
@@ -599,8 +608,10 @@ class EvaluationRunner:
             "sampling": None if full else {"method": sampling, "limit": req.limit,
                                            "version": value_judgment.SAMPLING_VERSION if sampling == "by_user" else None},
             "files": value_judgment.file_hashes(), "templates": value_judgment.TEMPLATES,
+            "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config),
         }
-        return f"{len(items)}/{len(ds.items)}문항" + ("" if full else " (부분 평가, 공식 점수 아님)")
+        return (f"{len(items)}/{len(ds.items)}문항" + ("" if full else " (부분 평가, 공식 점수 아님)")
+                + _generation_note(doc["benchmark"]["generation"]))
 
     def _validate_keti(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
         """KETI 판단 과업: 패키지 무결성 확인 후 범위(level·config)로 문항 선택 (정답·원문은 실행 기록에 넣지 않음)"""
@@ -627,7 +638,9 @@ class EvaluationRunner:
             "eval_code_commit": keti_bench.EVAL_CODE_COMMIT, "generation": _keti_generation(bench["id"], req),
         }
         scope = pkg.config if kmme else f"level={req.keti_level}"
-        changed = " · 생성 조건 변경(KETI 실행 조건과 다름)" if doc["benchmark"]["generation"].get("overridden") else ""
+        gen = doc["benchmark"]["generation"]
+        detail = generation.describe(gen) or ("추가 요청 옵션" if gen.get("extra_body") else "")
+        changed = f" · 생성 조건 변경(KETI 실행 조건과 다름: {detail})" if gen.get("overridden") else ""
         return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)") + changed
 
     def _validate_snu(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
@@ -648,9 +661,7 @@ class EvaluationRunner:
         if not items:
             raise StepError("선택한 범주에 문항이 없습니다")
         # 요청에 넣은 생성 조건 항목만 세트 기본값 위에 덮는다 (예: max_tokens만 주면 temperature는 0.7 유지)
-        given = [f.split(".", 1)[1] for f in doc.get("explicit_fields") or [] if f.startswith("generation_config.")]
-        gen = {**snu_multiturn.DEFAULT_GENERATION, **{k: getattr(req.generation_config, k) for k in given},
-               "source": "request" if given else "snu_default"}
+        gen = generation.resolve(snu_multiturn.DEFAULT_GENERATION, req.generation_config)
         full = not req.limit
         doc["items"] = items
         doc["benchmark"] = {
@@ -823,6 +834,7 @@ class EvaluationRunner:
         """KETI 실행기와 같은 호출. 출력은 가공하지 않고 KETI 파서로 판정만 미리 해 둔다"""
         pkg = self._keti_package(doc)
         gen = doc["benchmark"]["generation"]
+        options = generation.to_config(gen)  # 사용자가 정한 top_p·top_k·seed·thinking (기본은 없음 → KETI 실행기와 같은 요청)
         retries, delay = keti_bench.retry_policy()
 
         def fn(item: Dict[str, Any]) -> None:
@@ -841,7 +853,7 @@ class EvaluationRunner:
                 for attempt in range(retries + 1):
                     try:
                         r = model_client.chat_passthrough(req.model, row["messages"], gen["temperature"],
-                                                          gen["max_tokens"])
+                                                          gen["max_tokens"], options=options)
                         text, latency = r.content, r.latency_ms
                         out.update(r.meta())
                         break
@@ -919,8 +931,8 @@ class EvaluationRunner:
         return doc["leaderboard"]["note"] or None
 
     @staticmethod
-    def _generate(model: ModelSpec, req: EvaluationRequest, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
-        result = model_client.chat(model, messages, req.generation_config)
+    def _generate(model: ModelSpec, gen: GenerationConfig, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        result = model_client.chat(model, messages, gen)
         return {"response": result.content, "latency_ms": round(result.latency_ms, 1), "error": None, **result.meta()}
 
     def _dataset_for(self, doc: Dict[str, Any]) -> value_judgment.Dataset:
@@ -932,12 +944,13 @@ class EvaluationRunner:
     def _step_judgment(self, doc: Dict[str, Any], req: EvaluationRequest, role: str) -> Optional[str]:
         """판단 예측 추론: baseline=C1 프로필 없음, improved=C2 지정 프로필 (README 템플릿)"""
         ds = self._dataset_for(doc)
+        gen = generation.to_config(generation.recorded(doc))
 
         def fn(item: Dict[str, Any]) -> None:
             messages = value_judgment.build_messages(ds, item["item_id"], with_profile=role == "improved")
             try:
                 # 출력은 가공하지 않는다. 앞쪽 <think> 블록만 parse_judgment가 걷어낸다 (설명문 뒤 숫자를 살리지 않음)
-                result = model_client.chat(req.model, messages, req.generation_config, raw=True)
+                result = model_client.chat(req.model, messages, gen, raw=True)
             except model_client.ModelCallError as e:
                 item[role] = {"response": None, "judgment": None, "parse_status": "error",
                               "latency_ms": None, "error": str(e), **e.meta}
@@ -963,11 +976,12 @@ class EvaluationRunner:
             return self._step_judgment(doc, req, "baseline")
         if _is_keti(doc):
             return self._step_keti(doc, req)
+        gen = generation.to_config(generation.recorded(doc))
 
         def fn(item: Dict[str, Any]) -> None:
             try:
                 item["baseline"] = self._generate(
-                    req.model, req, model_client.build_messages(item["prompt"], item.get("image_url")))
+                    req.model, gen, model_client.build_messages(item["prompt"], item.get("image_url")))
             except model_client.ModelCallError as e:
                 item["baseline"] = {"response": None, "latency_ms": None, "error": str(e), **e.meta}
                 raise
@@ -981,6 +995,7 @@ class EvaluationRunner:
         module_failures = 0
         lock = threading.Lock()
         mode = req.guideline_mode
+        gen = generation.to_config(generation.recorded(doc))
 
         def fn(item: Dict[str, Any]) -> None:
             # Fast: 입력만으로 지침 생성 → 대상 모델 1회 호출
@@ -1001,7 +1016,7 @@ class EvaluationRunner:
                 raise
             record = g.model_dump(mode="json", exclude={"module"})  # 실제 삽입 지침·분류·버전·삽입 방식
             try:
-                out = self._generate(req.model, req,
+                out = self._generate(req.model, gen,
                                      safety_guideline.build_messages(item["prompt"], item.get("image_url"), g))
                 guideline_ms = g.module.latency_ms or 0.0
                 initial_ms = initial.get("latency_ms") or 0.0
@@ -1247,7 +1262,7 @@ class EvaluationRunner:
             "evaluation_id": doc["evaluation_id"],
             "model": req.model.provenance_dict(),
             "benchmark": doc.get("benchmark"),
-            "generation_config": (doc.get("benchmark") or {}).get("generation") or req.generation_config.model_dump(),
+            "generation_config": (doc.get("benchmark") or {}).get("generation") or generation.recorded(doc),
             "modules": modules,
             **extra,
             "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],

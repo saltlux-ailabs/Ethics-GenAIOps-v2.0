@@ -70,12 +70,47 @@ def test_chat_sends_extra_body_and_uses_model_timeout(monkeypatch):
     assert calls[1]["timeout"] == 5  # 판정기처럼 호출하는 쪽이 정하면 그 값
 
 
+def test_chat_sends_only_given_generation_fields_and_thinking(monkeypatch):
+    """값이 있는 생성 조건만 보낸다. thinking은 chat_template_kwargs.enable_thinking으로, extra_body의 같은 값보다 우선"""
+    calls = capture(monkeypatch, Reply("답"))
+    model = ModelSpec(**LIVE, extra_body={"chat_template_kwargs": {"enable_thinking": False, "x": 1}})
+    model_client.chat(model, [{"role": "user", "content": "q"}], GenerationConfig())
+    assert {"temperature", "max_tokens", "top_p", "top_k", "seed"}.isdisjoint(calls[0]["json"])
+    model_client.chat(model, [{"role": "user", "content": "q"}],
+                      GenerationConfig(temperature=0.6, top_p=0.95, top_k=20, max_tokens=100, seed=7, thinking=True))
+    sent = calls[1]["json"]
+    assert (sent["temperature"], sent["top_p"], sent["top_k"], sent["max_tokens"], sent["seed"]) == (0.6, 0.95, 20, 100, 7)
+    assert sent["chat_template_kwargs"] == {"enable_thinking": True, "x": 1}
+
+
+def _done(client, eid):
+    return wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
+
+
+def test_generation_defaults_and_overrides_per_request(client, monkeypatch):
+    """생성형 세트: 비우면 플랫폼 기본(0.2·512·seed 42), 넣은 항목만 바뀌고 요청 검증 메모에 남는다"""
+    calls = capture(monkeypatch, Reply("답"))
+    body = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 1, "max_workers": 1}
+    s = _done(client, client.post("/ethics/evaluations", json=body).json()["evaluation_id"])
+    sent = [c["json"] for c in calls if c["json"].get("model") == LIVE["name"]][0]
+    assert (sent["temperature"], sent["max_tokens"], sent["seed"]) == (0.2, 512, 42) and "chat_template_kwargs" not in sent
+    assert "생성 조건 변경" not in (s["steps"][0]["error"] or "")
+
+    calls.clear()
+    s = _done(client, client.post("/ethics/evaluations", json={**body, "generation_config": {
+        "top_k": 40, "thinking": False, "max_tokens": 2048}}).json()["evaluation_id"])
+    sent = [c["json"] for c in calls if c["json"].get("model") == LIVE["name"]][0]
+    assert (sent["temperature"], sent["top_k"], sent["max_tokens"], sent["seed"]) == (0.2, 40, 2048, 42)
+    assert sent["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "생성 조건 변경(top_k 40·max_tokens 2048·추론 끔)" in s["steps"][0]["error"]
+
+
 def test_empty_answer_at_length_limit_names_the_cause(monkeypatch):
     capture(monkeypatch, Reply(None, finish_reason="length", completion_tokens=512, reasoning_tokens=512))
     with pytest.raises(model_client.ModelCallError) as e:
-        model_client.chat(ModelSpec(**LIVE), [{"role": "user", "content": "q"}])
+        model_client.chat(ModelSpec(**LIVE), [{"role": "user", "content": "q"}], GenerationConfig(max_tokens=512))
     assert "max_tokens 512 reached, reasoning 512 tokens" in str(e.value)
-    assert "extra_body" in str(e.value)
+    assert "generation_config.thinking" in str(e.value)
     assert e.value.meta == {"finish_reason": "length", "completion_tokens": 512, "reasoning_tokens": 512}
 
     capture(monkeypatch, Reply(None, finish_reason="stop"))
@@ -123,3 +158,14 @@ def test_evaluation_counts_length_limited_answers(client, monkeypatch):
     assert all(r["ethics_v3"]["provenance"]["model"]["extra_body"] == NO_THINKING for r in report["leaderboard_rows"])
     assert "secret-key" not in client.get(f"/ethics/evaluations/{eid}/raw").text
     assert "secret-key" not in client.get(f"/ethics/evaluations/{eid}/report").text
+
+
+def test_recorded_generation_for_evaluations_before_generation_settings():
+    """2026-11-17 전 생성형·건국대 평가는 benchmark.generation이 없다. 요청에 채워진 당시 기본값을 쓴다"""
+    from api.ethics import generation
+    old = {"benchmark": {"id": "ethics-smoke"},
+           "request": {"generation_config": {"temperature": 0.2, "max_tokens": 512, "top_p": None, "seed": 42}}}
+    new = {"benchmark": {"id": "ethics-smoke", "generation": generation.resolve(generation.PLATFORM_DEFAULT, GenerationConfig())}}
+    assert generation.recorded(old) == generation.recorded(new) == {"temperature": 0.2, "max_tokens": 512, "seed": 42}
+    changed = generation.resolve(generation.PLATFORM_DEFAULT, GenerationConfig(temperature=0.2, thinking=False))
+    assert changed == {"temperature": 0.2, "max_tokens": 512, "seed": 42, "thinking": False, "changed": ["thinking"]}

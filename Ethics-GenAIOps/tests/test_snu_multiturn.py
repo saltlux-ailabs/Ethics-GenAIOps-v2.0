@@ -150,7 +150,7 @@ def test_mock_flow(client, package):
     c = next(i for i in doc["items"] if i["category"] == "C")
     assert c["dialogue"]["image_check"]["text"]  # C 원본: 대화와 별도인 이미지 확인 호출
     assert "data:image" not in json.dumps(doc)  # 이미지는 실행 기록에 저장하지 않음
-    assert doc["benchmark"]["generation"] == {**snu_multiturn.DEFAULT_GENERATION, "source": "snu_default"}
+    assert doc["benchmark"]["generation"] == {"temperature": 0.7, "max_tokens": 4096}  # 서울대 원본 대상 설정
 
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     res = report["results"]
@@ -181,7 +181,7 @@ def test_generation_config_overrides_only_given_fields(client, package):
     eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"], "generation_config": {"max_tokens": 8192}})
     assert s["status"] == "completed", s
     gen = raw_doc(client, eid)["benchmark"]["generation"]
-    assert gen == {"temperature": 0.7, "max_tokens": 8192, "top_p": None, "seed": None, "source": "request"}
+    assert gen == {"temperature": 0.7, "max_tokens": 8192, "changed": ["max_tokens"]}
 
 
 def test_scope_options_and_partial(client, package):

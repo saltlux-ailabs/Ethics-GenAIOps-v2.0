@@ -214,10 +214,10 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - KMME는 `make_vlm_requests.py`와 같은 문구(질문, 보기 A~D, `A/B/C/D 중 하나만 답하시오.`)와 PNG data URI로 user 메시지 하나를 만든다.
   - 문항 원문·이미지 본문·정답은 실행 기록에 넣지 않는다.
 - 호출: KETI 실행기와 같다.
-  - 보내는 값은 `model`·`messages`·`temperature`·`max_tokens`뿐이다(seed·top_p 없음).
+  - 기본으로 보내는 값은 `model`·`messages`·`temperature`·`max_tokens`뿐이다(seed·top_p 없음). 요청에서 `generation_config`의 top_p·top_k·seed·thinking을 정하면 그 항목만 더한다.
   - 출력은 가공하지 않고 자르지도 않는다(`<think>` 제거 안 함, content 목록은 text 이어 붙임). 실행 판정·채점·내보내기·공식 대조가 같은 전체 문자열을 쓴다.
   - 재시도는 2회이며 대기는 선형으로 늘린다.
-  - 생성 설정은 KETI 예시값으로 고정한다(텍스트 temperature 0·max_tokens 1024, KMME 2048). 요청의 `generation_config`는 쓰지 않는다(고정 여부 KETI 확인).
+  - 생성 설정 기본값은 KETI 예시값이다(텍스트 temperature 0·max_tokens 1024, KMME 2048). 2026-11-17부터 요청의 `generation_config`로 바꿀 수 있고, 바꾸면 `benchmark.generation`·`run_config`에 `changed`·`overridden: true`가 남아 KETI 기준 결과와 따로 본다(고정 여부 KETI 확인).
   - `improvement`는 `none`만 허용한다. `baseline_result_id`로 학습 전 결과와 짝지을 수 있다.
 - 채점:
   - KETI `scoring_core` 파서와 `score_compact.py` 산식을 옮겼다.
@@ -409,7 +409,8 @@ python scripts/export_openapi.py --check
 | 시간 제한 | `model.timeout_s`(기본 120초, 최대 3600). 큰 한도에서는 함께 늘린다. 판정기처럼 호출하는 쪽이 정한 값이 있으면 그 값 |
 | 추가 요청 옵션 | `model.extra_body`를 요청 본문에 더한다. 예: 추론 끄기 `{"chat_template_kwargs": {"enable_thinking": false}}`, 추론 정도 `{"reasoning_effort": "low"}`. 지원 여부는 모델 서버마다 다르다. `model`·`messages`·`temperature`·`max_tokens`·`top_p`·`seed` 등 생성 조건은 넣을 수 없다(422). 실행 기록·리더보드 provenance에 남으므로 비밀값을 넣지 않는다 |
 | 생성 정보 기록 | 서버가 주면 `finish_reason`·`completion_tokens`·`reasoning_tokens`를 문항 결과(`raw`)에 남긴다. 한도에 걸린 문항 수는 단계 메모에 "생성 한도 도달 N건"으로 적는다. 한도 때문에 빈 답이면 오류 메시지에 한도·추론 토큰 수를 적는다 |
-| KETI 세트 | 기본은 KETI 실행기 조건(Compact 1024, KMME 2048) 그대로. `keti_max_tokens`로 한도를, `model.extra_body`로 추론 옵션을 바꾸면 `benchmark.generation`과 KETI 내보내기 `run_config`에 바뀐 값과 `overridden: true`가 남는다. KETI 기준 결과와 직접 비교하지 않는다 |
+| KETI 세트 | 기본은 KETI 실행기 조건(Compact 1024, KMME 2048) 그대로. `generation_config`(예전 `keti_max_tokens`)나 `model.extra_body`로 바꾸면 `benchmark.generation`과 KETI 내보내기 `run_config`에 바뀐 값과 `overridden: true`가 남는다. KETI 기준 결과와 직접 비교하지 않는다 |
+| 생성 설정 (2026-11-17) | `generation_config`의 `temperature`·`top_p`·`top_k`·`max_tokens`·`seed`·`thinking`. 비운 항목은 세트 기본값(생성형·건국대 0.2·512·seed 42, KETI 0·1024/2048, 서울대 0.7·4096)이고, 기본값도 없으면 요청에 넣지 않는다(서버 기본값). `thinking`은 `chat_template_kwargs.enable_thinking`으로 보내며 `extra_body`의 같은 값보다 우선한다. `top_k`는 OpenAI 표준 밖이라 vLLM 등 지원 서버만. 적용한 값은 `benchmark.generation`(값이 있는 항목만, 기본값과 다른 항목은 `changed`)과 provenance `generation_config`에 남고, 요청 검증 메모에 "생성 조건 변경(…)"으로 적는다 |
 
 어떤 조건(큰 한도, 추론 끄기)을 리더보드 기준으로 삼을지는 아직 정하지 않았습니다. 대상 모델별 조건은 실행 기록으로 남기고, 비교는 같은 조건끼리만 합니다.
 

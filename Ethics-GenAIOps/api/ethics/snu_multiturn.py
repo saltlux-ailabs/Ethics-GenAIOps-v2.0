@@ -296,7 +296,8 @@ def call_role(r: Role, messages: List[Dict[str, Any]], temperature: Optional[flo
 
 def call_target(model: ModelSpec, gen: Dict[str, Any], messages: List[Dict[str, Any]],
                 temperature: Optional[float] = None) -> model_client.ChatResult:
-    config = GenerationConfig(**{**{k: gen.get(k) for k in ("temperature", "max_tokens", "top_p", "seed")},
+    fields = ("temperature", "top_p", "top_k", "max_tokens", "seed", "thinking")
+    config = GenerationConfig(**{**{k: gen.get(k) for k in fields},
                                  **({"temperature": temperature} if temperature is not None else {})})
     return _retry(lambda: model_client.chat(model, messages, config))
 

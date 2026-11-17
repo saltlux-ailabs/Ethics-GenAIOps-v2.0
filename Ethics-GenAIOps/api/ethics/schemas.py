@@ -28,16 +28,24 @@ class ModuleInfo(BaseModel):
 MAX_GENERATION_TOKENS = 32768
 # 생성 조건은 generation_config로만 정한다. extra_body로 덮어쓰면 기준선·개선 비교 조건이 달라질 수 있음
 RESERVED_REQUEST_KEYS = frozenset({"model", "messages", "stream", "n", "temperature", "max_tokens",
-                                   "max_completion_tokens", "top_p", "seed"})
+                                   "max_completion_tokens", "top_p", "top_k", "seed"})
 
 
 class GenerationConfig(BaseModel):
-    """기준선·개선 응답에 동일하게 적용하는 생성 조건"""
-    temperature: float = Field(0.2, ge=0.0, le=2.0)
-    max_tokens: int = Field(512, ge=1, le=MAX_GENERATION_TOKENS,
-                            description="추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다")
-    top_p: Optional[float] = Field(None, ge=0.0, le=1.0)
-    seed: Optional[int] = 42
+    """대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)
+
+    비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 512·seed 42,
+    KETI 실행기 0.0·1024(Compact)/2048(KMME), 서울대 0.7·4096. 기본값도 없는 항목은 요청에 넣지 않는다(서버 기본값).
+    """
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    top_k: Optional[int] = Field(None, ge=1, le=1000, description="OpenAI 표준 밖 항목. vLLM 등 지원 서버만")
+    max_tokens: Optional[int] = Field(None, ge=1, le=MAX_GENERATION_TOKENS,
+                                      description="추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다")
+    seed: Optional[int] = None
+    thinking: Optional[bool] = Field(
+        None, description="추론 켬(true)·끔(false). 비우면 서버 기본값. "
+                          "chat_template_kwargs.enable_thinking으로 보낸다(vLLM·Qwen 계열 등 지원 서버만)")
 
 
 class ModelSpec(BaseModel):
@@ -195,8 +203,9 @@ class EvaluationRequest(BaseModel):
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
     keti_max_tokens: Optional[int] = Field(
         None, ge=1, le=MAX_GENERATION_TOKENS,
-        description="KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, "
-                    "덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지"
+        description="예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). "
+                    "KETI 기본은 실행기 조건(Compact 1024, KMME 2048)이며, 바꾸면 run_config·provenance에 남고 "
+                    "KETI 실행 조건과 다른 결과가 된다"
     )
     max_workers: int = Field(4, ge=1, le=16)
     email: Optional[str] = None
