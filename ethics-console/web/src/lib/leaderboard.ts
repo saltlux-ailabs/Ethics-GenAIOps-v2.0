@@ -42,10 +42,16 @@ export function conditionKey(row: Row): ConditionKey {
   const scope = s.level ?? s.config ?? s.scope;
   const partial = isPartial(row) ? `부분${s.limit != null ? ` ${fmt(s.limit)}문항` : ""}${s.sampling != null ? ` ${fmt(s.sampling)}` : ""}` : null;
   const gen = (p.generation_config ?? null) as Record<string, unknown> | null;
-  const genParts = gen ? ["temperature", "max_tokens", "top_p", "seed"].filter((k) => gen[k] != null)
+  const genParts = gen ? ["temperature", "max_tokens", "top_p", "top_k", "seed"].filter((k) => gen[k] != null)
     .map((k) => `${k === "temperature" ? "온도" : k === "max_tokens" ? "최대" : k} ${fmt(gen[k])}`) : [];
-  const model = (p.model ?? {}) as { extra_body?: unknown };
-  const reasoning = model.extra_body != null ? `옵션 ${fmt(model.extra_body)}` : null;
+  // 추론 켬·끔은 생성 설정(thinking)이나, 그 전 실행은 extra_body의 chat_template_kwargs.enable_thinking으로 남았다. 같은 조건으로 묶는다
+  const model = (p.model ?? {}) as { extra_body?: Record<string, unknown> | null };
+  const { chat_template_kwargs: kwargs, ...otherOptions } = model.extra_body ?? {};
+  const { enable_thinking: legacyThinking, ...otherKwargs } = (kwargs ?? {}) as Record<string, unknown>;
+  const thinking = gen?.thinking ?? legacyThinking;
+  const options = { ...otherOptions, ...(Object.keys(otherKwargs).length ? { chat_template_kwargs: otherKwargs } : {}) };
+  const reasoning = [typeof thinking === "boolean" && `추론 ${thinking ? "켬" : "끔"}`,
+    Object.keys(options).length > 0 && `옵션 ${fmt(options)}`].filter(Boolean).join(" · ") || null;
   const modules = (p.modules ?? {}) as Record<string, { mode?: string; version?: string; versions?: unknown[] } | undefined>;
   // 판정 모듈 버전은 엔진이 version(문자열) 또는 versions(목록)로 남긴다
   const judgeVersion = modules.judge?.versions?.length ? modules.judge.versions.map(fmt).join("+") : modules.judge?.version;

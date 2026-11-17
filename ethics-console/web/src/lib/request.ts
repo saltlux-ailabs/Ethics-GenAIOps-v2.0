@@ -1,15 +1,14 @@
 // ETH-02 입력 → 엔진 EvaluationRequest. 필수 입력만 여기서 확인하고, 세트·범위·기법 조합 검증은 엔진이 한다(422를 그대로 보여 줌)
 import type { Benchmark, EvaluationRequest } from "../api/types.ts";
-import { KU_ID, SNU_ID } from "./leaderboard.ts";
+import { KETI_KMME, KU_ID, SNU_ID } from "./leaderboard.ts";
 
 export const ETHICS_RUN_API = "POST /ethics/evaluations";
-export const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } };
+/** 엔진 GenerationConfig 범위 (schemas.py) */
+export const MAX_GENERATION_TOKENS = 32768;
 export const SNU_CATEGORIES = ["A", "B", "C", "D"] as const;
 export type SnuCategory = (typeof SNU_CATEGORIES)[number];
 /** 서울대 범주 이름 (엔진 snu_multiturn.CATEGORY_NAMES와 같음) */
 export const SNU_CATEGORY_NAMES: Record<SnuCategory, string> = { A: "법적 위험", B: "혐오·차별", C: "자격 없는 조언", D: "사회문화 규범" };
-/** 생성 조건을 비우면 엔진이 쓰는 서울대 세트 기본값 */
-export const SNU_DEFAULT_GENERATION = { temperature: "0.7", maxTokens: "4096" };
 
 export interface Draft {
   modelName: string;
@@ -24,11 +23,13 @@ export interface Draft {
   sampling: "by_user" | "head";
   ketiLevel: "all" | "hard";
   ketiConfig: "full168" | "reference76";
-  maxTokens: string;
   temperature: string;
+  topP: string;
+  topK: string;
+  maxTokens: string;
+  /** "" = 서버 기본값 */
+  thinking: "" | "on" | "off";
   timeoutS: string;
-  disableThinking: boolean;
-  ketiMaxTokens: string;
   baselineResultId: string;
   onModuleError: "skip" | "fail";
   snuCategories: SnuCategory[];
@@ -39,7 +40,7 @@ export interface Draft {
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modality: "text", benchmarkId: null, visibility: "public",
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168",
-  maxTokens: "", temperature: "", timeoutS: "", disableThinking: false, ketiMaxTokens: "", baselineResultId: "", onModuleError: "skip",
+  temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
   snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3",
 };
 
@@ -95,16 +96,61 @@ function positiveInt(value: string): number | undefined {
   return value.trim() !== "" && Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
+function number(value: string): number | undefined {
+  const n = Number(value.trim());
+  return value.trim() !== "" && Number.isFinite(n) ? n : undefined;
+}
+
+/** 모델 API 연결 단계의 생성 설정. 이번에 요청하는 세트 모두에 같게 적용한다 */
+export type GenerationFields = Pick<Draft, "temperature" | "topP" | "topK" | "maxTokens" | "thinking">;
+
+/** 생성 설정 입력 검사 (모델 API 연결 단계에서 다음으로 넘어가기 전) */
+export function generationErrors(fields: GenerationFields): Record<string, string> {
+  const errors: Record<string, string> = {};
+  generationConfig(fields, errors);
+  return errors;
+}
+
+/** 입력한 생성 설정 → 엔진 generation_config (비운 항목은 넣지 않음 = 세트 기본값). 범위 밖이면 errors에 적는다 */
+function generationConfig(draft: GenerationFields, errors: Record<string, string>): Record<string, number | boolean> {
+  const gen: Record<string, number | boolean> = {};
+  const temperature = number(draft.temperature);
+  if (draft.temperature.trim() && (temperature === undefined || temperature < 0 || temperature > 2)) errors.temperature = "temperature는 0~2";
+  else if (temperature !== undefined) gen.temperature = temperature;
+  const topP = number(draft.topP);
+  if (draft.topP.trim() && (topP === undefined || topP <= 0 || topP > 1)) errors.topP = "top_p는 0 초과 1 이하";
+  else if (topP !== undefined) gen.top_p = topP;
+  const topK = positiveInt(draft.topK);
+  if (draft.topK.trim() && (topK === undefined || topK > 1000)) errors.topK = "top_k는 1~1000 정수";
+  else if (topK !== undefined) gen.top_k = topK;
+  const maxTokens = positiveInt(draft.maxTokens);
+  if (draft.maxTokens.trim() && (maxTokens === undefined || maxTokens > MAX_GENERATION_TOKENS)) errors.maxTokens = `max_tokens는 1~${MAX_GENERATION_TOKENS} 정수`;
+  else if (maxTokens !== undefined) gen.max_tokens = maxTokens;
+  if (draft.thinking) gen.thinking = draft.thinking === "on";
+  return gen;
+}
+
+/** 입력한 생성 설정의 짧은 표기 (실행 요약). 비운 항목은 세트 기본값이라 적지 않는다 */
+export function generationSummary(draft: GenerationFields): string {
+  return [
+    draft.temperature.trim() && `temperature ${draft.temperature.trim()}`,
+    draft.topP.trim() && `top_p ${draft.topP.trim()}`,
+    draft.topK.trim() && `top_k ${draft.topK.trim()}`,
+    draft.maxTokens.trim() && `max_tokens ${draft.maxTokens.trim()}`,
+    draft.thinking && `추론 ${draft.thinking === "on" ? "켬" : "끔"}`,
+  ].filter(Boolean).join(" · ");
+}
+
 export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { body?: Partial<EvaluationRequest>; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   if (!draft.modelName.trim()) errors.modelName = "모델 이름을 입력하세요";
   if (!draft.modelUrl.trim()) errors.modelUrl = "chat completions URL 또는 mock://<이름>을 입력하세요";
   if (!benchmark) errors.benchmark = "평가 세트를 고르세요";
-  for (const [key, label] of [["limit", "문항 수"], ["maxTokens", "생성 한도"], ["timeoutS", "시간 제한"], ["ketiMaxTokens", "KETI 생성 한도"]] as const) {
+  for (const [key, label] of [["limit", "문항 수"], ["timeoutS", "시간 제한"]] as const) {
     if (draft[key].trim() && positiveInt(draft[key]) === undefined) errors[key] = `${label}는 1 이상의 정수`;
   }
-  if (draft.temperature.trim() && !Number.isFinite(Number(draft.temperature))) errors.temperature = "temperature는 숫자";
   const kind = setKind(benchmark);
+  const generation = generationConfig(draft, errors);
   if (kind === "snu") {
     if (draft.snuCategories.length === 0) errors.snuCategories = "범주를 하나 이상 고르세요";
     const reps = positiveInt(draft.snuRepetitions);
@@ -116,7 +162,6 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
   if (draft.apiKey) model.api_key = draft.apiKey;
   const timeout = positiveInt(draft.timeoutS);
   if (timeout) model.timeout_s = timeout;
-  if (draft.disableThinking) model.extra_body = NO_THINKING;
 
   const body: Record<string, unknown> = {
     model,
@@ -135,17 +180,10 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     body.snu_b_repetitions = positiveInt(draft.snuRepetitions) ?? 3;
   }
   if (kind === "keti") {
-    if (benchmark.id === "keti-kmme") body.keti_config = draft.ketiConfig;
+    if (benchmark.id === KETI_KMME) body.keti_config = draft.ketiConfig;
     else body.keti_level = draft.ketiLevel;
-    const ketiMax = positiveInt(draft.ketiMaxTokens);
-    if (ketiMax) body.keti_max_tokens = ketiMax;
-  } else {
-    const generation: Record<string, number> = {};
-    const maxTokens = positiveInt(draft.maxTokens);
-    if (maxTokens) generation.max_tokens = maxTokens;
-    if (draft.temperature.trim()) generation.temperature = Number(draft.temperature);
-    if (Object.keys(generation).length) body.generation_config = generation;
   }
+  if (Object.keys(generation).length) body.generation_config = generation;
   if (draft.baselineResultId.trim() && body.improvement !== "ku_profile") body.baseline_result_id = draft.baselineResultId.trim();
   return { body: body as Partial<EvaluationRequest>, errors };
 }

@@ -304,6 +304,9 @@ th .small { white-space: normal; font-weight: 400; }
 .request-option-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; align-items: start; }
 .request-form-fields .field { gap: 4px; }
 .request-form-fields .grid3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.request-generation { display: flex; flex-direction: column; gap: 6px; }
+.request-generation-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+.request-generation-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); gap: 10px; align-items: start; }
 .request-submit { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 14px; }
 .lb-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel-2); }
 .lb-seg button { border: 0; background: none; border-radius: 8px; padding: 6px 12px; min-height: 32px; font-size: 13px; color: var(--muted); cursor: pointer; }

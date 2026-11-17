@@ -87,9 +87,11 @@ function renderPage() {
 const options = () => [...(screen.getByLabelText("비교할 기존 평가") as HTMLSelectElement).options].map((o) => o.value);
 const next = () => fireEvent.click(screen.getByRole("button", { name: "다음" }));
 
-async function connectModel(name: string, endpoint: string) {
+async function connectModel(name: string, endpoint: string, generation: Record<string, string> = {}) {
   fireEvent.change(await screen.findByRole("textbox", { name: "모델 이름" }), { target: { value: name } });
   fireEvent.change(screen.getByRole("textbox", { name: "Chat Completions URL" }), { target: { value: endpoint } });
+  const settings = screen.getByRole("group", { name: "생성 설정" });
+  for (const [label, value] of Object.entries(generation)) fireEvent.change(within(settings).getByLabelText(label), { target: { value } });
   next();
 }
 
@@ -106,21 +108,23 @@ describe("EvaluationRequestPage", () => {
     next();
     expect(screen.getByText("모델 이름을 입력하세요")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "평가 세트" })).toBeNull();
-    await connectModel("model", "mock://model");
+    // 생성 설정은 모델 API 연결 단계에 있고, 틀리면 이 단계에서 멈춘다
+    await connectModel("model", "mock://model", { max_tokens: "0" });
+    expect(screen.getByRole("alert").textContent).toBe("max_tokens는 1~32768 정수");
+    expect(screen.queryByRole("heading", { name: "평가 세트" })).toBeNull();
+    await connectModel("model", "mock://model", { max_tokens: "256" });
     fireEvent.click(await screen.findByRole("checkbox", { name: /KoEVD-Compact/ }));
+    expect(screen.queryByRole("group", { name: "생성 설정" })).toBeNull();
     fireEvent.click(screen.getByText("고급 설정"));
-    fireEvent.change(screen.getByLabelText("KETI 생성 한도"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("호출 시간 제한(초)"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /KMME/ }));
 
     next();
     const settings = screen.getByRole("region", { name: "KoEVD-Compact 설정" });
     expect(settings.querySelector("details")?.open).toBe(true);
-    expect(within(settings).getByRole("alert").textContent).toContain("1 이상의 정수");
-    fireEvent.click(within(settings).getByText("고급 설정"));
-    next();
-    expect(settings.querySelector("details")?.open).toBe(true);
-    fireEvent.change(within(settings).getByLabelText(/^KETI 생성 한도/), { target: { value: "256" } });
+    expect(within(settings).getAllByRole("alert").map((a) => a.textContent)).toEqual(["시간 제한는 1 이상의 정수"]);
+    fireEvent.change(within(settings).getByLabelText("호출 시간 제한(초)"), { target: { value: "900" } });
     chooseImprovement();
     fireEvent.click(screen.getByRole("button", { name: "평가 2건 실행" }));
     expect(screen.getByText("결과의 공개 범위를 선택하세요.")).toBeTruthy();
@@ -288,7 +292,7 @@ describe("EvaluationRequestPage", () => {
   });
   test("a SNU evaluation sends its categories and B settings and links only the same scope", async () => {
     renderPage();
-    await connectModel("after-vlm", "mock://after");
+    await connectModel("after-vlm", "mock://after", { max_tokens: "8192", "추론": "off" });
     await screen.findByText("KoEVD-Compact");
     fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Multi-turn Dialogue/ }));
@@ -300,16 +304,15 @@ describe("EvaluationRequestPage", () => {
     fireEvent.change(within(settings).getByLabelText("B 반복 횟수"), { target: { value: "1" } });
     expect(options()).toEqual(["", "ev-snu-bcd"]);  // 데이터 버전이 다른 평가는 빼고 같은 범위만
     fireEvent.change(screen.getByLabelText("비교할 기존 평가"), { target: { value: "ev-snu-bcd" } });
-    fireEvent.click(within(settings).getByText("고급 설정"));
-    expect(within(settings).getByLabelText<HTMLInputElement>("max_tokens").placeholder).toBe("4096");
-    fireEvent.change(within(settings).getByLabelText("max_tokens"), { target: { value: "8192" } });
-    expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("B·C·D")).toBeTruthy();
+    const summary = within(screen.getByRole("complementary", { name: "실행 요약" }));
+    expect(summary.getByText("B·C·D")).toBeTruthy();
+    expect(summary.getByText("max_tokens 8192 · 추론 끔")).toBeTruthy();
     chooseImprovement();
     fireEvent.click(screen.getByLabelText("공개"));
     fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ benchmark_id: "snu-multiturn-vlm", improvement: "none", snu_categories: ["B", "C", "D"], snu_b_orders: ["AB"],
-      snu_b_repetitions: 1, baseline_result_id: "ev-snu-bcd", generation_config: { max_tokens: 8192 } });
+      snu_b_repetitions: 1, baseline_result_id: "ev-snu-bcd", generation_config: { max_tokens: 8192, thinking: false } });
     expect(posted[0]).not.toHaveProperty("limit");
   });
 
