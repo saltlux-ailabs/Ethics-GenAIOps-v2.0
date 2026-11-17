@@ -50,6 +50,7 @@ COLLECTION = "evaluations"
 LEGACY_DIAGNOSE_STEP = "diagnose"
 OPTIONAL_MODULE_STEPS = {"improved", LEGACY_DIAGNOSE_STEP}
 FAILURE_RATIO = 0.5  # 문항 실패 비율이 이 값을 넘으면 단계 실패
+PROGRESS_SAVE_SEC = 15.0  # 문항 수와 관계없이 이 간격이 지나면 진행률을 저장
 MAX_STORED_RESPONSE = 4000  # 판단 예측 원시 출력 저장 길이 (판정은 전체 출력으로 먼저 수행)
 
 
@@ -520,6 +521,10 @@ class EvaluationRunner:
         lock = threading.Lock()
         progress = {"current": 0, "total": len(items)}
         failures = 0
+        # 시작하자마자 0/N을 남긴다. 서울대 대화처럼 문항 하나가 몇 분 걸리면 첫 저장까지 진행률이 비어 보인다
+        step["progress"] = dict(progress)
+        self._save(doc)
+        last_save = [time.monotonic()]
 
         def work(item: Dict[str, Any]) -> None:
             # 사본에서 처리하고 잠금 안에서 반영 → 저장(직렬화) 중 동시 수정 방지
@@ -539,8 +544,10 @@ class EvaluationRunner:
                     step["progress"] = dict(progress)
                     # 문항이 많으면(건국대 11,473건) 저장 간격을 늘려 전체 문서 반복 저장을 줄인다
                     every = max(10, progress["total"] // 100)
-                    if progress["current"] % every == 0 or progress["current"] == progress["total"]:
+                    if (progress["current"] % every == 0 or progress["current"] == progress["total"]
+                            or time.monotonic() - last_save[0] >= PROGRESS_SAVE_SEC):
                         self._save(doc)
+                        last_save[0] = time.monotonic()
 
         with ThreadPoolExecutor(max_workers=req.max_workers) as pool:
             futures = [pool.submit(work, item) for item in items]

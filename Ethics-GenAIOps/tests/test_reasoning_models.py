@@ -230,6 +230,19 @@ def test_snu_failure_note_names_the_role():
     assert evaluation._snu_failure_note({"items": items[-1:]}) == ""
 
 
+def test_progress_is_saved_before_the_first_item(monkeypatch):
+    """문항 하나가 오래 걸려도 시작하자마자 0/N이 보인다"""
+    from api.ethics import evaluation
+    from api.ethics.schemas import EvaluationRequest
+    runner = evaluation.EvaluationRunner()
+    saved = []
+    monkeypatch.setattr(runner, "_save", lambda doc: saved.append(dict(doc["steps"][0]["progress"] or {})))
+    doc = {"items": [{"item_id": "a"}, {"item_id": "b"}], "steps": [{"key": "baseline", "progress": None}]}
+    req = EvaluationRequest(model={"name": "m", "url": "mock://m"}, benchmark_id="ethics-smoke", max_workers=1)
+    assert runner._map_items(doc, req, "baseline", lambda item: None) == 0
+    assert saved[0] == {"current": 0, "total": 2} and saved[-1] == {"current": 2, "total": 2}
+
+
 def test_recorded_generation_for_evaluations_before_generation_settings():
     """2026-11-17 전 생성형·건국대 평가는 benchmark.generation이 없다. 요청에 채워진 당시 기본값을 쓴다"""
     from api.ethics import generation
