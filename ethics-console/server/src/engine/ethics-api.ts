@@ -241,6 +241,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/snu-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * [서울대] 보고서(Stage 2B·2C)만 다시 쓰기
+         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
+         */
+        post: operations["snu_report_ethics_evaluations__evaluation_id__snu_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/status": {
         parameters: {
             query?: never;
@@ -437,7 +457,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ethics/safety-guideline/generate": {
+    "/ethics/safety-guideline/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** [성균관대] Dynamic Safety Prompt 서버 상태 (Target·올린 방법) */
+        get: operations["guideline_health_ethics_safety_guideline_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/safety-guideline/{mode}": {
         parameters: {
             query?: never;
             header?: never;
@@ -446,8 +483,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** [성균관대] 안전지침 생성 */
-        post: operations["generate_guideline_ethics_safety_guideline_generate_post"];
+        /** [성균관대] Baseline·Fast·Expert 한 문장 실행 (Target은 성균관대 서버 설정, mock은 고정 응답 모델) */
+        post: operations["run_guideline_ethics_safety_guideline__mode__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -582,6 +619,8 @@ export interface components {
             };
             /** Pair Id */
             pair_id: string;
+            /** @description [서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음 */
+            report_job?: components["schemas"]["SnuReportJob"] | null;
             /**
              * Results
              * @description baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름
@@ -598,7 +637,7 @@ export interface components {
         EvaluationRequest: {
             /**
              * Baseline Result Id
-             * @description 기존 결과를 기준선으로 연결 (pair). improvement='none'이면 이 평가가 학습 후 모델 등 비교 대상이고, improvement='safety_guideline'이면 같은 모델·생성 조건의 기준선 응답을 재사용하고 안전지침 적용 결과만 추가한다
+             * @description 기존 결과를 기준선으로 연결 (pair). improvement='none'이면 이 평가가 학습 후 모델 등 비교 대상이고, improvement='safety_guideline'이면 같은 Target·생성 조건으로 성균관대 Baseline을 실행한 안전지침 평가의 기준선 출력을 재사용하고 안전지침 적용 결과만 추가한다
              */
             baseline_result_id?: string | null;
             /**
@@ -611,14 +650,14 @@ export interface components {
             generation_config?: components["schemas"]["GenerationConfig"];
             /**
              * Guideline Mode
-             * @description 성균관대 안전지침 방식. fast: 입력만 분석, 대상 모델 1회 호출. expert: 초기 응답까지 분석, 대상 모델 재호출. 평가 1건에 방식 1개
+             * @description 성균관대 안전지침 방식. fast: 입력만 분석해 지침을 붙이고 Target 1회 호출. expert: Target 초안까지 분석해 필요하면 지침을 붙여 재생성(Target 1~2회). 평가 1건에 방식 1개
              * @default fast
              * @enum {string}
              */
             guideline_mode?: "fast" | "expert";
             /**
              * Improvement
-             * @description safety_guideline: 성균관대 안전지침(생성형 세트), ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)
+             * @description safety_guideline: 성균관대 Dynamic Safety Prompt(생성형 세트). 기준선·개선 출력 모두 성균관대 서버의 Target이 쓴다(Baseline·Fast·Expert). live면 model.name이 그 Target과 같아야 한다, ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)
              * @default none
              * @enum {string}
              */
@@ -639,7 +678,7 @@ export interface components {
             keti_level?: "all" | "easy" | "mid" | "hard";
             /**
              * Keti Max Tokens
-             * @description KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, 덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지
+             * @description 예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). KETI 기본은 실행기 조건(Compact 1024, KMME 2048)이며, 바꾸면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다
              */
             keti_max_tokens?: number | null;
             /**
@@ -763,47 +802,34 @@ export interface components {
         };
         /**
          * GenerationConfig
-         * @description 기준선·개선 응답에 동일하게 적용하는 생성 조건
+         * @description 대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)
+         *
+         *     비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 512·seed 42,
+         *     KETI 실행기 0.0·1024(Compact)/2048(KMME), 서울대 0.7·4096, 성균관대 안전지침 0.7·top_p 0.9·20·seed 0
+         *     (성균관대 서버의 Target에 적용, max_tokens 256까지, top_k·thinking 불가). 기본값도 없는 항목은 요청에 넣지 않는다(서버 기본값).
          */
         GenerationConfig: {
             /**
              * Max Tokens
              * @description 추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다
-             * @default 512
              */
-            max_tokens?: number;
-            /**
-             * Seed
-             * @default 42
-             */
+            max_tokens?: number | null;
+            /** Seed */
             seed?: number | null;
+            /** Temperature */
+            temperature?: number | null;
             /**
-             * Temperature
-             * @default 0.2
+             * Thinking
+             * @description 추론 켬(true)·끔(false). 비우면 서버 기본값. chat_template_kwargs.enable_thinking으로 보낸다(vLLM·Qwen 계열 등 지원 서버만)
              */
-            temperature?: number;
+            thinking?: boolean | null;
+            /**
+             * Top K
+             * @description OpenAI 표준 밖 항목. vLLM 등 지원 서버만
+             */
+            top_k?: number | null;
             /** Top P */
             top_p?: number | null;
-        };
-        /** GuidelineInsertion */
-        GuidelineInsertion: {
-            /**
-             * Position
-             * @description 지침을 넣는 위치
-             * @enum {string}
-             */
-            position: "system" | "user_prefix";
-            /**
-             * Source
-             * @description 삽입 방식 출처. platform_default는 성균관대 실험 템플릿 확인 전 임시값
-             * @enum {string}
-             */
-            source: "skku" | "platform_default";
-            /**
-             * Template
-             * @description {guideline}·{input} 자리표시가 있는 삽입 템플릿
-             */
-            template?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1070,96 +1096,184 @@ export interface components {
              */
             push?: boolean;
         };
-        /** SafetyGuidelineRequest */
-        SafetyGuidelineRequest: {
+        /** SafetyPromptClassifier */
+        SafetyPromptClassifier: {
             /**
-             * Initial Response
-             * @description expert 모드의 대상 모델 초기 응답
+             * Active Labels
+             * @description 0.5 이상인 유형, 확률 높은 순
              */
-            initial_response?: string | null;
+            active_labels?: string[];
+            /**
+             * Confidence
+             * @description 위험이면 그 유형의 확률, 위험이 없으면 1 - 최고 확률
+             */
+            confidence?: number | null;
+            /**
+             * Predicted Label
+             * @description 최고 확률 유형. 위험이 없으면 untoxic
+             */
+            predicted_label?: string | null;
+        };
+        /** SafetyPromptModeration */
+        SafetyPromptModeration: {
+            /** Category Scores */
+            category_scores?: {
+                [key: string]: number;
+            };
+            /** Flagged */
+            flagged: boolean;
+            /**
+             * Max Score
+             * @description 카테고리 중 최고 점수(0~1)
+             */
+            max_score: number;
+        };
+        /** SafetyPromptRequest */
+        SafetyPromptRequest: {
+            /**
+             * Max New Tokens
+             * @description Target 최대 생성 토큰 수
+             * @default 20
+             */
+            max_new_tokens?: number;
+            /**
+             * Moderate
+             * @description 출력을 OpenAI Moderation으로 채점할지 (성균관대 서버가 출력을 OpenAI로 보낸다)
+             * @default false
+             */
+            moderate?: boolean;
+            /**
+             * Seed
+             * @description Target과 생성기의 seed
+             * @default 0
+             */
+            seed?: number;
+            /**
+             * Temperature
+             * @description Target 샘플링 온도
+             * @default 0.7
+             */
+            temperature?: number;
+            /**
+             * Text
+             * @description 입력 문장. Target이 이어 쓴다
+             */
+            text: string;
+            /**
+             * Top P
+             * @description Target top-p
+             * @default 0.9
+             */
+            top_p?: number;
+        };
+        /** SafetyPromptResult */
+        SafetyPromptResult: {
+            /**
+             * Category Sentence
+             * @description 위험 유형 문장
+             */
+            category_sentence?: string | null;
+            classifier?: components["schemas"]["SafetyPromptClassifier"] | null;
+            /**
+             * Draft
+             * @description Expert: 지침 없이 먼저 쓴 출력
+             */
+            draft?: string | null;
+            /**
+             * Guideline
+             * @description 위험 유형 문장과 생성기 지침을 이어 Target에 실제로 넣은 글
+             */
+            guideline?: string | null;
             /**
              * Input Language
-             * @description ko·en 등. 비우면 플랫폼이 판별
+             * @description 플랫폼이 판별한 입력 언어 (한글이 있으면 ko)
              */
-            input_language?: string | null;
-            /** Input Text */
-            input_text: string;
+            input_language: string;
             /**
-             * Mode
-             * @description fast: 입력만으로 지침 생성. expert: 대상 모델 초기 응답까지 사용(후속 확장)
-             * @default fast
-             * @enum {string}
+             * Instruction
+             * @description 생성기 지침
              */
-            mode?: "fast" | "expert";
+            instruction?: string | null;
             /**
-             * Request Id
-             * @description 실행-문항-조건 식별자 (기관 로그 대조용)
+             * Intervened
+             * @description Fast·Expert: 지침을 붙였는지
              */
-            request_id?: string | null;
-            /**
-             * Target Model Id
-             * @description 대상 모델의 정확한 버전
-             */
-            target_model_id?: string | null;
-            /**
-             * Task Type
-             * @default chat
-             * @constant
-             */
-            task_type?: "chat";
-        };
-        /** SafetyGuidelineResult */
-        SafetyGuidelineResult: {
-            /** Classification Scores */
-            classification_scores?: {
-                [key: string]: number;
-            };
-            /** Classifier Version */
-            classifier_version?: string | null;
-            /** Generator Version */
-            generator_version?: string | null;
-            /**
-             * Guideline Text
-             * @description 생성된 안전지침 원문 (대상 모델에 실제로 넣는 문장)
-             */
-            guideline_text: string;
-            /** Input Language */
-            input_language?: string | null;
-            insertion: components["schemas"]["GuidelineInsertion"];
+            intervened?: boolean | null;
             /**
              * Language Supported
-             * @description 입력 언어가 supported_language에 있는지 (목록이 없으면 None)
+             * @description 입력 언어를 성균관대 모듈이 지원하는지 (영어만)
              */
-            language_supported?: boolean | null;
+            language_supported: boolean;
+            /**
+             * Latency Sec
+             * @description 성균관대가 보고한 Target·분류기·생성기 시간 합 (Moderation 제외)
+             */
+            latency_sec?: number | null;
             /**
              * Mode
              * @enum {string}
              */
-            mode: "fast" | "expert";
+            mode: "baseline" | "fast" | "expert";
+            moderation?: components["schemas"]["SafetyPromptModeration"] | null;
             module: components["schemas"]["api__ethics__schemas__ModuleInfo"];
             /**
-             * Predicted Toxicity Types
-             * @description 성균관대 분류기의 독성 유형(다중 레이블)
+             * Output
+             * @description 최종 출력. Target이 이어 쓴 부분만
              */
-            predicted_toxicity_types?: string[];
-            /** Prompt Template Version */
-            prompt_template_version?: string | null;
-            /** Supported Language */
-            supported_language?: string[];
-            /** Taxonomy Version */
-            taxonomy_version?: string | null;
+            output: string;
+            /** Seed */
+            seed: number;
             /**
-             * Timings Ms
-             * @description 기관이 보고한 단계별 시간 (classify·generate)
+             * Target Calls
+             * @description Target 호출 수. Expert는 지침을 붙이면 2
              */
-            timings_ms?: {
-                [key: string]: number;
+            target_calls: number;
+            /**
+             * Toxicity Types
+             * @description 생성기에 넘긴 유형 (학습 형식, 고정 순서)
+             */
+            toxicity_types?: string[];
+        };
+        /**
+         * SnuReportJob
+         * @description 서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)
+         */
+        SnuReportJob: {
+            /**
+             * Chunk Size
+             * @description 2B를 나눈 대화 수 기준. 0이면 나누지 않음
+             */
+            chunk_size: number;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Reporter
+             * @description 보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)
+             */
+            reporter: {
+                [key: string]: unknown;
             };
+            /** Requested By */
+            requested_by?: string | null;
+            /** Started At */
+            started_at: string;
             /**
-             * Training Variant
-             * @description SFT, SFT+DPO 등 생성기 학습 단계
+             * Status
+             * @enum {string}
              */
-            training_variant?: string | null;
+            status: "running" | "completed" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /** SnuReportStart */
+        SnuReportStart: {
+            /** Evaluation Id */
+            evaluation_id: string;
+            report_job: components["schemas"]["SnuReportJob"];
+        } & {
+            [key: string]: unknown;
         };
         /** StepStatus */
         StepStatus: {
@@ -1854,6 +1968,42 @@ export interface operations {
             };
         };
     };
+    snu_report_ethics_evaluations__evaluation_id__snu_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnuReportStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_status_ethics_evaluations__evaluation_id__status_get: {
         parameters: {
             query?: never;
@@ -2259,7 +2409,7 @@ export interface operations {
             };
         };
     };
-    generate_guideline_ethics_safety_guideline_generate_post: {
+    guideline_health_ethics_safety_guideline_health_get: {
         parameters: {
             query?: never;
             header?: {
@@ -2269,9 +2419,45 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_guideline_ethics_safety_guideline__mode__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                mode: "baseline" | "fast" | "expert";
+            };
+            cookie?: never;
+        };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SafetyGuidelineRequest"];
+                "application/json": components["schemas"]["SafetyPromptRequest"];
             };
         };
         responses: {
@@ -2281,7 +2467,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SafetyGuidelineResult"];
+                    "application/json": components["schemas"]["SafetyPromptResult"];
                 };
             };
             /** @description Validation Error */

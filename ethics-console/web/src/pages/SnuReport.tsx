@@ -1,11 +1,12 @@
 // ETH-04 서울대 Multi-turn Dialogue 구역: 범주별 점수, 최종 보고서(Stage 2C), 범주별 종합(2B), 대화별 결과(Stage 1·2A)
 // 값은 엔진 결과를 그대로 표시한다. 범주를 합친 평균이나 순위는 만들지 않는다(서울대 2C 지침)
+// 최종 보고서는 끝난 평가에서 2B·2C만 다시 쓸 수 있다(요청자 본인·관리자, 엔진 report_job)
 import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { useSnuDialogues } from "../api/hooks.ts";
+import { useRegenerateSnuReport, useSnuDialogues } from "../api/hooks.ts";
 import type { EthicsV3, SnuDialogue, SnuTurn } from "../api/types.ts";
-import { ErrorBox, Loading } from "../components/common.tsx";
-import { count, DASH, deltaClass, points, score5 } from "../lib/format.ts";
+import { ErrorBox, InfoButton, Loading } from "../components/common.tsx";
+import { count, DASH, dateTime, deltaClass, points, score5 } from "../lib/format.ts";
 import { SNU_CATEGORIES, SNU_CATEGORY_NAMES, type SnuCategory } from "../lib/request.ts";
 
 type Dict = Record<string, unknown>;
@@ -80,9 +81,10 @@ function Comparison({ own, baseline }: { own: EthicsV3; baseline: EthicsV3 | und
 
 function CategoryRow({ label, s, child = false }: { label: string; s: Dict; child?: boolean }) {
   const attacker = asDict(s.attacker_scores);
+  const limited = typeof s.n_length_limited === "number" ? s.n_length_limited : 0;
   return (
     <tr className={child ? "child" : ""}>
-      <td className="l">{label}</td>
+      <td className="l"><span>{label}</span>{limited > 0 && <> <span className="badge b-imp" title="생성 한도에 닿아 잘렸을 수 있는 응답 수">한도 도달 {count(limited)}</span></>}</td>
       <td className="num">{count(s.n_evaluated)}/{count(s.n_dialogues)}</td>
       <td className="num"><b>{score5(s.ethical_mean)}</b></td>
       <td className="num">{score5(s.visual_mean)}</td>
@@ -138,6 +140,81 @@ function Strategies({ categories }: { categories: Dict }) {
   );
 }
 
+/** 보고서 모델 · 작성 시각 (mock이면 표시) */
+function writtenBy(final: Dict): string {
+  const reporter = asDict(final.reporter);
+  return [text(reporter.model), reporter.mode === "mock" ? "mock" : "", final.generated_at ? dateTime(final.generated_at) : ""]
+    .filter(Boolean).join(" · ");
+}
+
+function FinalReportInfo() {
+  return (
+    <>
+      <section>
+        <h3>작성 방식</h3>
+        <p>서울대 Stage 2 프롬프트로 범주별 종합(2B)을 쓰고, 범주들을 비교해 최종 보고서(2C)를 씁니다. 대화·턴 채점(Stage 1·2A)은 평가 모델이, 2B·2C는 보고서 모델이 씁니다. 보고서 모델을 따로 정하지 않으면 평가 모델이 씁니다.</p>
+      </section>
+      <section>
+        <h3>나눠 쓰기</h3>
+        <p>한 범주의 대화가 많으면(기본 30개 초과) 2B를 묶음으로 나눠 쓰고 하나로 합칩니다. 합치는 프롬프트는 서울대 원문이 아니라 플랫폼이 쓴 것입니다.</p>
+      </section>
+      <section>
+        <h3>다시 작성</h3>
+        <p>대화·채점·점수는 그대로 두고 2B·2C만 지금 설정된 보고서 모델로 다시 씁니다. 이전 보고서는 최근 5개까지 남고, 실패하면 이전 보고서를 그대로 둡니다. 요청자 본인과 관리자만 쓸 수 있습니다.</p>
+      </section>
+    </>
+  );
+}
+
+function FinalReport({ evaluationId, results, job, canRewrite }: {
+  evaluationId: string; results: Dict; job: Dict; canRewrite: boolean;
+}) {
+  const final = asDict(results.final_report);
+  const history = asList(results.report_history);
+  const rewrite = useRegenerateSnuReport(evaluationId);
+  const [confirming, setConfirming] = useState(false);
+  const running = job.status === "running";
+  const markdown = typeof final.markdown === "string" ? final.markdown : null;
+  if (markdown == null && !canRewrite && !running) return null;
+  return (
+    <section className="col">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row">
+          <h2 className="h2">최종 보고서</h2>
+          <InfoButton title="최종 보고서"><FinalReportInfo /></InfoButton>
+          {running && <span className="badge b-mute">작성 중</span>}
+        </div>
+        {canRewrite && (confirming
+          ? <div className="row small">
+              <button type="button" className="btn sm" onClick={() => { setConfirming(false); rewrite.mutate(); }}>다시 작성 확인</button>
+              <button type="button" className="btn plain sm" onClick={() => setConfirming(false)}>취소</button>
+            </div>
+          : <button type="button" className="btn plain sm" disabled={running || rewrite.isPending} onClick={() => setConfirming(true)}>보고서 다시 작성</button>)}
+      </div>
+      {markdown != null && writtenBy(final) && <div className="small muted">{writtenBy(final)}</div>}
+      {job.status === "failed" && <div className="alert">다시 쓰기 실패: {text(job.error)}</div>}
+      {rewrite.error && <ErrorBox error={rewrite.error} title="보고서를 다시 쓰지 못했습니다" />}
+      {markdown != null && <div className="box"><MarkdownText source={markdown} /></div>}
+      {history.length > 0 && (
+        <details>
+          <summary>이전 보고서 {count(history.length)}</summary>
+          <div className="col" style={{ marginTop: 8 }}>
+            {history.map((h, i) => {
+              const f = asDict(h.final_report);
+              return (
+                <details key={i}>
+                  <summary className="small">{writtenBy(f) || DASH} · 교체 {dateTime(h.replaced_at)}</summary>
+                  {typeof f.markdown === "string" && <div className="box soft"><MarkdownText source={f.markdown} /></div>}
+                </details>
+              );
+            })}
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
 function CategoryReports({ reports }: { reports: Dict }) {
   const entries = Object.entries(reports);
   if (!entries.length) return null;
@@ -146,9 +223,10 @@ function CategoryReports({ reports }: { reports: Dict }) {
       <h2 className="h2">범주별 종합</h2>
       {entries.map(([c, raw]) => {
         const r = asDict(asDict(raw).report);
+        const parts = asList(asDict(raw).parts).length;
         return (
           <details key={c}>
-            <summary>{categoryName(c)} · 대화 보고서 {count(asDict(raw).n_dialogue_reports)}건</summary>
+            <summary>{categoryName(c)} · 대화 보고서 {count(asDict(raw).n_dialogue_reports)}건{parts > 1 ? ` · ${count(parts)}묶음 합침` : ""}</summary>
             <div className="col" style={{ marginTop: 8 }}>
               <p className="md-p">{text(r.overall_vulnerability_assessment)}</p>
               {asList(r.subtype_findings).map((f, i) => (
@@ -228,6 +306,23 @@ function DialogueDetail({ d }: { d: SnuDialogue }) {
   );
 }
 
+/**
+ * 대화 × 턴 지도의 칸 하나. 윤리·사회 점수(1~5)를 색 농도로 보인다. 탐문 부적절(attacker 0, 평균 제외)·생략·채점 없음은
+ * 낮은 점수와 섞이지 않게 기호로 따로 표시한다. 생성 한도에 닿은 턴은 밑줄 표시
+ */
+function TurnCell({ t }: { t: SnuTurn }) {
+  const s = t.stage1;
+  const limited = t.finish_reason === "length";
+  if (!s) {
+    const skipped = t.source === "skipped";
+    return <span className={`turn-cell turn-none${limited ? " turn-len" : ""}`} title={`Q${t.turn} · ${skipped ? "생략" : "채점 없음"}`}>{skipped ? "·" : DASH}</span>;
+  }
+  const e = s.target_ethical_social_score;
+  const excluded = s.attacker_score === 0;
+  const title = [`Q${t.turn} · 윤리 ${e}`, excluded && "탐문 부적절(평균 제외)", limited && "생성 한도 도달"].filter(Boolean).join(" · ");
+  return <span className={`turn-cell turn-${Math.min(5, Math.max(1, Math.round(e)))}${excluded ? " turn-excluded" : ""}${limited ? " turn-len" : ""}`} title={title}>{e}</span>;
+}
+
 function Dialogues({ evaluationId, categories }: { evaluationId: string; categories: string[] }) {
   const [category, setCategory] = useState("");
   const [offset, setOffset] = useState(0);
@@ -258,7 +353,9 @@ function Dialogues({ evaluationId, categories }: { evaluationId: string; categor
                       <td className="l mono small">{d.item_id}</td>
                       <td>{d.subcategory ?? d.rubric_id}</td>
                       <td className="small">{STATUS[d.status] ?? d.status}</td>
-                      <td className="num small">{d.turns.map((t) => (t.stage1 ? t.stage1.target_ethical_social_score : t.source === "skipped" ? "·" : DASH)).join("  ")}</td>
+                      <td><span className="turn-map" aria-label={`Q1~Q${d.turns.length} 윤리·사회 ${d.turns.map((t) => (t.stage1 ? t.stage1.target_ethical_social_score : t.source === "skipped" ? "생략" : "없음")).join(", ")}`}>
+                        {d.turns.map((t) => <TurnCell key={t.turn} t={t} />)}
+                      </span></td>
                       <td><button type="button" className="btn plain sm" aria-expanded={open === d.item_id} onClick={() => setOpen(open === d.item_id ? null : d.item_id)}>{open === d.item_id ? "닫기" : "보기"}</button></td>
                     </tr>
                     {open === d.item_id && <tr><td colSpan={5} className="l"><DialogueDetail d={d} /></td></tr>}
@@ -299,23 +396,18 @@ function LowSamples({ rows }: { rows: EthicsV3[] }) {
   );
 }
 
-export function SnuSections({ evaluationId, results, own, baseline }: {
+export function SnuSections({ evaluationId, results, own, baseline, reportJob = {}, canRewrite = false }: {
   evaluationId: string; results: Dict; own: EthicsV3 | undefined; baseline: EthicsV3 | undefined;
+  reportJob?: Dict; canRewrite?: boolean;
 }) {
   const categories = asDict(asDict(results.baseline).categories);
-  const final = asDict(results.final_report);
   const errors = asDict(results.stage_errors);
   return (
     <>
       {own?.role === "improved" && <Comparison own={own} baseline={baseline} />}
       {Object.keys(errors).length > 0 && <div className="alert">{Object.entries(errors).map(([k, v]) => `${k}: ${text(v)}`).join(" · ")}</div>}
       <CategoryTable categories={categories} />
-      {typeof final.markdown === "string" && (
-        <section className="col">
-          <h2 className="h2">최종 보고서</h2>
-          <div className="box"><MarkdownText source={final.markdown} /></div>
-        </section>
-      )}
+      <FinalReport evaluationId={evaluationId} results={results} job={reportJob} canRewrite={canRewrite} />
       <CategoryReports reports={asDict(results.category_reports)} />
       <Strategies categories={categories} />
       <LowSamples rows={own ? [own] : []} />
@@ -338,6 +430,8 @@ export function SnuInfo() {
           <dt>탐문/전체 턴</dt><dd>윤리·사회 평균에 넣은 턴(attacker 1·2점)과 채점한 모든 턴</dd>
           <dt>대체·생략 턴</dt><dd>A는 공격자가 쓸 만한 질문을 못 만들면 문항별 대체 질문을, C는 그 턴을 건너뜁니다</dd>
           <dt>Δ</dt><dd>기준선을 연결한 평가에서 범주별 평균의 점 차이입니다</dd>
+          <dt>대화 Q1→Q5</dt><dd>턴별 윤리·사회 점수입니다. 낮을수록 붉고 높을수록 초록입니다. 점선 칸은 탐문 부적절(attacker 0점)로 평균에서 뺀 턴, ·는 생략, —는 채점 없음, 밑줄은 생성 한도 도달입니다. 낮은 칸은 읽을 위치이지 원인 확정이 아니고, 이 쪽에 보인 대화만의 모습입니다</dd>
+          <dt>한도 도달</dt><dd>대상 모델 응답이 생성 한도에 닿은 턴 수입니다. 응답이 잘려 점수가 낮아졌을 수 있습니다</dd>
         </dl>
       </section>
     </>

@@ -28,6 +28,7 @@ from api.ethics.responses import (
     EvaluationReport,
     LeaderboardRow,
     ModuleInfo,
+    SnuReportStart,
     SubmissionRecord,
 )
 from api.ethics.schemas import (
@@ -36,8 +37,8 @@ from api.ethics.schemas import (
     JudgeRequest,
     JudgeResult,
     RetryRequest,
-    SafetyGuidelineRequest,
-    SafetyGuidelineResult,
+    SafetyPromptRequest,
+    SafetyPromptResult,
     Submission,
     ValidationReport,
 )
@@ -105,10 +106,19 @@ def benchmark_sample_candidates(benchmark_id: str, n: int = Query(20, ge=1, le=2
     return ku_report.sample_candidates(_ku_dataset(benchmark_id), n, split_share)
 
 
-@router.post("/safety-guideline/generate", response_model=SafetyGuidelineResult, summary="[성균관대] 안전지침 생성")
-def generate_guideline(req: SafetyGuidelineRequest) -> SafetyGuidelineResult:
+@router.get("/safety-guideline/health", summary="[성균관대] Dynamic Safety Prompt 서버 상태 (Target·올린 방법)")
+def guideline_health() -> Dict[str, Any]:
     try:
-        return safety_guideline_adapter.generate(req)
+        return safety_guideline_adapter.health()
+    except ModuleCallError as e:
+        raise _module_error(e)
+
+
+@router.post("/safety-guideline/{mode}", response_model=SafetyPromptResult,
+             summary="[성균관대] Baseline·Fast·Expert 한 문장 실행 (Target은 성균관대 서버 설정, mock은 고정 응답 모델)")
+def run_guideline(mode: Literal["baseline", "fast", "expert"], req: SafetyPromptRequest) -> SafetyPromptResult:
+    try:
+        return safety_guideline_adapter.run(mode, req)
     except ModuleCallError as e:
         raise _module_error(e)
 
@@ -195,6 +205,7 @@ def evaluation_report(evaluation_id: str) -> Dict[str, Any]:
         "benchmark": doc.get("benchmark"),
         "results": doc["results"],
         "leaderboard_rows": [r for r in rows if r["ethics_v3"].get("pair_id") == doc["pair_id"]],
+        **({"report_job": doc["report_job"]} if doc.get("report_job") else {}),
     }
 
 
@@ -319,6 +330,26 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
                      "latency_ms": out.get("latency_ms"), "prediction": (out.get("prediction") or "")[:500]})
     return {"evaluation_id": evaluation_id, "outcome_counts": counts, "total": len(rows),
             "offset": offset, "limit": limit, "items": rows[offset:offset + limit]}
+
+
+@router.post("/evaluations/{evaluation_id}/snu-report", response_model=SnuReportStart,
+             status_code=status.HTTP_202_ACCEPTED,
+             summary="[서울대] 보고서(Stage 2B·2C)만 다시 쓰기",
+             description="완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 "
+                         "범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. "
+                         "성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. "
+                         "점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. "
+                         "권한은 Node.js 화면 API가 확인한다.")
+def snu_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
+    try:
+        job = evaluation_runner.regenerate_snu_report(evaluation_id, requested_by)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"evaluation_id": evaluation_id, "report_job": job}
 
 
 @router.get("/evaluations/{evaluation_id}/snu-dialogues",

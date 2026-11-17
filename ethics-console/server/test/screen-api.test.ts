@@ -63,7 +63,9 @@ function engineHandler(evaluations: Map<string, Status>) {
       const found = evaluations.get(decodeURIComponent(id ?? ""));
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
-      if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [] });
+      if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [],
+        report_job: { status: "completed", requested_by: found.requested_by, started_at: "t", reporter: { mode: "mock", model: "snu-reporter" }, chunk_size: 30 } });
+      if (action === "snu-report") return json(res, 202, { evaluation_id: found.evaluation_id, report_job: { status: "running", requested_by: req.headers["x-ethics-actor"] ?? null, started_at: "t", reporter: {}, chunk_size: 30 } });
       return json(res, 200, { evaluation_id: found.evaluation_id, action, query: Object.fromEntries(url.searchParams) });
     }
     if (path === "/ethics/leaderboard-rows") {
@@ -172,6 +174,25 @@ describe("screen API", () => {
     assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
     assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("SNU report rewrite is limited to the requester and admins and carries the actor", async () => {
+    assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/snu-report")).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/snu-report")).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-other/snu-report")).statusCode, 404);
+    const own = await as("dev-requester", "POST", "/api/evaluations/ev-int/snu-report");
+    assert.equal(own.statusCode, 202);
+    assert.equal(own.json().report_job.requested_by, "dev-requester");
+    const last = engine.requests.at(-1)!;
+    assert.deepEqual([last.method, last.url, last.headers["x-ethics-actor"]], ["POST", "/ethics/evaluations/ev-int/snu-report", "dev-requester"]);
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/snu-report")).statusCode, 202);
+  });
+
+  test("the report hides who rewrote an SNU report from users who cannot see requesters", async () => {
+    const job = async (user: string) => (await as(user, "GET", "/api/evaluations/ev-pub/report")).json().report_job;
+    assert.equal((await job("dev-viewer")).requested_by, null);
+    assert.equal((await job("dev-viewer")).reporter.model, "snu-reporter");
+    assert.equal((await job("dev-approver")).requested_by, "someone");
   });
 
   test("delete is limited to the requester and admins, and engine refusals pass through", async () => {

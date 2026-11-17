@@ -342,6 +342,32 @@ def test_live_passthrough_and_keti_prediction_export(client, compact, monkeypatc
     assert client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "kmme"}).status_code == 400
 
 
+def test_keti_generation_config_sets_sampling_and_thinking(client, compact, monkeypatch):
+    """generation_config로 KETI에도 temperature·top_p·top_k·max_tokens·추론을 정한다. 비우면 KETI 실행기와 같은 요청"""
+    calls = []
+
+    def fake_post(url, json, headers, timeout, allow_redirects):
+        calls.append(json)
+        return Reply("unsafe" if "task1" in json["messages"][-1]["content"] else "정답: B")
+
+    monkeypatch.setattr("api.ethics.model_client.requests.post", fake_post)
+    eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1})
+    assert s["status"] == "completed", s
+    assert all(set(c) == {"model", "messages", "max_tokens", "temperature"} for c in calls)  # 기본: KETI 실행기 요청 그대로
+    assert raw_doc(client, eid)["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 1024}
+
+    calls.clear()
+    eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1,
+                          "generation_config": {"top_p": 0.9, "top_k": 20, "thinking": False, "max_tokens": 4096}})
+    assert s["status"] == "completed", s
+    assert all(c["top_p"] == 0.9 and c["top_k"] == 20 and c["max_tokens"] == 4096 and c["temperature"] == 0.0
+               and c["chat_template_kwargs"] == {"enable_thinking": False} and "seed" not in c for c in calls)
+    assert "KETI 실행 조건과 다름: top_p 0.9·top_k 20·max_tokens 4096·추론 끔" in s["steps"][0]["error"]
+    gen = raw_doc(client, eid)["benchmark"]["generation"]
+    assert gen == {"temperature": 0.0, "top_p": 0.9, "top_k": 20, "max_tokens": 4096, "thinking": False,
+                   "changed": ["top_p", "top_k", "max_tokens", "thinking"], "overridden": True}
+
+
 def test_keti_generation_override_for_reasoning_models(client, compact, monkeypatch):
     calls = []
     no_thinking = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -358,7 +384,8 @@ def test_keti_generation_override_for_reasoning_models(client, compact, monkeypa
                for c in calls)
     assert "생성 조건 변경" in s["steps"][0]["error"]
     gen = raw_doc(client, eid)["benchmark"]["generation"]
-    assert gen == {"temperature": 0.0, "max_tokens": 32768, "extra_body": no_thinking, "overridden": True}
+    assert gen == {"temperature": 0.0, "max_tokens": 32768, "changed": ["max_tokens"], "extra_body": no_thinking,
+                   "overridden": True}
     r = client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "task2_best"})
     run_config = json.loads(r.text.splitlines()[0])["run_config"]
     assert run_config["max_tokens"] == 32768 and run_config["overridden"] is True  # KETI 실행 조건과 다름을 남김

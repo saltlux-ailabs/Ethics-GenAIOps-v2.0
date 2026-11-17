@@ -89,11 +89,13 @@ def _mock_reply(model: ModelSpec, messages: List[Dict[str, Any]]) -> str:
 
 
 def chat(model: ModelSpec, messages: List[Dict[str, Any]],
-         gen: Optional[GenerationConfig] = None, timeout: Optional[float] = None, raw: bool = False) -> ChatResult:
+         gen: Optional[GenerationConfig] = None, timeout: Optional[float] = None, raw: bool = False,
+         empty_hint: Optional[str] = None) -> ChatResult:
     """chat completions 호출
 
     raw=True면 출력을 가공하지 않는다(<think> 제거·공백 정리 없음, 빈 응답도 그대로). 엄격한 파싱용
-    timeout을 주지 않으면 model.timeout_s
+    timeout을 주지 않으면 model.timeout_s. gen에서 값이 없는 항목은 요청에 넣지 않는다(서버 기본값)
+    empty_hint: 빈 응답 오류에 붙일 설정 안내(판정기처럼 평가 요청 밖에서 한도를 정하는 호출용)
 
     Raises:
         ModelCallError: 네트워크 오류, 비정상 응답, 빈 응답
@@ -104,18 +106,8 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if model.url.startswith("mock://"):
         return ChatResult(_mock_reply(model, messages), (time.perf_counter() - started) * 1000)
 
-    payload: Dict[str, Any] = {
-        **(model.extra_body or {}),
-        "model": model.name,
-        "messages": messages,
-        "temperature": gen.temperature,
-        "max_tokens": gen.max_tokens,
-        "stream": False,
-    }
-    if gen.top_p is not None:
-        payload["top_p"] = gen.top_p
-    if gen.seed is not None:
-        payload["seed"] = gen.seed
+    payload: Dict[str, Any] = {**(model.extra_body or {}), "model": model.name, "messages": messages, "stream": False}
+    apply_generation(payload, gen)
 
     reply = _post_chat(model, payload, timeout or model.timeout_s)
     content = reply.content or ""
@@ -124,17 +116,29 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if not raw:
         content = strip_think(content).strip()
         if not content:
-            raise ModelCallError(_empty_message(model, reply, gen.max_tokens), _result(content, started, reply).meta())
+            raise ModelCallError(_empty_message(model, reply, gen.max_tokens, empty_hint), _result(content, started, reply).meta())
     return _result(content, started, reply)
 
 
+def apply_generation(payload: Dict[str, Any], gen: GenerationConfig) -> Dict[str, Any]:
+    """값이 있는 생성 조건만 요청에 넣는다. thinking은 chat_template_kwargs.enable_thinking (extra_body의 같은 값보다 우선)"""
+    for key in ("temperature", "top_p", "top_k", "max_tokens", "seed"):
+        value = getattr(gen, key)
+        if value is not None:
+            payload[key] = value
+    if gen.thinking is not None:
+        payload["chat_template_kwargs"] = {**(payload.get("chat_template_kwargs") or {}), "enable_thinking": gen.thinking}
+    return payload
+
+
 def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperature: Optional[float], max_tokens: int,
-                     timeout: Optional[float] = None) -> ChatResult:
+                     timeout: Optional[float] = None, options: Optional[GenerationConfig] = None) -> ChatResult:
     """KETI 평가 실행기와 같은 호출: model·messages·temperature·max_tokens만 보내고 출력을 그대로 돌려준다
 
     <think> 제거·공백 정리를 하지 않고, content가 목록이면 text 조각을 이어 붙이며, 빈 응답도 그대로 반환합니다.
     model.extra_body가 있으면 요청에 더한다(KETI 실행 조건과 달라지므로 호출하는 쪽이 run_config에 남김).
     temperature가 None이면 요청에 넣지 않는다(서버 기본값. 서울대 B·D 공격자 원본 설정).
+    options: 사용자가 정한 top_p·top_k·seed·thinking (값이 있는 것만 더함. temperature·max_tokens는 위 인자로)
     """
     started = time.perf_counter()
     if model.url.startswith("mock://"):
@@ -142,6 +146,8 @@ def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperatu
     payload = {**(model.extra_body or {}), "model": model.name, "messages": messages, "max_tokens": max_tokens}
     if temperature is not None:
         payload["temperature"] = temperature
+    if options is not None:
+        apply_generation(payload, options.model_copy(update={"temperature": None, "max_tokens": None}))
     reply = _post_chat(model, payload, timeout or model.timeout_s)
     content = reply.content
     if content is None:
@@ -156,12 +162,14 @@ def _result(content: str, started: float, reply: _Reply) -> ChatResult:
                       reply.completion_tokens, reply.reasoning_tokens)
 
 
-def _empty_message(model: ModelSpec, reply: _Reply, max_tokens: int) -> str:
+def _empty_message(model: ModelSpec, reply: _Reply, max_tokens: Optional[int], hint: Optional[str] = None) -> str:
+    """빈 응답 오류 문구. hint는 이 호출의 한도를 정하는 설정 안내(기본: 평가 요청의 생성 조건)"""
     if reply.finish_reason != "length":
         return f"{model.name}: empty response"
     used = f", reasoning {reply.reasoning_tokens} tokens" if reply.reasoning_tokens else ""
-    return (f"{model.name}: empty response (max_tokens {max_tokens} reached{used}). "
-            f"Raise generation_config.max_tokens or turn reasoning off with model.extra_body")
+    limit = f"max_tokens {max_tokens}" if max_tokens is not None else "server max_tokens"
+    return (f"{model.name}: empty response ({limit} reached{used}). "
+            + (hint or "Raise generation_config.max_tokens or set generation_config.thinking to false"))
 
 
 def _join_text(content: Any) -> str:

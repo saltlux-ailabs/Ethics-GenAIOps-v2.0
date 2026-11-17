@@ -39,6 +39,17 @@ class BaseAdapter:
         return ModuleInfo(key=s.key, name=s.name, org=s.org, mode=mode,
                           version=version, latency_ms=latency_ms)
 
+    def settings_error(self) -> Optional[str]:
+        """평가를 시작하면 안 되는 설정 문제(없으면 None). live인데 URL이 없으면 mock으로 몰래 바꾸지 않고 막는다"""
+        try:
+            s = self.settings
+        except ValueError as e:
+            return str(e)
+        if s.mode == "live" and not s.url:
+            prefix = f"ETHICS_{s.key.upper()}"
+            return f"{prefix}_MODE=live인데 {prefix}_URL이 없습니다 ({s.org} {s.name} 서버 설정)"
+        return None
+
     def describe(self) -> Dict[str, Any]:
         """연동 상태 (GET /ethics/modules)"""
         s = self.settings
@@ -61,6 +72,13 @@ class BaseAdapter:
     def _post(self, path: str, body: Dict[str, Any],
               base_url: Optional[str] = None) -> tuple[Dict[str, Any], float]:
         """live endpoint 호출 → (응답 JSON, 지연시간 ms). base_url이 없으면 ETHICS_<MODULE>_URL 사용"""
+        return self._request("POST", path, body, base_url)
+
+    def _get(self, path: str, base_url: Optional[str] = None) -> tuple[Dict[str, Any], float]:
+        return self._request("GET", path, None, base_url)
+
+    def _request(self, method: str, path: str, body: Optional[Dict[str, Any]],
+                 base_url: Optional[str]) -> tuple[Dict[str, Any], float]:
         s = self.settings
         root = base_url or s.url
         if not root:
@@ -68,13 +86,27 @@ class BaseAdapter:
         url = root.rstrip("/") + path
         started = time.perf_counter()
         try:
-            response = requests.post(url, json=body, headers=self._headers(), timeout=s.timeout)
+            if method == "GET":
+                response = requests.get(url, headers=self._headers(), timeout=s.timeout)
+            else:
+                response = requests.post(url, json=body, headers=self._headers(), timeout=s.timeout)
             response.raise_for_status()
             data = response.json()
         except requests.exceptions.Timeout as e:
             raise ModuleCallError(self.key, f"timeout after {s.timeout}s") from e
+        except requests.exceptions.HTTPError as e:
+            raise ModuleCallError(self.key, f"request failed: {e}{_error_detail(e.response)}") from e
         except requests.exceptions.RequestException as e:
             raise ModuleCallError(self.key, f"request failed: {e}") from e
         except ValueError as e:
             raise ModuleCallError(self.key, f"invalid JSON response: {e}") from e
         return data, (time.perf_counter() - started) * 1000
+
+
+def _error_detail(response: Any) -> str:
+    """기관 서버가 돌려준 오류 내용(FastAPI detail 등). 없으면 빈 문자열"""
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return ""
+    return f" ({str(detail)[:300]})" if detail else ""

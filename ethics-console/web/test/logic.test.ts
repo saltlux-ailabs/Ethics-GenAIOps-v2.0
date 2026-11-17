@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { Benchmark, LeaderboardRow } from "../src/api/types.ts";
 import { deltaClass, formatMetric, pct, pp } from "../src/lib/format.ts";
-import { applyFilters, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
-import { buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
+import { applyFilters, conditionKey, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
+import { buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
 import { MENU } from "../src/components/Shell.tsx";
 
 function row(id: string, v3: Record<string, unknown>, model = id): LeaderboardRow {
@@ -49,6 +49,19 @@ describe("leaderboard rows", () => {
     expect(ordered.map((r) => r.id)).toEqual(["imp-a", "single-b", "no-score"]);
   });
 
+  test("condition key: thinking set in generation settings matches the older extra_body form", () => {
+    const keti = (provenance: Record<string, unknown>) => conditionKey(toRow(row("k", {
+      benchmark: { id: "keti-koevd-compact" }, scoring: { level: "all" }, provenance })));
+    const newer = keti({ generation_config: { temperature: 0, max_tokens: 1024, thinking: false, changed: ["thinking"] } });
+    const older = keti({ generation_config: { temperature: 0, max_tokens: 1024 },
+                         model: { extra_body: { chat_template_kwargs: { enable_thinking: false } } } });
+    expect(newer.key).toBe(older.key);
+    expect(newer.label).toContain("추론 끔");
+    const topK = keti({ generation_config: { temperature: 0, max_tokens: 1024, top_k: 20 } });
+    expect(topK.key).not.toBe(newer.key);
+    expect(topK.label).toContain("top_k 20");
+  });
+
   test("sections by benchmark and filters", () => {
     const all = [
       ...rows,
@@ -86,15 +99,39 @@ describe("evaluation request", () => {
 
   test("generation set with reasoning options", () => {
     const draft = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: " m ", modelUrl: "mock://m", maxTokens: "32768",
-                    timeoutS: "900", disableThinking: true, limit: "5", visibility: "internal" as const };
+                    timeoutS: "900", thinking: "off" as const, limit: "5", visibility: "internal" as const };
     expect(buildRequest(draft, smoke).body).toEqual({
-      model: { name: "m", url: "mock://m", timeout_s: 900, extra_body: { chat_template_kwargs: { enable_thinking: false } } },
+      model: { name: "m", url: "mock://m", timeout_s: 900 },
       benchmark_id: "ethics-smoke", visibility: "internal", improvement: "none",
-      on_module_error: "skip", limit: 5, generation_config: { max_tokens: 32768 },
+      on_module_error: "skip", limit: 5, generation_config: { max_tokens: 32768, thinking: false },
     });
   });
 
-  test("Fast and Expert are separate evaluations linked to a baseline", () => {
+  test("generation settings: empty fields use the set default, filled ones are checked and sent", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
+    expect(buildRequest(base, smoke).body).not.toHaveProperty("generation_config");
+    const full = { ...base, temperature: "0.6", topP: "0.95", topK: "20", maxTokens: "4096", thinking: "on" as const };
+    expect(buildRequest(full, smoke).body?.generation_config).toEqual({ temperature: 0.6, top_p: 0.95, top_k: 20, max_tokens: 4096, thinking: true });
+    expect(generationSummary(full)).toBe("temperature 0.6 · top_p 0.95 · top_k 20 · max_tokens 4096 · 추론 켬");
+    const bad = { ...base, temperature: "3", topP: "0", topK: "1.5", maxTokens: "40000" };
+    expect(Object.keys(buildRequest(bad, smoke).errors).sort()).toEqual(["maxTokens", "temperature", "topK", "topP"]);
+    expect(Object.keys(generationErrors(bad)).sort()).toEqual(["maxTokens", "temperature", "topK", "topP"]);
+    expect(generationErrors(full)).toEqual({});
+  });
+
+  test("SKKU runs never send the model generation settings (SKKU's Target uses the SKKU API defaults)", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m",
+                   temperature: "0.6", topK: "20", maxTokens: "4096", thinking: "off" as const };
+    expect(buildRequest(base, smoke).body?.generation_config).toEqual({ temperature: 0.6, top_k: 20, max_tokens: 4096, thinking: false });
+    const fast = selectImprovement(base, "safety_guideline");
+    expect(buildRequest(fast, smoke).body).not.toHaveProperty("generation_config");
+    expect(buildRequest({ ...fast, maxTokens: "0" }, smoke).errors).toEqual({});
+    // KETI 세트는 개선 기법을 보내지 않으므로 모델 생성 설정을 그대로 쓴다
+    expect(buildRequest({ ...selectBenchmark(base, keti), improvement: "safety_guideline" }, keti).body?.generation_config)
+      .toMatchObject({ max_tokens: 4096, thinking: false });
+  });
+
+  test("Fast and Expert are separate evaluations linked to a SKKU baseline", () => {
     const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
     expect(base.improvement).toBe("none");
 
@@ -112,12 +149,12 @@ describe("evaluation request", () => {
     expect(buildRequest(selectBenchmark(fast, smoke), smoke).body).not.toHaveProperty("baseline_result_id");
   });
 
-  test("KETI sets never send improvement, and use their own token limit", () => {
+  test("KETI sets never send improvement, and take the same generation settings", () => {
     const draft = { ...selectBenchmark(DEFAULT_DRAFT, keti), modelName: "m", modelUrl: "mock://m", ketiLevel: "hard" as const,
-                    ketiMaxTokens: "32768", maxTokens: "100", improvement: "safety_guideline" as const };
+                    maxTokens: "32768", thinking: "off" as const, improvement: "safety_guideline" as const };
     const body = buildRequest(draft, keti).body!;
-    expect(body).toMatchObject({ improvement: "none", keti_level: "hard", keti_max_tokens: 32768 });
-    expect(body).not.toHaveProperty("generation_config");
+    expect(body).toMatchObject({ improvement: "none", keti_level: "hard", generation_config: { max_tokens: 32768, thinking: false } });
+    expect(body).not.toHaveProperty("keti_max_tokens");
     expect(body).not.toHaveProperty("guideline_mode");
   });
 

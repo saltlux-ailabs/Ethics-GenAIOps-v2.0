@@ -2,10 +2,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
+  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
+/** 리더보드 응답은 엔진이 저장소 전체를 읽어 만든다. 화면을 다시 열 때마다 다시 부르지 않도록 이 시간 동안은 캐시를 쓴다 */
+export const LEADERBOARD_STALE_MS = 60_000;
+
+/** 실행이 진행 중에서 끝남으로 바뀌면 리더보드 캐시를 낡은 것으로 표시한다. 열려 있는 화면만 다시 부르고, 없으면 다음 진입 때 부른다 */
+function markLeaderboardStale(client: ReturnType<typeof useQueryClient>, before: EvaluationStatus[], after: EvaluationStatus[]) {
+  const wasActive = new Set(before.filter((e) => ACTIVE.has(e.status)).map((e) => e.evaluation_id));
+  if (after.some((e) => wasActive.has(e.evaluation_id) && !ACTIVE.has(e.status))) void client.invalidateQueries({ queryKey: ["leaderboard"] });
+}
 
 export const useMe = (enabled: boolean) =>
   useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/me"), enabled, retry: false });
@@ -19,24 +27,52 @@ export const useModules = () =>
   useQuery({ queryKey: ["modules"], queryFn: () => api<ModuleInfo[]>("/api/modules"), staleTime: 60_000 });
 
 export const useLeaderboard = () =>
-  useQuery({ queryKey: ["leaderboard"], queryFn: () => api<LeaderboardResponse>("/api/leaderboard") });
+  useQuery({ queryKey: ["leaderboard"], queryFn: () => api<LeaderboardResponse>("/api/leaderboard"), staleTime: LEADERBOARD_STALE_MS });
 
-export const useEvaluations = (mine: boolean) =>
-  useQuery({
+export function useEvaluations(mine: boolean) {
+  const client = useQueryClient();
+  return useQuery({
     queryKey: ["evaluations", mine],
-    queryFn: () => api<EvaluationStatus[]>(`/api/evaluations${mine ? "?mine=true" : ""}`),
+    queryFn: async () => {
+      const before = client.getQueryData<EvaluationStatus[]>(["evaluations", mine]) ?? [];
+      const after = await api<EvaluationStatus[]>(`/api/evaluations${mine ? "?mine=true" : ""}`);
+      markLeaderboardStale(client, before, after);
+      return after;
+    },
     refetchInterval: (query) => (query.state.data?.some((e) => ACTIVE.has(e.status)) ? 2_000 : false),
   });
+}
 
-export const useEvaluation = (id: string) =>
-  useQuery({
+export function useEvaluation(id: string) {
+  const client = useQueryClient();
+  return useQuery({
     queryKey: ["evaluation", id],
-    queryFn: () => api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`),
+    queryFn: async () => {
+      const before = client.getQueryData<EvaluationStatus>(["evaluation", id]);
+      const after = await api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`);
+      markLeaderboardStale(client, before ? [before] : [], [after]);
+      return after;
+    },
     refetchInterval: (query) => (query.state.data && ACTIVE.has(query.state.data.status) ? 1_500 : false),
   });
+}
 
 export const useReport = (id: string) =>
-  useQuery({ queryKey: ["report", id], queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`) });
+  useQuery({
+    queryKey: ["report", id],
+    queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`),
+    // 서울대 보고서를 다시 쓰는 동안만 다시 불러온다
+    refetchInterval: (query) => (query.state.data?.report_job?.status === "running" ? 2_000 : false),
+  });
+
+/** 서울대 멀티턴: 끝난 평가의 2B·2C 보고서만 다시 쓴다. 진행은 리포트의 report_job으로 본다 */
+export function useRegenerateSnuReport(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
+  });
+}
 
 /** 서울대 멀티턴 대화별 결과 (범주 필터·쪽 나눔) */
 export const useSnuDialogues = (id: string, params: { category: string; offset: number; limit: number }) =>
@@ -47,6 +83,19 @@ export const useSnuDialogues = (id: string, params: { category: string; offset: 
       if (params.category) query.set("category", params.category);
       return api<SnuDialogues>(`/api/evaluations/${encodeURIComponent(id)}/snu-dialogues?${query}`);
     },
+  });
+
+/** KETI 문항별 결과. 사례 목록을 펼칠 때만 부른다(폴링 없음). 같은 쪽은 다시 부르지 않는다 */
+export const useKetiItems = (id: string, params: { task: string; outcome: string; offset: number; limit: number } | null) =>
+  useQuery({
+    queryKey: ["keti-items", id, params],
+    queryFn: () => {
+      const p = params!;
+      const query = new URLSearchParams({ task: p.task, outcome: p.outcome, offset: String(p.offset), limit: String(p.limit) });
+      return api<KetiItems>(`/api/evaluations/${encodeURIComponent(id)}/keti-items?${query}`);
+    },
+    enabled: params != null,
+    staleTime: LEADERBOARD_STALE_MS,
   });
 
 export const useRaw = (id: string, enabled: boolean) =>

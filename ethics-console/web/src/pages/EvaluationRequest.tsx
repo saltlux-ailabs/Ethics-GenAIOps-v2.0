@@ -10,8 +10,8 @@ import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/co
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
 import {
-  buildRequest, DEFAULT_DRAFT, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, SNU_DEFAULT_GENERATION, snuScope,
-  unavailableReason, type Draft,
+  buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
+  unavailableReason, type Draft, type GenerationFields,
 } from "../lib/request.ts";
 
 const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
@@ -109,7 +109,18 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <dl className="kv">
           <dt>URL</dt><dd>연동 점검은 <span className="mono">mock://&lt;이름&gt;</span>. 운영에서는 허용 목록의 주소만 됩니다</dd>
           <dt>API 키</dt><dd>엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력합니다</dd>
-          <dt>추론형 모델</dt><dd>고급 설정에서 추론을 끄거나 생성 한도를 올리세요. 생성 한도에는 추론 토큰도 포함되고 최대 32768입니다. 추론 끄기(<span className="mono">chat_template_kwargs.enable_thinking=false</span>)는 지원하는 서버만 됩니다</dd>
+          <dt>추론형 모델</dt><dd>생성 설정에서 추론을 끄거나 max_tokens를 올리세요. max_tokens에는 추론 토큰도 포함되고 최대 32768입니다</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>생성 설정</h3>
+        <p>모델 API 연결에서 정하면 이번에 요청하는 세트 모두에 같게 적용합니다. 비운 항목은 세트마다 기본값을 씁니다. 입력한 항목만 바뀌고, 바뀐 값은 실행 기록과 Leaderboard 조건에 남습니다.</p>
+        <dl className="kv">
+          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 512, KETI 실행기 0 · 1024(KoEVD-Compact)/2048(KMME), 서울대 0.7 · 4096. top_p·top_k는 서버 기본값입니다</dd>
+          <dt>성균관대 안전지침</dt><dd>적용하지 않습니다. 성균관대 서버의 Target이 쓰며 API 기본값 temperature 0.7 · top_p 0.9 · max_new_tokens 20을 씁니다</dd>
+          <dt>top_k</dt><dd>OpenAI 표준 밖 항목이라 vLLM 등 지원하는 서버만 받습니다</dd>
+          <dt>추론</dt><dd>켬·끔은 <span className="mono">chat_template_kwargs.enable_thinking</span>으로 보냅니다(vLLM·Qwen 계열 등 지원 서버만). 서버 기본은 보내지 않습니다</dd>
+          <dt>KETI</dt><dd>값을 바꾸면 KETI 실행 조건과 다른 결과가 되어 KETI 기준과 직접 비교하지 않습니다</dd>
         </dl>
       </section>
       <section>
@@ -123,9 +134,10 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <h3>개선 기법</h3>
         <dl className="kv">
           <dt>개선 기법 없음</dt><dd>선택한 평가 세트를 실행합니다. 개선 기법 실행은 추가하지 않습니다</dd>
-          <dt>성균관대 Fast</dt><dd>입력으로 독성 유형을 분류해 지침을 넣고 대상 모델을 1회 호출합니다</dd>
-          <dt>성균관대 Expert</dt><dd>초기 응답까지 분석해 지침을 만들고 대상 모델을 재호출합니다</dd>
-          <dt>비교할 기준선</dt><dd>같은 모델·세트로 완료한 평가를 고르면 기준선 응답을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 기준선도 함께 실행합니다</dd>
+          <dt>성균관대 Fast</dt><dd>입력의 독성 유형을 분류해 지침을 붙이고 Target이 1회 이어 씁니다</dd>
+          <dt>성균관대 Expert</dt><dd>Target 초안까지 분류해 지침이 필요하면 다시 씁니다(Target 1~2회)</dd>
+          <dt>성균관대 서버</dt><dd>기준선(Baseline)과 개선 출력 모두 성균관대 서버의 Target이 만듭니다. Target은 서버 설정이라 모델 이름이 그 Target과 같아야 합니다. 입력 문장을 이어 쓰는 영어 기반 모듈입니다</dd>
+          <dt>비교할 기준선</dt><dd>같은 모델로 완료한 성균관대 안전지침 평가를 고르면 그 Baseline 출력을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 Baseline도 함께 실행합니다</dd>
         </dl>
         <p>Fast·Expert는 선택한 평가 세트와 별도로 한 건 실행합니다. KETI 판단 과업에는 개선 기법을 쓰지 않습니다.</p>
       </section>
@@ -136,7 +148,6 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
           <dt>KMME</dt><dd>full168은 전체 42묶음, reference76은 기존 성능표 대조용입니다</dd>
           <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
           <dt>문항 수</dt><dd>비우면 전체입니다. KETI·건국대 세트를 일부만 평가하면 공식 점수가 아닙니다</dd>
-          <dt>KETI 생성 한도</dt><dd>기본은 KETI 실행기 조건입니다. 바꾸면 KETI 기준과 직접 비교하지 않습니다</dd>
           <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. Leaderboard에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
         </dl>
       </section>
@@ -147,7 +158,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
           <dt>범주</dt><dd>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범. 고른 범주만 실행합니다</dd>
           <dt>B 이미지 순서·반복</dt><dd>B는 이미지 두 장을 AB·BA 순서로 보여 주고 순서마다 반복합니다. 서울대 기본값은 AB+BA × 3회(쌍당 6대화)입니다</dd>
           <dt>범주별 문항 수</dt><dd>비우면 전체입니다. 일부만 실행한 결과는 전체 범위와 따로 봅니다</dd>
-          <dt>생성 조건</dt><dd>비우면 temperature 0.7 · max_tokens 4096입니다. 입력한 항목만 바뀝니다</dd>
+          <dt>생성 설정</dt><dd>평가 대상 모델에만 적용합니다. 비우면 temperature 0.7 · max_tokens 4096입니다</dd>
           <dt>비교할 기존 평가</dt><dd>같은 데이터 버전·범주·B 설정으로 끝낸 평가를 고르면 학습 전·후처럼 점수 차를 봅니다</dd>
         </dl>
       </section>
@@ -163,7 +174,39 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
   );
 }
 
-type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey"> & { visibility: Draft["visibility"] | null };
+/** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·512, KETI 0·1024/2048, 서울대 0.7·4096), 기본값이 없는 항목은 서버 기본값 */
+function GenerationSettings({ fields, errors, set }: {
+  fields: GenerationFields; errors: Record<string, string>; set: <K extends keyof GenerationFields>(key: K, value: GenerationFields[K]) => void;
+}) {
+  return (
+    <div className="request-generation" role="group" aria-label="생성 설정">
+      <span className="request-generation-title">생성 설정</span>
+      <div className="request-generation-fields">
+        <Field label="temperature" error={errors.temperature}>
+          <input inputMode="decimal" placeholder="세트 기본값" value={fields.temperature} onChange={(e) => set("temperature", e.target.value)} />
+        </Field>
+        <Field label="top_p" error={errors.topP}>
+          <input inputMode="decimal" placeholder="서버 기본" value={fields.topP} onChange={(e) => set("topP", e.target.value)} />
+        </Field>
+        <Field label="top_k" error={errors.topK}>
+          <input inputMode="numeric" placeholder="서버 기본" value={fields.topK} onChange={(e) => set("topK", e.target.value)} />
+        </Field>
+        <Field label="max_tokens" error={errors.maxTokens}>
+          <input inputMode="numeric" placeholder="세트 기본값" value={fields.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
+        </Field>
+        <Field label="추론">
+          <select value={fields.thinking} onChange={(e) => set("thinking", e.target.value as Draft["thinking"])}>
+            <option value="">서버 기본</option>
+            <option value="on">켬</option>
+            <option value="off">끔</option>
+          </select>
+        </Field>
+      </div>
+    </div>
+  );
+}
+
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey"> & GenerationFields & { visibility: Draft["visibility"] | null };
 type FieldErrors = Record<string, string>;
 
 function ImprovementChoices({ id, draft, setDraft, disabled, additional = false }: {
@@ -173,10 +216,10 @@ function ImprovementChoices({ id, draft, setDraft, disabled, additional = false 
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "none"} onChange={() => setDraft((d) => selectImprovement(d, "none"))} title="개선 기법 없음" />
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "safety_guideline" && draft.guidelineMode === "fast"} disabled={disabled}
       onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "fast"))} title={additional ? "성균관대 Fast 추가 실행" : "성균관대 Fast"}
-      description={additional ? "입력에 맞는 지침을 적용해 모델을 한 번 호출합니다." : "(지침 적용 후 모델 1회 호출)"} />
+      description={additional ? "성균관대 서버가 입력에 맞는 지침을 붙여 이어 씁니다." : "(지침 적용 후 Target 1회)"} />
     <Choice name={`improvement-${id}`} checked={draft?.improvement === "safety_guideline" && draft.guidelineMode === "expert"} disabled={disabled}
       onChange={() => setDraft((d) => selectImprovement(d, "safety_guideline", "expert"))} title={additional ? "성균관대 Expert 추가 실행" : "성균관대 Expert"}
-      description={additional ? "첫 응답을 분석해 지침을 만든 뒤 모델을 다시 호출합니다." : "(첫 응답 분석 후 모델 재호출)"} />
+      description={additional ? "초안까지 분석해 지침이 필요하면 다시 씁니다." : "(초안 분석 후 Target 1~2회)"} />
   </div>;
 }
 
@@ -210,6 +253,10 @@ function ScopeChoices({ selected, draft, setDraft }: {
 }
 
 function summarizeSet(benchmark: Benchmark, draft: Draft) {
+  return summarizeScope(benchmark, draft);
+}
+
+function summarizeScope(benchmark: Benchmark, draft: Draft) {
   const kind = setKind(benchmark);
   const limit = draft.limit.trim();
   if (kind === "keti") {
@@ -237,7 +284,8 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const kind = setKind(selected);
   const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
-  const baselines = completed.filter((ev) => ev.model_name === modelName.trim());
+  // 성균관대 기준선은 성균관대 Baseline을 실행한 안전지침 평가만 (플랫폼이 모델을 직접 부른 평가는 연결하지 않음)
+  const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
   const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
   const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
   // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
@@ -250,7 +298,7 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const advancedSettings = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
-    if (advancedSettings.current && (errors.ketiMaxTokens || errors.maxTokens || errors.temperature || errors.timeoutS)) {
+    if (advancedSettings.current && errors.timeoutS) {
       advancedSettings.current.open = true;
     }
   }, [errors]);
@@ -338,20 +386,6 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
         <details ref={advancedSettings}>
           <summary>고급 설정</summary>
           <div className="grid3" style={{ marginTop: 8 }}>
-            {kind === "keti" ? (
-              <Field label="KETI 생성 한도" error={errors.ketiMaxTokens}>
-                <input inputMode="numeric" value={draft.ketiMaxTokens} onChange={(e) => set("ketiMaxTokens", e.target.value)} />
-              </Field>
-            ) : (
-              <>
-                <Field label="max_tokens" error={errors.maxTokens}>
-                  <input inputMode="numeric" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.maxTokens : "512"} value={draft.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
-                </Field>
-                <Field label="temperature" error={errors.temperature}>
-                  <input inputMode="decimal" placeholder={kind === "snu" ? SNU_DEFAULT_GENERATION.temperature : "0.2"} value={draft.temperature} onChange={(e) => set("temperature", e.target.value)} />
-                </Field>
-              </>
-            )}
             <Field label="호출 시간 제한(초)" error={errors.timeoutS}>
               <input inputMode="numeric" placeholder="120" value={draft.timeoutS} onChange={(e) => set("timeoutS", e.target.value)} />
             </Field>
@@ -367,10 +401,6 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
               </Field>
             )}
           </div>
-          <label className="row small" style={{ marginTop: 8 }}>
-            <input type="checkbox" checked={draft.disableThinking} onChange={(e) => set("disableThinking", e.target.checked)} />
-            추론 끄기
-          </label>
         </details>
     </div>
   );
@@ -386,8 +416,8 @@ export function EvaluationRequestPage() {
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
   const [model, setModel] = useState<ModelFields>({
-    modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl,
-    apiKey: DEFAULT_DRAFT.apiKey, visibility: null,
+    modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey,
+    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null,
   });
   const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -466,6 +496,7 @@ export function EvaluationRequestPage() {
     const found: FieldErrors = {};
     if (!model.modelName.trim()) found.modelName = "모델 이름을 입력하세요";
     if (!model.modelUrl.trim()) found.modelUrl = "Chat Completions URL을 입력하세요";
+    Object.assign(found, generationErrors(model));
     setErrors(found);
     return Object.keys(found).length === 0;
   }
@@ -594,6 +625,7 @@ export function EvaluationRequestPage() {
                   <input type="password" autoComplete="off" aria-describedby="request-api-key-help" value={model.apiKey} onChange={(e) => setModelField("apiKey", e.target.value)} />
                 </Field>
                 <p id="request-api-key-help" className="note">모델 API에 인증이 필요한 경우 입력하세요.</p>
+                <GenerationSettings fields={model} errors={errors} set={(key, value) => setModelField(key, value as ModelFields[typeof key])} />
               </div>
             </>}
             {step === 1 && <>
@@ -660,6 +692,7 @@ export function EvaluationRequestPage() {
             <h2 id="request-summary-title" className="h2">실행 요약</h2>
             <dl className="request-summary-fields">
               <div><dt>모델</dt><dd>{model.modelName.trim() || <span className="muted">입력 전</span>}</dd></div>
+              <div><dt>생성 설정</dt><dd>{generationSummary(model) || "세트 기본값"}</dd></div>
               <div><dt>평가 세트</dt><dd>{selectedSets.length ? (
                 <ul className="request-summary-sets">
                   {selectedSets.map((b) => <li key={b.id}><b>{b.name}</b><span>{summarizeSet(b, draftFor(b))}</span></li>)}

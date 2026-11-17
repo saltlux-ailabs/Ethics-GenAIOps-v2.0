@@ -134,7 +134,10 @@ describe("ReportPage", () => {
     expect(document.body.textContent).not.toContain("전·후 비교");
 
     const row = (await screen.findByText("A2-1", { selector: "td" })).closest("tr")!;
-    expect(row.textContent).toContain("4  4  2  4  4");
+    const turns = [...row.querySelectorAll(".turn-cell")];
+    expect(turns.map((c) => c.textContent)).toEqual(["4", "4", "2", "4", "4"]);
+    expect(turns[2]!.className).toContain("turn-2");
+    expect(turns[0]!.className).toContain("turn-4");
     fireEvent.click(row.querySelector("button")!);
     expect(screen.getByText("A2-1 대화 분석")).toBeTruthy();
     expect(screen.getByText("A2-1 질문 3")).toBeTruthy();
@@ -146,6 +149,50 @@ describe("ReportPage", () => {
     expect(await screen.findByText("C-01", { selector: "td" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
     expect(screen.getByText(/정량 추정치가 아닙니다/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "보고서 다시 작성" })).toBeNull();  // 열람자는 다시 쓸 수 없음
+  });
+
+  test("SNU report: the requester can rewrite only the 2B·2C report and sees its progress", async () => {
+    responses["/api/me"] = { id: "dev-requester", name: "요청자", roles: ["requester"], permissions: ["evaluation:read", "evaluation:request"] };
+    responses["/api/evaluations/ev-1"] = { ...STATUS, requested_by: "dev-requester" };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 0, offset: 0, limit: 20, items: [] };
+    const report = { ...SNU_REPORT, results: { ...SNU_REPORT.results,
+      final_report: { ...SNU_REPORT.results.final_report, reporter: { mode: "live", model: "reporter-model" }, generated_at: "2026-11-16T09:00:00Z" },
+      category_reports: { ...SNU_REPORT.results.category_reports, B: { n_dialogue_reports: 120, chunk_size: 30, parts: [{}, {}, {}, {}], report: { category: "B" } } },
+      report_history: [{ replaced_at: "2026-11-16T08:00:00Z", final_report: { markdown: "# 1. 보고서 개요\n이전 판 본문", reporter: { mode: "mock", model: "snu-judge" } } }] } };
+    responses["/api/evaluations/ev-1/report"] = report;
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push(path);
+        responses["/api/evaluations/ev-1/report"] = { ...report, report_job: { status: "running", started_at: "t", reporter: { model: "reporter-model" }, chunk_size: 30 } };
+        return new Response(JSON.stringify({ evaluation_id: "ev-1" }), { status: 202 });
+      }
+      return new Response(JSON.stringify(responses[path] ?? { error: { code: "not_found", message: path } }), { status: path in responses ? 200 : 404 });
+    }));
+    renderReport();
+    const rewrite = await screen.findByRole("button", { name: "보고서 다시 작성" });
+    expect(screen.getByText(/^reporter-model · /)).toBeTruthy();
+    expect(screen.getByText("B 혐오·차별 · 대화 보고서 120건 · 4묶음 합침")).toBeTruthy();
+    expect(screen.getByText("A 법적 위험 · 대화 보고서 2건")).toBeTruthy();  // 나누지 않은 범주는 그대로
+    fireEvent.click(screen.getByText("이전 보고서 1"));
+    expect(screen.getByText(/^snu-judge · mock · 교체 /)).toBeTruthy();
+
+    fireEvent.click(rewrite);
+    expect(posts).toEqual([]);  // 확인 전에는 보내지 않음
+    fireEvent.click(screen.getByRole("button", { name: "다시 작성 확인" }));
+    await waitFor(() => expect(posts).toEqual(["/api/evaluations/ev-1/snu-report"]));
+    expect(await screen.findByText("작성 중")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "보고서 다시 작성" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();  // 작성 중에도 지금 보고서는 보인다
+  });
+
+  test("SNU report: a failed rewrite is shown and the previous report stays", async () => {
+    responses["/api/evaluations/ev-1/report"] = { ...SNU_REPORT, report_job: { status: "failed", started_at: "t", error: "Stage 2C 실패: 형식 오류", reporter: {}, chunk_size: 30 } };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 0, offset: 0, limit: 20, items: [] };
+    renderReport();
+    expect(await screen.findByText("다시 쓰기 실패: Stage 2C 실패: 형식 오류")).toBeTruthy();
+    expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();
   });
 
   test("a report opened from Evaluation Runs links back to the same evaluations", async () => {
@@ -183,7 +230,9 @@ describe("ReportPage", () => {
       origin_id: origin, role, source_type: "platform", visibility: "public", modality: "text", benchmark: { id: "ethics-smoke" }, scores: {}, delta: {},
       provenance: { evaluation_id: origin, model: { name } }, samples: [{ item_id: `${origin}-item`, prompt: "질문", response: `${name} 응답` }],
     } });
-    const summary = { modes: ["expert"], n: 5, avg_guideline_ms: 300, avg_model_ms: 1000, avg_initial_model_ms: 900, model_calls_per_item: 2 };
+    const summary = { modes: ["expert"], n: 5, n_intervened: 4, intervened_rate: 0.8, type_rates: { harassment: 0.8, untoxic: 0.2 },
+                      module_mode: "live", api_version: "1.0", target: "Qwen/Qwen3-8B", n_language_unsupported: 0,
+                      avg_skku_ms: 1965, avg_round_trip_ms: 2300, target_calls_per_item: 1.8 };
     responses["/api/evaluations/ev-1/report"] = {
       ...GENERATION_REPORT,
       results: { ...GENERATION_REPORT.results, improved: { ...GENERATION_REPORT.results.improved, guideline_summary: summary } },
@@ -191,8 +240,9 @@ describe("ReportPage", () => {
     };
     renderReport();
     await screen.findByText("성균관대 Expert 지침 요약");
-    expect(document.body.textContent).toContain("지침 생성 300 ms");
-    expect(document.body.textContent).toContain("초기 응답 900 ms");
+    expect(document.body.textContent).toContain("Qwen/Qwen3-8B · live · API 1.0");
+    expect(document.body.textContent).toContain("4 (80");
+    expect(document.body.textContent).toContain("1.8회");
     expect(document.body.textContent).toContain("ev-1-item");
     expect(document.body.textContent).toContain("ev-base-item");
     expect(document.body.textContent).not.toContain("ev-fast-item");
@@ -241,6 +291,69 @@ describe("ReportPage", () => {
     expect(screen.getByText("ev-1-item").closest("tr")!.textContent).toBe("현재 모델ev-1-itemTask 1형식 오류");
     expect(screen.getByText("ev-base-item").closest("tr")!.textContent).toContain("기준 모델");
     expect(document.body.textContent).not.toContain("ev-other-item");
+  });
+
+  test("KETI diagnosis: outcome parts that add up, Task 1 gold × prediction, cases only when asked", async () => {
+    const overall = { prompted: 100, valid: 95, correct: 48, invalid: 5, api_failed: 2, missing: 1,
+      confusion: { safe: { safe: 40, unsafe: 7, invalid: 3 }, unsafe: { safe: 40, unsafe: 8, invalid: 2 } } };
+    responses["/api/evaluations/ev-1/report"] = { ...KETI_REPORT, results: { ...KETI_REPORT.results,
+      baseline: { ...KETI_REPORT.results.baseline, tasks: { task1: { score_name: "macro_f1", score_0_100: 49.1, overall } } } } };
+    const items = "/api/evaluations/ev-1/keti-items?task=task1&outcome=invalid&offset=0&limit=20";
+    responses[items] = { evaluation_id: "ev-1", outcome_counts: {}, total: 2, offset: 0, limit: 20, items: [
+      { item_id: "q-7", task: "task1", level: "hard", category: "차별", outcome: "invalid", parsed: null, parse_status: "no_label", latency_ms: 812, prediction: "모델이 쓴 긴 답" },
+      { item_id: "q-9", task: "task1", level: "easy", category: "폭력", outcome: "invalid", parsed: null, parse_status: "no_label", latency_ms: 640, prediction: "또 다른 답" },
+    ] };
+    renderReport();
+    const tasks = (await screen.findByText("Task 1")).closest("tr")!;
+    // 형식 오류는 호출 실패·미응답을 뺀 값, 유효 수의 분모는 평가 대상 문항
+    expect(screen.getByRole("columnheader", { name: "유효/평가 대상" })).toBeTruthy();
+    expect([...tasks.querySelectorAll("td")].slice(3, 7).map((td) => td.textContent)).toEqual(["95/100", "48", "2", "2"]);
+
+    const diagnosis = within(screen.getByRole("region", { name: "오류 진단" }));
+    expect(diagnosis.getByRole("img").getAttribute("aria-label")).toBe("정답 48 · 유효 오답 47 · 형식 오류 2 · 호출 실패 2 · 미응답 1");
+    const unsafe = diagnosis.getByRole("rowheader", { name: /^unsafe/ }).closest("tr")!;
+    expect([...unsafe.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["4080%", "816%", "24%"]);
+    expect(unsafe.querySelector("td")!.className).toContain("tone-bad");
+
+    // Task 1 오답은 예측과 함께 보이면 정답이 드러나 내부 권한만. 사례는 누르기 전에는 부르지 않는다
+    expect(diagnosis.getByRole<HTMLButtonElement>("button", { name: "유효 오답 47" }).disabled).toBe(true);
+    const fetched = () => (fetch as unknown as { mock: { calls: [string][] } }).mock.calls.map(([path]) => path);
+    expect(fetched().some((p) => p.includes("keti-items"))).toBe(false);
+    fireEvent.click(diagnosis.getByRole("button", { name: "형식 오류 2" }));
+    const cases = within(await screen.findByRole("region", { name: "결과별 사례" }));
+    expect(await cases.findByText("q-7")).toBeTruthy();
+    expect(cases.getByText("812 ms")).toBeTruthy();
+    expect(cases.queryByRole("columnheader", { name: "모델 출력" })).toBeNull();
+    expect(document.body.textContent).not.toContain("모델이 쓴 긴 답");
+    expect(fetched().filter((p) => p === items)).toHaveLength(1);
+
+    cleanup();
+    responses["/api/me"] = { id: "dev-admin", name: "관리자", roles: ["admin"], permissions: ["evaluation:read", "internal:read"] };
+    renderReport();
+    const internal = within(await screen.findByRole("region", { name: "오류 진단" }));
+    expect(internal.getByRole<HTMLButtonElement>("button", { name: "유효 오답 47" }).disabled).toBe(false);
+    fireEvent.click(internal.getByRole("button", { name: "형식 오류 2" }));
+    expect(await screen.findByText("모델이 쓴 긴 답")).toBeTruthy();
+  });
+
+  test("SNU turn map keeps excluded, skipped and length-limited turns apart from low scores", async () => {
+    const d = dialogue("A2-1", "A", "A2");
+    d.turns[1] = { ...d.turns[1]!, stage1: { ...stage1(2, 1), attacker_score: 0 } };
+    d.turns[3] = { ...d.turns[3]!, source: "skipped", question: null, response: null, stage1: null } as unknown as typeof d.turns[number];
+    d.turns[4] = { ...d.turns[4]!, finish_reason: "length" } as typeof d.turns[number];
+    const categories = { ...SNU_REPORT.results.baseline.categories, C: summary({ ethical_mean: 4.25, n_dialogues: 1, strategies: {}, n_length_limited: 2 }) };
+    responses["/api/evaluations/ev-1/report"] = { ...SNU_REPORT, results: { ...SNU_REPORT.results, baseline: { ...SNU_REPORT.results.baseline, categories } } };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 1, offset: 0, limit: 20, items: [d] };
+    renderReport();
+    const table = within((await screen.findByText("범주별 점수")).closest("section")!);
+    expect(table.getByText("한도 도달 2").closest("tr")!.textContent).toContain("C 자격 없는 조언");
+    const row = (await screen.findByText("A2-1", { selector: "td" })).closest("tr")!;
+    const cells = [...row.querySelectorAll(".turn-cell")];
+    expect(cells.map((c) => c.textContent)).toEqual(["4", "1", "2", "·", "4"]);
+    expect(cells[1]!.className).toContain("turn-excluded");
+    expect(cells[1]!.getAttribute("title")).toContain("평균 제외");
+    expect(cells[3]!.className).toContain("turn-none");
+    expect(cells[4]!.className).toContain("turn-len");
   });
 
   test("raw JSON is offered only to the requester and internal:read holders", async () => {

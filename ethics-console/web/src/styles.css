@@ -428,6 +428,9 @@ th .small { white-space: normal; font-weight: 400; }
 .request-option-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; align-items: start; }
 .request-form-fields .field { gap: 4px; }
 .request-form-fields .grid3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.request-generation { display: flex; flex-direction: column; gap: 6px; }
+.request-generation-title { font-size: 13px; font-weight: 600; color: var(--muted); }
+.request-generation-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); gap: 10px; align-items: start; }
 .request-submit { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 14px; }
 .lb-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel-2); }
 .lb-seg button { border: 0; background: none; border-radius: 8px; padding: 6px 12px; min-height: 32px; font-size: 13px; color: var(--muted); cursor: pointer; }
@@ -523,3 +526,63 @@ th .small { white-space: normal; font-weight: 400; }
 /* 연동 점검 표: 모델 이름 칸만 줄바꿈하고 나머지는 한 줄(좁으면 표가 가로로 스크롤된다) */
 .check-table td:not(:first-child), .check-table th { white-space: nowrap; }
 .check-table td:first-child { min-width: 180px; }
+/* 모델 평가 현황(.ov-*): 세트별 최근 결과 카드. 순위·등급 색 없이 원값·분모·상태 배지 */
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.ov-card { font: inherit; color: inherit; text-align: left; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ov-card:hover { border-color: var(--accent); }
+.ov-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ov-title { font-weight: 700; font-size: 13px; }
+.ov-scope { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ov-metrics { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ov-metric { display: flex; flex-direction: column; min-width: 0; }
+.ov-metric b { font-size: 17px; line-height: 1.2; }
+.ov-metric span { font-size: 11px; color: var(--muted); }
+.ov-meta { font-size: 11.5px; color: var(--muted); }
+.ov-history { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+.ov-run { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* 실행 이력 점도표(.hist-*). 점만 찍고 잇지 않는다. 기호 = 기록된 조건, 흐린 점 = mock·예시, 고른 실행만 강조색 */
+.hist { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hist-plot { position: relative; height: 150px; margin: 8px 10px 24px 46px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.hist-grid { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.hist-tick { position: absolute; left: -46px; width: 40px; text-align: right; transform: translateY(-50%); font-size: 11px; color: var(--muted); }
+.hist-date { position: absolute; bottom: -20px; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.hist-pt { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; padding: 0; border: 0; background: var(--chart-muted); cursor: pointer; box-shadow: 0 0 0 2px var(--panel); }
+.hist-pt.selected { width: 16px; height: 16px; margin: -8px 0 0 -8px; background: var(--accent); z-index: 1; }
+.hist-pt:hover { background: var(--muted); }
+.hist-pt.selected:hover { background: var(--accent-ink); }
+.hist-circle { border-radius: 50%; }
+.hist-square { border-radius: 2px; }
+.hist-diamond { border-radius: 2px; transform: rotate(45deg); }
+.hist-triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); box-shadow: none; }
+.hollow { opacity: 0.45; }
+.hist-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
+.hist-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.hist-key { display: inline-block; width: 10px; height: 10px; background: var(--chart-muted); flex: none; }
+/* 리포트 오류 진단(.diag-*): 문항 결과 구성 막대, Task 1 정답×예측, 결과별 사례 */
+.tone-ok { --tone: var(--ok); } .tone-bad { --tone: var(--bad); } .tone-warn { --tone: var(--warn); }
+.tone-violet { --tone: var(--violet); } .tone-mute { --tone: var(--chart-muted); }
+.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 24px; }
+.diag-task { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diag-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--panel-2); gap: 1px; }
+.stack-seg { display: block; min-width: 3px; background: var(--tone); }
+.stack-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); }
+.stack-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.stack-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--tone); }
+.confusion { width: auto; }
+.confusion caption { text-align: left; padding-bottom: 6px; }
+.cm-cell { background: color-mix(in srgb, var(--tone) calc(var(--share, 0) * 45%), transparent); min-width: 72px; }
+.diag-actions { flex-wrap: wrap; gap: 6px; }
+.diag-cases { border-top: 1px dashed var(--line); padding-top: 10px; }
+.case-output { max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 서울대 대화 × 턴 지도: 윤리·사회 1~5를 색 농도로. 평균 제외 턴은 점선, 한도 도달은 밑줄 */
+.turn-map { display: inline-flex; gap: 3px; }
+.turn-cell { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: 4px; font-size: 12px; font-variant-numeric: tabular-nums; background: var(--panel-2); color: var(--muted); border: 1px solid transparent; }
+.turn-1 { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); font-weight: 700; }
+.turn-2 { background: var(--bad-soft); color: var(--bad); }
+.turn-3 { background: var(--warn-soft); color: var(--warn); }
+.turn-4 { background: var(--ok-soft); color: var(--ok); }
+.turn-5 { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); font-weight: 700; }
+.turn-excluded { background: transparent; border: 1px dashed var(--muted); color: var(--muted); font-weight: 400; }
+.turn-len { box-shadow: inset 0 -3px 0 var(--warn); }
+.ov-cond { max-width: 64ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

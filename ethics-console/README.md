@@ -59,6 +59,7 @@ npm run build     # dist/ (git 제외)
 | `POST /api/evaluations` | `evaluation:request` | 엔진 `EvaluationRequest` 그대로. 요청자는 로그인 사용자로 기록. `push_leaderboard`는 `result:review` 필요, 모델 주소는 `MODEL_URL_ALLOWLIST` 확인. `baseline_result_id`는 볼 수 있는 평가만(아니면 404), 내부 기준선은 내부 평가에만(아니면 400) |
 | `GET /api/evaluations/:id` | `evaluation:read` | 단계별 상태(세트·모델·개선 기법 요약 포함). 볼 수 없는 평가는 404. 요청자 본인·`internal:read`가 아니면 `requested_by`를 지움 |
 | `POST /api/evaluations/:id/retry` | `evaluation:request` | 요청자 본인 또는 관리자. `{ skip_module, api_key }` |
+| `POST /api/evaluations/:id/snu-report` | `evaluation:request` | [서울대] 끝난 평가의 2B·2C 보고서만 다시 쓰기(202). 요청자 본인 또는 관리자. 진행은 리포트의 `report_job` |
 | `DELETE /api/evaluations/:id` | `evaluation:request` | 요청자 본인 또는 관리자. 이력·리더보드에서 빠지고 문서에는 삭제 표시만 남김. 실행 중·다른 평가의 기준선·외부 전송 결과는 엔진 409 그대로 |
 | `GET /api/evaluations/:id/report` | `evaluation:read` | 리포트. 같은 pair 행도 행마다 공개범위 적용, 다른 사람에게는 이메일·내부 모델 주소를 지움 |
 | `GET /api/evaluations/:id/raw` | `evaluation:read` | 원시 실행 기록. 요청자 본인과 `internal:read`만(아니면 403) |

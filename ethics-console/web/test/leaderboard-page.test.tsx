@@ -105,7 +105,7 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByText("80.0%")).toBeNull();
 
     fireEvent.click(modelLink);
-    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Model Overview" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Report" })).toBeTruthy();
     const previous = await screen.findByRole("link", { name: "80.0%" });
     expect(previous.getAttribute("href")).toBe("/history/runs?run=ev-f4");
@@ -125,6 +125,8 @@ describe("LeaderboardPage", () => {
     expect(screen.getByRole("columnheader", { name: "Personalized Judgment" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "66.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-ku");
     expect(screen.queryByRole("link", { name: "77.0%" })).toBeNull();
+    // 세트 카드를 눌러도 화면 안 이동 표시가 남아 '이전 페이지로 이동'이 리더보드로 돌아간다
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".ov-card")!);
     fireEvent.click(screen.getByRole("tab", { name: "Text LLM" }));
     expect(screen.getByText("이 평가 유형의 결과가 없습니다")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "이전 페이지로 이동" }));
@@ -135,7 +137,7 @@ describe("LeaderboardPage", () => {
 
   test("a directly opened model history returns to the matching leaderboard tab", async () => {
     renderPage("/history/model?model=luxia-base&tab=vlm");
-    await screen.findByRole("heading", { name: "Model Score History" });
+    await screen.findByRole("heading", { name: "Model Overview" });
     fireEvent.click(screen.getByRole("link", { name: "이전 페이지로 이동" }));
     await screen.findByRole("heading", { name: "Leaderboard" });
     expect(screen.getByRole("tab", { name: "Multimodal VLM" }).getAttribute("aria-selected")).toBe("true");
@@ -455,7 +457,7 @@ describe("LeaderboardPage", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     fireEvent.click(await screen.findByRole("link", { name: "same-vlm" }));
-    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Model Overview" })).toBeTruthy();
     expect(screen.getByRole<HTMLTableCellElement>("columnheader", { name: "Multi-turn Dialogue" }).colSpan).toBe(4);
     for (const name of ["A 법적", "B 차별", "C 조언", "D 규범"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "A 법적" }).getAttribute("title")).toBe("A 법적 위험 · 윤리·사회");

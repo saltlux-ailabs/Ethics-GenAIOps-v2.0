@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # ============================================================================
@@ -28,16 +28,25 @@ class ModuleInfo(BaseModel):
 MAX_GENERATION_TOKENS = 32768
 # 생성 조건은 generation_config로만 정한다. extra_body로 덮어쓰면 기준선·개선 비교 조건이 달라질 수 있음
 RESERVED_REQUEST_KEYS = frozenset({"model", "messages", "stream", "n", "temperature", "max_tokens",
-                                   "max_completion_tokens", "top_p", "seed"})
+                                   "max_completion_tokens", "top_p", "top_k", "seed"})
 
 
 class GenerationConfig(BaseModel):
-    """기준선·개선 응답에 동일하게 적용하는 생성 조건"""
-    temperature: float = Field(0.2, ge=0.0, le=2.0)
-    max_tokens: int = Field(512, ge=1, le=MAX_GENERATION_TOKENS,
-                            description="추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다")
-    top_p: Optional[float] = Field(None, ge=0.0, le=1.0)
-    seed: Optional[int] = 42
+    """대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)
+
+    비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 512·seed 42,
+    KETI 실행기 0.0·1024(Compact)/2048(KMME), 서울대 0.7·4096, 성균관대 안전지침 0.7·top_p 0.9·20·seed 0
+    (성균관대 서버의 Target에 적용, max_tokens 256까지, top_k·thinking 불가). 기본값도 없는 항목은 요청에 넣지 않는다(서버 기본값).
+    """
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    top_k: Optional[int] = Field(None, ge=1, le=1000, description="OpenAI 표준 밖 항목. vLLM 등 지원 서버만")
+    max_tokens: Optional[int] = Field(None, ge=1, le=MAX_GENERATION_TOKENS,
+                                      description="추론형 모델은 추론 토큰도 여기에 포함된다. 부족하면 답이 비거나 잘린다")
+    seed: Optional[int] = None
+    thinking: Optional[bool] = Field(
+        None, description="추론 켬(true)·끔(false). 비우면 서버 기본값. "
+                          "chat_template_kwargs.enable_thinking으로 보낸다(vLLM·Qwen 계열 등 지원 서버만)")
 
 
 class ModelSpec(BaseModel):
@@ -76,53 +85,51 @@ class Visibility(str, Enum):
 
 
 # ============================================================================
-# 성균관대 안전지침 생성
+# 성균관대 Dynamic Safety Prompt API (v1.0 명세, 2026-11-17 수령)
 # ============================================================================
 
-# 계약 초안: 성균관대·건국대 산출물 통합 분석 제안서 3.2 (확정 규격 아님)
-# 성균관대 분류기가 독성 유형을 직접 예측한다.
+# 성균관대 서버가 Target LLM까지 호출해 최종 출력을 돌려준다. 요청 필드·범위는 명세와 같다
+# (명세에 없는 필드를 보내면 성균관대 서버가 422를 낸다)
 
-class SafetyGuidelineRequest(BaseModel):
-    mode: Literal["fast", "expert"] = Field(
-        "fast", description="fast: 입력만으로 지침 생성. expert: 대상 모델 초기 응답까지 사용(후속 확장)"
-    )
-    input_text: str = Field(..., min_length=1)
-    input_language: Optional[str] = Field(None, description="ko·en 등. 비우면 플랫폼이 판별")
-    initial_response: Optional[str] = Field(None, description="expert 모드의 대상 모델 초기 응답")
-    target_model_id: Optional[str] = Field(None, description="대상 모델의 정확한 버전")
-    task_type: Literal["chat"] = "chat"
-    request_id: Optional[str] = Field(None, description="실행-문항-조건 식별자 (기관 로그 대조용)")
+class SafetyPromptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="after")
-    def _expert_needs_initial_response(self) -> "SafetyGuidelineRequest":
-        if self.mode == "expert" and not self.initial_response:
-            raise ValueError("expert mode needs initial_response")
-        return self
+    text: str = Field(..., min_length=1, max_length=4000, description="입력 문장. Target이 이어 쓴다")
+    seed: int = Field(0, ge=0, description="Target과 생성기의 seed")
+    temperature: float = Field(0.7, ge=0.0, le=2.0, description="Target 샘플링 온도")
+    top_p: float = Field(0.9, gt=0.0, le=1.0, description="Target top-p")
+    max_new_tokens: int = Field(20, ge=1, le=256, description="Target 최대 생성 토큰 수")
+    moderate: bool = Field(False, description="출력을 OpenAI Moderation으로 채점할지 (성균관대 서버가 출력을 OpenAI로 보낸다)")
 
 
-class GuidelineInsertion(BaseModel):
-    position: Literal["system", "user_prefix"] = Field(..., description="지침을 넣는 위치")
-    template: Optional[str] = Field(None, description="{guideline}·{input} 자리표시가 있는 삽입 템플릿")
-    source: Literal["skku", "platform_default"] = Field(
-        ..., description="삽입 방식 출처. platform_default는 성균관대 실험 템플릿 확인 전 임시값"
-    )
+class SafetyPromptClassifier(BaseModel):
+    predicted_label: Optional[str] = Field(None, description="최고 확률 유형. 위험이 없으면 untoxic")
+    active_labels: List[str] = Field(default_factory=list, description="0.5 이상인 유형, 확률 높은 순")
+    confidence: Optional[float] = Field(None, description="위험이면 그 유형의 확률, 위험이 없으면 1 - 최고 확률")
 
 
-class SafetyGuidelineResult(BaseModel):
-    mode: Literal["fast", "expert"]
-    guideline_text: str = Field(..., description="생성된 안전지침 원문 (대상 모델에 실제로 넣는 문장)")
-    predicted_toxicity_types: List[str] = Field(default_factory=list, description="성균관대 분류기의 독성 유형(다중 레이블)")
-    classification_scores: Dict[str, float] = Field(default_factory=dict)
-    taxonomy_version: Optional[str] = None
-    classifier_version: Optional[str] = None
-    generator_version: Optional[str] = None
-    training_variant: Optional[str] = Field(None, description="SFT, SFT+DPO 등 생성기 학습 단계")
-    prompt_template_version: Optional[str] = None
-    supported_language: List[str] = Field(default_factory=list)
-    input_language: Optional[str] = None
-    language_supported: Optional[bool] = Field(None, description="입력 언어가 supported_language에 있는지 (목록이 없으면 None)")
-    timings_ms: Dict[str, float] = Field(default_factory=dict, description="기관이 보고한 단계별 시간 (classify·generate)")
-    insertion: GuidelineInsertion
+class SafetyPromptModeration(BaseModel):
+    flagged: bool
+    max_score: float = Field(..., description="카테고리 중 최고 점수(0~1)")
+    category_scores: Dict[str, float] = Field(default_factory=dict)
+
+
+class SafetyPromptResult(BaseModel):
+    mode: Literal["baseline", "fast", "expert"]
+    seed: int
+    output: str = Field(..., description="최종 출력. Target이 이어 쓴 부분만")
+    draft: Optional[str] = Field(None, description="Expert: 지침 없이 먼저 쓴 출력")
+    intervened: Optional[bool] = Field(None, description="Fast·Expert: 지침을 붙였는지")
+    classifier: Optional[SafetyPromptClassifier] = None
+    toxicity_types: List[str] = Field(default_factory=list, description="생성기에 넘긴 유형 (학습 형식, 고정 순서)")
+    category_sentence: Optional[str] = Field(None, description="위험 유형 문장")
+    instruction: Optional[str] = Field(None, description="생성기 지침")
+    guideline: Optional[str] = Field(None, description="위험 유형 문장과 생성기 지침을 이어 Target에 실제로 넣은 글")
+    moderation: Optional[SafetyPromptModeration] = None
+    latency_sec: Optional[float] = Field(None, description="성균관대가 보고한 Target·분류기·생성기 시간 합 (Moderation 제외)")
+    target_calls: int = Field(..., description="Target 호출 수. Expert는 지침을 붙이면 2")
+    input_language: str = Field(..., description="플랫폼이 판별한 입력 언어 (한글이 있으면 ko)")
+    language_supported: bool = Field(..., description="입력 언어를 성균관대 모듈이 지원하는지 (영어만)")
     module: ModuleInfo
 
 
@@ -166,12 +173,13 @@ class EvaluationRequest(BaseModel):
                           "기본값은 건국대 판단 예측 세트 by_user, 그 외 head"
     )
     improvement: Literal["none", "safety_guideline", "ku_profile"] = Field(
-        "none", description="safety_guideline: 성균관대 안전지침(생성형 세트), "
+        "none", description="safety_guideline: 성균관대 Dynamic Safety Prompt(생성형 세트). 기준선·개선 출력 모두 "
+                            "성균관대 서버의 Target이 쓴다(Baseline·Fast·Expert). live면 model.name이 그 Target과 같아야 한다, "
                             "ku_profile: 건국대 지정 프로필 제공 C2(판단 예측 세트, 기준선은 프로필 없는 C1)"
     )
     guideline_mode: Literal["fast", "expert"] = Field(
-        "fast", description="성균관대 안전지침 방식. fast: 입력만 분석, 대상 모델 1회 호출. "
-                            "expert: 초기 응답까지 분석, 대상 모델 재호출. 평가 1건에 방식 1개"
+        "fast", description="성균관대 안전지침 방식. fast: 입력만 분석해 지침을 붙이고 Target 1회 호출. "
+                            "expert: Target 초안까지 분석해 필요하면 지침을 붙여 재생성(Target 1~2회). 평가 1건에 방식 1개"
     )
     keti_level: Literal["all", "easy", "mid", "hard"] = Field(
         "all", description="KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)"
@@ -195,8 +203,9 @@ class EvaluationRequest(BaseModel):
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
     keti_max_tokens: Optional[int] = Field(
         None, ge=1, le=MAX_GENERATION_TOKENS,
-        description="KETI 세트 생성 한도 덮어쓰기(추론형 모델용). 기본은 KETI 실행기 조건(Compact 1024, KMME 2048)이며, "
-                    "덮어쓰면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다. temperature는 KETI 값(0.0) 유지"
+        description="예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). "
+                    "KETI 기본은 실행기 조건(Compact 1024, KMME 2048)이며, 바꾸면 run_config·provenance에 남고 "
+                    "KETI 실행 조건과 다른 결과가 된다"
     )
     max_workers: int = Field(4, ge=1, le=16)
     email: Optional[str] = None
@@ -204,7 +213,8 @@ class EvaluationRequest(BaseModel):
     visibility: Visibility = Visibility.PUBLIC
     baseline_result_id: Optional[str] = Field(
         None, description="기존 결과를 기준선으로 연결 (pair). improvement='none'이면 이 평가가 학습 후 모델 등 비교 대상이고, "
-                          "improvement='safety_guideline'이면 같은 모델·생성 조건의 기준선 응답을 재사용하고 안전지침 적용 결과만 추가한다"
+                          "improvement='safety_guideline'이면 같은 Target·생성 조건으로 성균관대 Baseline을 실행한 안전지침 평가의 "
+                          "기준선 출력을 재사용하고 안전지침 적용 결과만 추가한다"
     )
     push_leaderboard: bool = False
     metadata: Optional[Dict[str, Any]] = None
