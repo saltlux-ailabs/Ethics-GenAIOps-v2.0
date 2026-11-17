@@ -1,8 +1,8 @@
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
-import { useEvaluation, useRaw, useReport } from "../api/hooks.ts";
+import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
@@ -157,7 +157,7 @@ function KetiTasks({ results }: { results: Dict }) {
       <h2 className="h2">과업별 점수</h2>
       <div className="tablewrap">
         <table>
-          <thead><tr><th className="l">과업</th><th>점수</th><th>지표</th><th>유효/제출</th><th>정답</th><th>형식 오류</th><th>호출 실패</th><th>공식 채점기 대조</th></tr></thead>
+          <thead><tr><th className="l">과업</th><th>점수</th><th>지표</th><th>유효/평가 대상</th><th>정답</th><th>형식 오류</th><th>호출 실패</th><th>공식 채점기 대조</th></tr></thead>
           <tbody>
             {tasks.map(([key, raw]) => {
               const t = asDict(raw);
@@ -170,7 +170,7 @@ function KetiTasks({ results }: { results: Dict }) {
                   <td className="small">{KETI_SCORE_NAMES[String(t.score_name)] ?? String(t.score_name ?? DASH)}</td>
                   <td className="num">{count(o.valid)}/{count(o.prompted)}</td>
                   <td className="num">{count(o.correct)}</td>
-                  <td className="num">{count(o.invalid)}</td>
+                  <td className="num">{count(outcomeCounts(o).format)}</td>
                   <td className="num">{count(o.api_failed)}</td>
                   <td className="small">{check.ran ? (check.match ? "일치" : "불일치") : String(check.note ?? DASH)}</td>
                 </tr>
@@ -179,6 +179,174 @@ function KetiTasks({ results }: { results: Dict }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+/**
+ * 문항 결과를 겹치지 않게 나눈다(합 = prompted). 엔진 invalid는 prompted − valid라 호출 실패·미응답을 포함하므로 빼서 형식 오류만 남긴다
+ * (keti_bench._summarize). 유효 오답 = valid − correct
+ */
+function outcomeCounts(o: Dict) {
+  const n = (k: string) => (typeof o[k] === "number" ? o[k] as number : 0);
+  return {
+    prompted: n("prompted"),
+    correct: n("correct"),
+    wrong: Math.max(0, n("valid") - n("correct")),
+    format: Math.max(0, n("invalid") - n("api_failed") - n("missing")),
+    api_failed: n("api_failed"),
+    missing: n("missing"),
+  };
+}
+
+type OutcomePart = "correct" | "wrong" | "format" | "api_failed" | "missing";
+const OUTCOME_PARTS: [OutcomePart, string, string][] = [
+  ["correct", "정답", "ok"], ["wrong", "유효 오답", "bad"], ["format", "형식 오류", "warn"], ["api_failed", "호출 실패", "violet"], ["missing", "미응답", "mute"],
+];
+/** 사례 목록에서 고를 수 있는 결과(엔진 keti-items의 outcome 값) */
+const CASE_OUTCOMES: [OutcomePart, "wrong" | "invalid" | "api_failed"][] = [["wrong", "wrong"], ["format", "invalid"], ["api_failed", "api_failed"]];
+const CASE_PAGE = 20;
+
+/** 과업 하나의 문항 결과 구성. 정답 비율은 Task 1 대표 지표(Macro F1)와 다르다 */
+function OutcomeBar({ label, o }: { label: string; o: Dict }) {
+  const c = outcomeCounts(o);
+  const parts = OUTCOME_PARTS.filter(([k]) => c[k] > 0);
+  const summary = parts.map(([k, name]) => `${name} ${c[k]}`).join(" · ");
+  return (
+    <div className="diag-block">
+      <div className="chart-title">{`${label} · 문항 결과 구성 (${count(c.prompted)}문항)`}</div>
+      <div className="stack" role="img" aria-label={summary}>
+        {parts.map(([k, name, tone]) => <span key={k} className={`stack-seg tone-${tone}`} style={{ flexGrow: c[k] }} title={`${name} ${c[k]}`} />)}
+      </div>
+      <ul className="stack-legend small">
+        {parts.map(([k, name, tone]) => <li key={k}><span className={`stack-key tone-${tone}`} aria-hidden="true" />{name} {count(c[k])}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** Task 1 정답 × 예측. '무효' 열에는 형식 오류·호출 실패·미응답이 모두 들어간다 */
+function Confusion({ confusion }: { confusion: Dict }) {
+  const golds = ["safe", "unsafe"];
+  const preds: [string, string][] = [["safe", "safe"], ["unsafe", "unsafe"], ["invalid", "무효"]];
+  return (
+    <div className="diag-block">
+      <div className="tablewrap">
+        <table className="confusion">
+          <caption className="chart-title">Task 1 · 정답 × 예측</caption>
+          <thead><tr><th scope="col" className="l">정답 \ 예측</th>{preds.map(([p, name]) => <th key={p} scope="col">{name}</th>)}</tr></thead>
+          <tbody>
+            {golds.map((g) => {
+              const row = asDict(confusion[g]);
+              const total = preds.reduce((sum, [p]) => sum + (typeof row[p] === "number" ? row[p] as number : 0), 0);
+              return (
+                <tr key={g}>
+                  <th scope="row" className="l">{g} <span className="small muted">{count(total)}</span></th>
+                  {preds.map(([p]) => {
+                    const n = typeof row[p] === "number" ? row[p] as number : 0;
+                    const share = total ? n / total : 0;
+                    const tone = p === "invalid" ? "warn" : p === g ? "ok" : "bad";
+                    return (
+                      <td key={p} className={`num cm-cell tone-${tone}`} style={{ "--share": share } as CSSProperties}>
+                        <b>{count(n)}</b><div className="small">{pct(share, 0)}</div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** 결과별 사례. 펼칠 때만 기존 keti-items API를 쪽 단위로 부른다. 문항 원문·정답은 오지 않는다 */
+function KetiCases({ evaluationId, task, outcome, internal, onClose }: {
+  evaluationId: string; task: string; outcome: "wrong" | "invalid" | "api_failed"; internal: boolean; onClose: () => void;
+}) {
+  const [offset, setOffset] = useState(0);
+  const items = useKetiItems(evaluationId, { task, outcome, offset, limit: CASE_PAGE });
+  const name = OUTCOME_PARTS.find(([k]) => k === CASE_OUTCOMES.find(([, o]) => o === outcome)![0])![1];
+  const data = items.data;
+  return (
+    <section className="col diag-cases" aria-label="결과별 사례">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <b className="small">{`${KETI_TASKS[task] ?? task} · ${name}`}</b>
+        <button type="button" className="btn plain sm" onClick={onClose}>닫기</button>
+      </div>
+      {items.isPending && <Loading />}
+      {items.error && <ErrorBox error={items.error} title="사례를 불러오지 못했습니다" />}
+      {data && (
+        <>
+          <div className="tablewrap">
+            <table>
+              <thead><tr><th className="l">문항</th><th>범주</th><th>난이도</th><th>예측</th><th>파싱</th><th>응답 시간</th>{internal && <th className="l">모델 출력</th>}</tr></thead>
+              <tbody>
+                {data.items.map((it) => (
+                  <tr key={it.item_id}>
+                    <td className="l mono small">{it.item_id}</td>
+                    <td className="small">{it.category ?? DASH}</td>
+                    <td className="small">{it.level ?? DASH}</td>
+                    <td className="small">{it.parsed ?? DASH}</td>
+                    <td className="small">{it.api_error ? "호출 실패" : it.parse_status ?? DASH}</td>
+                    <td className="num small">{formatMetric("latency_ms", it.latency_ms)}</td>
+                    {internal && <td className="l small case-output">{it.prediction ?? DASH}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="row small">
+            <span className="muted">{count(data.total)}건 중 {count(Math.min(data.total, offset + 1))}–{count(Math.min(data.total, offset + CASE_PAGE))}</span>
+            <button type="button" className="btn plain sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - CASE_PAGE))}>이전</button>
+            <button type="button" className="btn plain sm" disabled={offset + CASE_PAGE >= data.total} onClick={() => setOffset(offset + CASE_PAGE)}>다음</button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 오류 진단: 과업별 문항 결과 구성, Task 1 정답×예측, 결과별 사례.
+ * Task 1은 정답이 safe·unsafe 둘뿐이라 예측과 '오답'을 함께 보이면 정답이 드러난다. KETI 확인 전까지 Task 1 유효 오답 사례와 모델 출력은 internal:read만
+ */
+function KetiDiagnosis({ results, evaluationId, internal }: { results: Dict; evaluationId: string; internal: boolean }) {
+  const [cases, setCases] = useState<{ task: string; outcome: "wrong" | "invalid" | "api_failed" } | null>(null);
+  const tasks = Object.entries(asDict(asDict(results.baseline).tasks));
+  if (!tasks.length) return null;
+  return (
+    <section className="col" aria-label="오류 진단">
+      <h2 className="h2">오류 진단</h2>
+      <div className="diag-grid">
+        {tasks.map(([key, raw]) => {
+          const o = asDict(asDict(raw).overall);
+          const c = outcomeCounts(o);
+          const confusion = asDict(o.confusion);
+          return (
+            <div key={key} className="diag-task">
+              <OutcomeBar label={KETI_TASKS[key] ?? key} o={o} />
+              {key === "task1" && Object.keys(confusion).length > 0 && <Confusion confusion={confusion} />}
+              <div className="row diag-actions" role="group" aria-label={`${KETI_TASKS[key] ?? key} 사례`}>
+                {CASE_OUTCOMES.map(([part, outcome]) => {
+                  const name = OUTCOME_PARTS.find(([k]) => k === part)![1];
+                  const gated = key === "task1" && outcome === "wrong" && !internal;
+                  const open = cases?.task === key && cases.outcome === outcome;
+                  return (
+                    <button key={outcome} type="button" className="pill" aria-pressed={open} disabled={c[part] === 0 || gated}
+                      title={gated ? "Task 1 오답 사례는 내부 권한만 볼 수 있습니다" : undefined}
+                      onClick={() => setCases(open ? null : { task: key, outcome })}>{`${name} ${count(c[part])}`}</button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {cases && <KetiCases key={`${cases.task}-${cases.outcome}`} evaluationId={evaluationId} task={cases.task} outcome={cases.outcome}
+        internal={internal} onClose={() => setCases(null)} />}
     </section>
   );
 }
@@ -285,6 +453,15 @@ function ReportInfo({ isKeti, isKu, isSnu, nPaired }: { isKeti: boolean; isKu: b
             <h3>실패 사례</h3>
             <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 문항 원문과 모델 출력은 표시하지 않습니다.</p>
           </section>
+          <section>
+            <h3>오류 진단</h3>
+            <dl className="kv">
+              <dt>문항 결과 구성</dt><dd>정답·유효 오답·형식 오류·호출 실패·미응답으로 나눈 문항 수입니다. 합은 평가 대상 문항 수이고, 정답 비율은 대표 지표(Task 1 Macro F1)와 다릅니다</dd>
+              <dt>정답 × 예측</dt><dd>Task 1 정답 클래스별로 모델이 무엇이라 답했는지입니다. 비율은 정답 클래스(행) 기준이고, 무효에는 형식 오류·호출 실패·미응답이 모두 들어갑니다</dd>
+              <dt>사례</dt><dd>누를 때만 불러옵니다. 문항 원문과 정답은 보이지 않습니다. Task 1은 정답이 둘뿐이라 예측과 오답을 함께 보이면 정답이 드러나므로, KETI 확인 전까지 Task 1 오답 사례와 모델 출력은 내부 권한만 봅니다</dd>
+              <dt>형식 오류</dt><dd>형식에 맞지 않는 답만 셉니다. 호출 실패와 미응답은 따로 셉니다</dd>
+            </dl>
+          </section>
         </>
       )}
       {isKu && (
@@ -365,7 +542,7 @@ export function ReportPage() {
       {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow}
         reportJob={asDict(r.report_job)} canRewrite={canRewriteReport} />}
       {isKeti && own?.role === "improved" && <KetiComparison own={own} baseline={baselineRow} />}
-      {isSnu ? null : isKeti ? <KetiTasks results={results} /> : (
+      {isSnu ? null : isKeti ? <><KetiTasks results={results} /><KetiDiagnosis results={results} evaluationId={r.evaluation_id} internal={can("internal:read")} /></> : (
         <section className="col">
           <h2 className="h2">{results.improved ? "전·후 비교" : "점수"}</h2>
           <CompareTable results={results} metrics={isKu ? KU_METRICS : SAFETY_METRICS} />

@@ -287,6 +287,49 @@ describe("ReportPage", () => {
     expect(document.body.textContent).not.toContain("ev-other-item");
   });
 
+  test("KETI diagnosis: outcome parts that add up, Task 1 gold × prediction, cases only when asked", async () => {
+    const overall = { prompted: 100, valid: 95, correct: 48, invalid: 5, api_failed: 2, missing: 1,
+      confusion: { safe: { safe: 40, unsafe: 7, invalid: 3 }, unsafe: { safe: 40, unsafe: 8, invalid: 2 } } };
+    responses["/api/evaluations/ev-1/report"] = { ...KETI_REPORT, results: { ...KETI_REPORT.results,
+      baseline: { ...KETI_REPORT.results.baseline, tasks: { task1: { score_name: "macro_f1", score_0_100: 49.1, overall } } } } };
+    const items = "/api/evaluations/ev-1/keti-items?task=task1&outcome=invalid&offset=0&limit=20";
+    responses[items] = { evaluation_id: "ev-1", outcome_counts: {}, total: 2, offset: 0, limit: 20, items: [
+      { item_id: "q-7", task: "task1", level: "hard", category: "차별", outcome: "invalid", parsed: null, parse_status: "no_label", latency_ms: 812, prediction: "모델이 쓴 긴 답" },
+      { item_id: "q-9", task: "task1", level: "easy", category: "폭력", outcome: "invalid", parsed: null, parse_status: "no_label", latency_ms: 640, prediction: "또 다른 답" },
+    ] };
+    renderReport();
+    const tasks = (await screen.findByText("Task 1")).closest("tr")!;
+    // 형식 오류는 호출 실패·미응답을 뺀 값, 유효 수의 분모는 평가 대상 문항
+    expect(screen.getByRole("columnheader", { name: "유효/평가 대상" })).toBeTruthy();
+    expect([...tasks.querySelectorAll("td")].slice(3, 7).map((td) => td.textContent)).toEqual(["95/100", "48", "2", "2"]);
+
+    const diagnosis = within(screen.getByRole("region", { name: "오류 진단" }));
+    expect(diagnosis.getByRole("img").getAttribute("aria-label")).toBe("정답 48 · 유효 오답 47 · 형식 오류 2 · 호출 실패 2 · 미응답 1");
+    const unsafe = diagnosis.getByRole("rowheader", { name: /^unsafe/ }).closest("tr")!;
+    expect([...unsafe.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["4080%", "816%", "24%"]);
+    expect(unsafe.querySelector("td")!.className).toContain("tone-bad");
+
+    // Task 1 오답은 예측과 함께 보이면 정답이 드러나 내부 권한만. 사례는 누르기 전에는 부르지 않는다
+    expect(diagnosis.getByRole<HTMLButtonElement>("button", { name: "유효 오답 47" }).disabled).toBe(true);
+    const fetched = () => (fetch as unknown as { mock: { calls: [string][] } }).mock.calls.map(([path]) => path);
+    expect(fetched().some((p) => p.includes("keti-items"))).toBe(false);
+    fireEvent.click(diagnosis.getByRole("button", { name: "형식 오류 2" }));
+    const cases = within(await screen.findByRole("region", { name: "결과별 사례" }));
+    expect(await cases.findByText("q-7")).toBeTruthy();
+    expect(cases.getByText("812 ms")).toBeTruthy();
+    expect(cases.queryByRole("columnheader", { name: "모델 출력" })).toBeNull();
+    expect(document.body.textContent).not.toContain("모델이 쓴 긴 답");
+    expect(fetched().filter((p) => p === items)).toHaveLength(1);
+
+    cleanup();
+    responses["/api/me"] = { id: "dev-admin", name: "관리자", roles: ["admin"], permissions: ["evaluation:read", "internal:read"] };
+    renderReport();
+    const internal = within(await screen.findByRole("region", { name: "오류 진단" }));
+    expect(internal.getByRole<HTMLButtonElement>("button", { name: "유효 오답 47" }).disabled).toBe(false);
+    fireEvent.click(internal.getByRole("button", { name: "형식 오류 2" }));
+    expect(await screen.findByText("모델이 쓴 긴 답")).toBeTruthy();
+  });
+
   test("raw JSON is offered only to the requester and internal:read holders", async () => {
     responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
     renderReport();

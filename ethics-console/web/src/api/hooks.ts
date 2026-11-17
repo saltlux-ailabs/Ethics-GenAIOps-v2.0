@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
+  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -83,6 +83,19 @@ export const useSnuDialogues = (id: string, params: { category: string; offset: 
       if (params.category) query.set("category", params.category);
       return api<SnuDialogues>(`/api/evaluations/${encodeURIComponent(id)}/snu-dialogues?${query}`);
     },
+  });
+
+/** KETI 문항별 결과. 사례 목록을 펼칠 때만 부른다(폴링 없음). 같은 쪽은 다시 부르지 않는다 */
+export const useKetiItems = (id: string, params: { task: string; outcome: string; offset: number; limit: number } | null) =>
+  useQuery({
+    queryKey: ["keti-items", id, params],
+    queryFn: () => {
+      const p = params!;
+      const query = new URLSearchParams({ task: p.task, outcome: p.outcome, offset: String(p.offset), limit: String(p.limit) });
+      return api<KetiItems>(`/api/evaluations/${encodeURIComponent(id)}/keti-items?${query}`);
+    },
+    enabled: params != null,
+    staleTime: LEADERBOARD_STALE_MS,
   });
 
 export const useRaw = (id: string, enabled: boolean) =>

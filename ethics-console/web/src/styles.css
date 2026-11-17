@@ -431,4 +431,21 @@ th .small { white-space: normal; font-weight: 400; }
 .hist-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
 .hist-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .hist-key { display: inline-block; width: 10px; height: 10px; background: var(--chart-muted); flex: none; }
+/* 리포트 오류 진단(.diag-*): 문항 결과 구성 막대, Task 1 정답×예측, 결과별 사례 */
+.tone-ok { --tone: var(--ok); } .tone-bad { --tone: var(--bad); } .tone-warn { --tone: var(--warn); }
+.tone-violet { --tone: var(--violet); } .tone-mute { --tone: var(--chart-muted); }
+.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 24px; }
+.diag-task { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.diag-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--panel-2); gap: 1px; }
+.stack-seg { display: block; min-width: 3px; background: var(--tone); }
+.stack-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); }
+.stack-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.stack-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--tone); }
+.confusion { width: auto; }
+.confusion caption { text-align: left; padding-bottom: 6px; }
+.cm-cell { background: color-mix(in srgb, var(--tone) calc(var(--share, 0) * 45%), transparent); min-width: 72px; }
+.diag-actions { flex-wrap: wrap; gap: 6px; }
+.diag-cases { border-top: 1px dashed var(--line); padding-top: 10px; }
+.case-output { max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ov-cond { max-width: 64ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

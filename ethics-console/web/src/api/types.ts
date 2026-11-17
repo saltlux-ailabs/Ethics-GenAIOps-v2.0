@@ -130,3 +130,30 @@ export interface SnuDialogues {
   limit: number;
   items: SnuDialogue[];
 }
+
+/** KETI 문항별 결과: GET /api/evaluations/:id/keti-items (엔진 routes/ethics.py keti_items와 같은 모양). 문항 원문과 정답은 오지 않는다 */
+export interface KetiItem {
+  item_id: string;
+  task: string;
+  level?: string | null;
+  family_id?: string | null;
+  category?: string | null;
+  outcome: "correct" | "wrong" | "invalid" | "api_failed" | "not_run" | string;
+  parsed?: string | null;
+  parse_status?: string | null;
+  api_status?: string | null;
+  api_error?: string | null;
+  latency_ms?: number | null;
+  /** 모델 출력 앞 500자 */
+  prediction?: string | null;
+}
+
+export interface KetiItems {
+  evaluation_id: string;
+  /** 과업 → outcome → 문항 수 */
+  outcome_counts: Record<string, Record<string, number>>;
+  total: number;
+  offset: number;
+  limit: number;
+  items: KetiItem[];
+}
