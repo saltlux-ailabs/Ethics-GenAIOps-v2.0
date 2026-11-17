@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
+import { PageLink as Link } from "../components/PageBack.tsx";
 import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, Loading, PageHead, TypeBadges } from "../components/common.tsx";
@@ -38,6 +39,7 @@ function evaluationTab(row: Row): EvaluationTab {
 
 export function ModelScoreHistoryPage() {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const model = params.get("model")?.trim() ?? "";
   const requestedTab = params.get("tab");
   const dataset = params.get("dataset") ?? "";
@@ -67,14 +69,14 @@ export function ModelScoreHistoryPage() {
     const next = new URLSearchParams(params);
     if (id) next.set("dataset", id);
     else next.delete("dataset");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   }
 
   function selectTab(nextTab: EvaluationTab) {
     const next = new URLSearchParams(params);
     next.set("tab", nextTab);
     next.delete("dataset");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
   }
 
   return (

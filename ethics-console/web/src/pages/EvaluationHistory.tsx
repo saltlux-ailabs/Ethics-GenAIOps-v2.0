@@ -1,6 +1,7 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { PageLink as Link } from "../components/PageBack.tsx";
 import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -110,6 +111,7 @@ function DeleteEvaluation({ ev, onDeleted }: { ev: EvaluationStatus; onDeleted?:
 export function EvaluationHistoryPage() {
   const { me, can } = useSession();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const modelSearch = params.get("model") ?? "";
   const modelQuery = modelSearch.trim().toLowerCase();
   const [mine, setMine] = useState(false);
@@ -148,7 +150,7 @@ export function EvaluationHistoryPage() {
     const next = new URLSearchParams(params);
     if (value) next.set("model", value);
     else next.delete("model");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state });
     changeSelection(new Set());
   }
 
@@ -285,13 +287,14 @@ export function EvaluationDetailPage() {
 export function EvaluationRunsPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const ids = [...new Set(params.getAll("run").filter(Boolean))];
   const benchmarks = useBenchmarks();
   const names = new Map(benchmarks.data?.map((benchmark) => [benchmark.id, benchmark.name]));
 
   function onDeleted(id: string) {
     const remaining = ids.filter((current) => current !== id);
-    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true });
+    navigate(remaining.length ? evaluationRunsPath(remaining) : "/history", { replace: true, state: remaining.length ? state : undefined });
   }
 
   return (

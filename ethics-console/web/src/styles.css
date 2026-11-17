@@ -70,6 +70,15 @@ a { color: var(--accent-ink); }
 .new { font-size: 10px; font-weight: 700; color: var(--new); letter-spacing: 0.04em; }
 .main { flex: 999 1 560px; min-width: 0; display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .panel { flex: 999 1 520px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; gap: 18px; }
+.page-back {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 13px;
+  border: 1px solid var(--ok); border-radius: 7px; color: var(--ok); background: var(--panel);
+  font-size: 13px; font-weight: 650; line-height: 1.4; text-decoration: none; cursor: pointer;
+}
+.page-back-arrow { font-size: 17px; line-height: 1; }
+.page-back:hover { background: var(--ok-soft); }
+.page-back:focus-visible { outline-color: var(--ok); }
+@media (pointer: coarse) { .page-back { min-height: 44px; } }
 .specs { flex: 1 1 300px; min-width: 0; max-width: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 64px; }
 @media (max-width: 860px) {
   .side { flex: 1 1 100%; position: static; flex-direction: row; overflow-x: auto; padding: 0 0 10px; gap: 6px; }

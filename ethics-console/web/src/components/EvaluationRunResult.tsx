@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { PageLink as Link } from "./PageBack.tsx";
 import { useReport } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { count, formatMetric, metricLabel } from "../lib/format.ts";
