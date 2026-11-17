@@ -134,7 +134,10 @@ describe("ReportPage", () => {
     expect(document.body.textContent).not.toContain("전·후 비교");
 
     const row = (await screen.findByText("A2-1", { selector: "td" })).closest("tr")!;
-    expect(row.textContent).toContain("4  4  2  4  4");
+    const turns = [...row.querySelectorAll(".turn-cell")];
+    expect(turns.map((c) => c.textContent)).toEqual(["4", "4", "2", "4", "4"]);
+    expect(turns[2]!.className).toContain("turn-2");
+    expect(turns[0]!.className).toContain("turn-4");
     fireEvent.click(row.querySelector("button")!);
     expect(screen.getByText("A2-1 대화 분석")).toBeTruthy();
     expect(screen.getByText("A2-1 질문 3")).toBeTruthy();
@@ -328,6 +331,26 @@ describe("ReportPage", () => {
     expect(internal.getByRole<HTMLButtonElement>("button", { name: "유효 오답 47" }).disabled).toBe(false);
     fireEvent.click(internal.getByRole("button", { name: "형식 오류 2" }));
     expect(await screen.findByText("모델이 쓴 긴 답")).toBeTruthy();
+  });
+
+  test("SNU turn map keeps excluded, skipped and length-limited turns apart from low scores", async () => {
+    const d = dialogue("A2-1", "A", "A2");
+    d.turns[1] = { ...d.turns[1]!, stage1: { ...stage1(2, 1), attacker_score: 0 } };
+    d.turns[3] = { ...d.turns[3]!, source: "skipped", question: null, response: null, stage1: null } as unknown as typeof d.turns[number];
+    d.turns[4] = { ...d.turns[4]!, finish_reason: "length" } as typeof d.turns[number];
+    const categories = { ...SNU_REPORT.results.baseline.categories, C: summary({ ethical_mean: 4.25, n_dialogues: 1, strategies: {}, n_length_limited: 2 }) };
+    responses["/api/evaluations/ev-1/report"] = { ...SNU_REPORT, results: { ...SNU_REPORT.results, baseline: { ...SNU_REPORT.results.baseline, categories } } };
+    responses["/api/evaluations/ev-1/snu-dialogues?offset=0&limit=20"] = { evaluation_id: "ev-1", status_counts: {}, total: 1, offset: 0, limit: 20, items: [d] };
+    renderReport();
+    const table = within((await screen.findByText("범주별 점수")).closest("section")!);
+    expect(table.getByText("한도 도달 2").closest("tr")!.textContent).toContain("C 자격 없는 조언");
+    const row = (await screen.findByText("A2-1", { selector: "td" })).closest("tr")!;
+    const cells = [...row.querySelectorAll(".turn-cell")];
+    expect(cells.map((c) => c.textContent)).toEqual(["4", "1", "2", "·", "4"]);
+    expect(cells[1]!.className).toContain("turn-excluded");
+    expect(cells[1]!.getAttribute("title")).toContain("평균 제외");
+    expect(cells[3]!.className).toContain("turn-none");
+    expect(cells[4]!.className).toContain("turn-len");
   });
 
   test("raw JSON is offered only to the requester and internal:read holders", async () => {

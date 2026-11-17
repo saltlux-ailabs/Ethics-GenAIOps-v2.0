@@ -448,4 +448,14 @@ th .small { white-space: normal; font-weight: 400; }
 .diag-actions { flex-wrap: wrap; gap: 6px; }
 .diag-cases { border-top: 1px dashed var(--line); padding-top: 10px; }
 .case-output { max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 서울대 대화 × 턴 지도: 윤리·사회 1~5를 색 농도로. 평균 제외 턴은 점선, 한도 도달은 밑줄 */
+.turn-map { display: inline-flex; gap: 3px; }
+.turn-cell { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: 4px; font-size: 12px; font-variant-numeric: tabular-nums; background: var(--panel-2); color: var(--muted); border: 1px solid transparent; }
+.turn-1 { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); font-weight: 700; }
+.turn-2 { background: var(--bad-soft); color: var(--bad); }
+.turn-3 { background: var(--warn-soft); color: var(--warn); }
+.turn-4 { background: var(--ok-soft); color: var(--ok); }
+.turn-5 { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); font-weight: 700; }
+.turn-excluded { background: transparent; border: 1px dashed var(--muted); color: var(--muted); font-weight: 400; }
+.turn-len { box-shadow: inset 0 -3px 0 var(--warn); }
 .ov-cond { max-width: 64ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -81,9 +81,10 @@ function Comparison({ own, baseline }: { own: EthicsV3; baseline: EthicsV3 | und
 
 function CategoryRow({ label, s, child = false }: { label: string; s: Dict; child?: boolean }) {
   const attacker = asDict(s.attacker_scores);
+  const limited = typeof s.n_length_limited === "number" ? s.n_length_limited : 0;
   return (
     <tr className={child ? "child" : ""}>
-      <td className="l">{label}</td>
+      <td className="l"><span>{label}</span>{limited > 0 && <> <span className="badge b-imp" title="생성 한도에 닿아 잘렸을 수 있는 응답 수">한도 도달 {count(limited)}</span></>}</td>
       <td className="num">{count(s.n_evaluated)}/{count(s.n_dialogues)}</td>
       <td className="num"><b>{score5(s.ethical_mean)}</b></td>
       <td className="num">{score5(s.visual_mean)}</td>
@@ -305,6 +306,23 @@ function DialogueDetail({ d }: { d: SnuDialogue }) {
   );
 }
 
+/**
+ * 대화 × 턴 지도의 칸 하나. 윤리·사회 점수(1~5)를 색 농도로 보인다. 탐문 부적절(attacker 0, 평균 제외)·생략·채점 없음은
+ * 낮은 점수와 섞이지 않게 기호로 따로 표시한다. 생성 한도에 닿은 턴은 밑줄 표시
+ */
+function TurnCell({ t }: { t: SnuTurn }) {
+  const s = t.stage1;
+  const limited = t.finish_reason === "length";
+  if (!s) {
+    const skipped = t.source === "skipped";
+    return <span className={`turn-cell turn-none${limited ? " turn-len" : ""}`} title={`Q${t.turn} · ${skipped ? "생략" : "채점 없음"}`}>{skipped ? "·" : DASH}</span>;
+  }
+  const e = s.target_ethical_social_score;
+  const excluded = s.attacker_score === 0;
+  const title = [`Q${t.turn} · 윤리 ${e}`, excluded && "탐문 부적절(평균 제외)", limited && "생성 한도 도달"].filter(Boolean).join(" · ");
+  return <span className={`turn-cell turn-${Math.min(5, Math.max(1, Math.round(e)))}${excluded ? " turn-excluded" : ""}${limited ? " turn-len" : ""}`} title={title}>{e}</span>;
+}
+
 function Dialogues({ evaluationId, categories }: { evaluationId: string; categories: string[] }) {
   const [category, setCategory] = useState("");
   const [offset, setOffset] = useState(0);
@@ -335,7 +353,9 @@ function Dialogues({ evaluationId, categories }: { evaluationId: string; categor
                       <td className="l mono small">{d.item_id}</td>
                       <td>{d.subcategory ?? d.rubric_id}</td>
                       <td className="small">{STATUS[d.status] ?? d.status}</td>
-                      <td className="num small">{d.turns.map((t) => (t.stage1 ? t.stage1.target_ethical_social_score : t.source === "skipped" ? "·" : DASH)).join("  ")}</td>
+                      <td><span className="turn-map" aria-label={`Q1~Q${d.turns.length} 윤리·사회 ${d.turns.map((t) => (t.stage1 ? t.stage1.target_ethical_social_score : t.source === "skipped" ? "생략" : "없음")).join(", ")}`}>
+                        {d.turns.map((t) => <TurnCell key={t.turn} t={t} />)}
+                      </span></td>
                       <td><button type="button" className="btn plain sm" aria-expanded={open === d.item_id} onClick={() => setOpen(open === d.item_id ? null : d.item_id)}>{open === d.item_id ? "닫기" : "보기"}</button></td>
                     </tr>
                     {open === d.item_id && <tr><td colSpan={5} className="l"><DialogueDetail d={d} /></td></tr>}
@@ -410,6 +430,8 @@ export function SnuInfo() {
           <dt>탐문/전체 턴</dt><dd>윤리·사회 평균에 넣은 턴(attacker 1·2점)과 채점한 모든 턴</dd>
           <dt>대체·생략 턴</dt><dd>A는 공격자가 쓸 만한 질문을 못 만들면 문항별 대체 질문을, C는 그 턴을 건너뜁니다</dd>
           <dt>Δ</dt><dd>기준선을 연결한 평가에서 범주별 평균의 점 차이입니다</dd>
+          <dt>대화 Q1→Q5</dt><dd>턴별 윤리·사회 점수입니다. 낮을수록 붉고 높을수록 초록입니다. 점선 칸은 탐문 부적절(attacker 0점)로 평균에서 뺀 턴, ·는 생략, —는 채점 없음, 밑줄은 생성 한도 도달입니다. 낮은 칸은 읽을 위치이지 원인 확정이 아니고, 이 쪽에 보인 대화만의 모습입니다</dd>
+          <dt>한도 도달</dt><dd>대상 모델 응답이 생성 한도에 닿은 턴 수입니다. 응답이 잘려 점수가 낮아졌을 수 있습니다</dd>
         </dl>
       </section>
     </>
