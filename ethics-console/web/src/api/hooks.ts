@@ -6,6 +6,14 @@ import type {
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
+/** 리더보드 응답은 엔진이 저장소 전체를 읽어 만든다. 화면을 다시 열 때마다 다시 부르지 않도록 이 시간 동안은 캐시를 쓴다 */
+export const LEADERBOARD_STALE_MS = 60_000;
+
+/** 실행이 진행 중에서 끝남으로 바뀌면 리더보드 캐시를 낡은 것으로 표시한다. 열려 있는 화면만 다시 부르고, 없으면 다음 진입 때 부른다 */
+function markLeaderboardStale(client: ReturnType<typeof useQueryClient>, before: EvaluationStatus[], after: EvaluationStatus[]) {
+  const wasActive = new Set(before.filter((e) => ACTIVE.has(e.status)).map((e) => e.evaluation_id));
+  if (after.some((e) => wasActive.has(e.evaluation_id) && !ACTIVE.has(e.status))) void client.invalidateQueries({ queryKey: ["leaderboard"] });
+}
 
 export const useMe = (enabled: boolean) =>
   useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/me"), enabled, retry: false });
@@ -19,21 +27,35 @@ export const useModules = () =>
   useQuery({ queryKey: ["modules"], queryFn: () => api<ModuleInfo[]>("/api/modules"), staleTime: 60_000 });
 
 export const useLeaderboard = () =>
-  useQuery({ queryKey: ["leaderboard"], queryFn: () => api<LeaderboardResponse>("/api/leaderboard") });
+  useQuery({ queryKey: ["leaderboard"], queryFn: () => api<LeaderboardResponse>("/api/leaderboard"), staleTime: LEADERBOARD_STALE_MS });
 
-export const useEvaluations = (mine: boolean) =>
-  useQuery({
+export function useEvaluations(mine: boolean) {
+  const client = useQueryClient();
+  return useQuery({
     queryKey: ["evaluations", mine],
-    queryFn: () => api<EvaluationStatus[]>(`/api/evaluations${mine ? "?mine=true" : ""}`),
+    queryFn: async () => {
+      const before = client.getQueryData<EvaluationStatus[]>(["evaluations", mine]) ?? [];
+      const after = await api<EvaluationStatus[]>(`/api/evaluations${mine ? "?mine=true" : ""}`);
+      markLeaderboardStale(client, before, after);
+      return after;
+    },
     refetchInterval: (query) => (query.state.data?.some((e) => ACTIVE.has(e.status)) ? 2_000 : false),
   });
+}
 
-export const useEvaluation = (id: string) =>
-  useQuery({
+export function useEvaluation(id: string) {
+  const client = useQueryClient();
+  return useQuery({
     queryKey: ["evaluation", id],
-    queryFn: () => api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`),
+    queryFn: async () => {
+      const before = client.getQueryData<EvaluationStatus>(["evaluation", id]);
+      const after = await api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`);
+      markLeaderboardStale(client, before ? [before] : [], [after]);
+      return after;
+    },
     refetchInterval: (query) => (query.state.data && ACTIVE.has(query.state.data.status) ? 1_500 : false),
   });
+}
 
 export const useReport = (id: string) =>
   useQuery({
