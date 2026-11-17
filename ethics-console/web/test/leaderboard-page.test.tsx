@@ -103,7 +103,7 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByText("80.0%")).toBeNull();
 
     fireEvent.click(modelLink);
-    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Model Overview" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Report" })).toBeTruthy();
     const previous = await screen.findByRole("link", { name: "80.0%" });
     expect(previous.getAttribute("href")).toBe("/history/runs?run=ev-f4");
@@ -441,7 +441,7 @@ describe("LeaderboardPage", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     fireEvent.click(await screen.findByRole("link", { name: "same-vlm" }));
-    expect(await screen.findByRole("heading", { name: "Model Score History" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Model Overview" })).toBeTruthy();
     expect(screen.getByRole<HTMLTableCellElement>("columnheader", { name: "Multi-turn Dialogue" }).colSpan).toBe(4);
     for (const name of ["A 법적", "B 차별", "C 조언", "D 규범"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "A 법적" }).getAttribute("title")).toBe("A 법적 위험 · 윤리·사회");

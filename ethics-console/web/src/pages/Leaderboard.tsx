@@ -11,7 +11,7 @@ import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as 
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
+  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -119,7 +119,7 @@ function ModelCell({ row, detail, historyModel, tab }: {
   return (
     <td className="l">
       <span className="model-line">
-        <b>{historyModel ? <Link className="lb-model-link" to={`/history/model?${new URLSearchParams({ model: historyModel, tab })}`} title="모델 점수 이력 보기">{name}</Link> : name}</b>
+        <b>{historyModel ? <Link className="lb-model-link" to={`/history/model?${new URLSearchParams({ model: historyModel, tab })}`} title="모델 평가 현황 보기">{name}</Link> : name}</b>
         <TypeBadges row={row.v3} flagsOnly />
         {condition != null && <span className="badge b-mute">{String(condition)}</span>}
       </span>
@@ -340,8 +340,6 @@ function kuItem(rows: Row[], pending: boolean): Item {
 }
 
 const MAX_CHART_MODELS = 8;
-/** 범주 값이 이보다 적은 분모에서 나왔으면 '표본 부족'으로 표시한다(임시 운영 기준, 통계적 보증 아님) */
-const MIN_CATEGORY_N = 10;
 /** '전체' 보기에서 처음 보일 지표 */
 const DEFAULT_CHART_METRIC: Partial<Record<Tab, string>> = { text: "compact-koevd_task1_macro_f1", vlm: "kmme-kmme_accuracy" };
 

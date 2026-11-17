@@ -65,6 +65,9 @@ export function conditionKey(row: Row): ConditionKey {
   };
 }
 
+/** 범주 값이 이보다 적은 분모에서 나왔으면 '표본 부족'으로 표시한다(임시 운영 기준, 통계적 보증 아님) */
+export const MIN_CATEGORY_N = 10;
+
 export const KETI_COMPACT = "keti-koevd-compact";
 export const SOGANG_ID = "sogang-mm";
 export const KETI_KMME = "keti-kmme";

@@ -30,7 +30,7 @@ export interface ChartPanel {
 }
 
 /** 0~100%는 막대 길이, 1~5점은 점 위치. 범위 밖 값은 축 끝에 둔다 */
-function position(value: number, scale: ChartScale): number {
+export function position(value: number, scale: ChartScale): number {
   const ratio = scale === "pct" ? value : (value - 1) / 4;
   return Math.max(0, Math.min(1, ratio)) * 100;
 }
