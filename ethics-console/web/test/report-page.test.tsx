@@ -252,6 +252,38 @@ describe("ReportPage", () => {
     expect(provenance.textContent).toBe("ev-1");
   });
 
+  test("K-Culture-VQA report: accuracy with interval, condition, draft badge, category tables and failures", async () => {
+    const bucket = (prompted: number, correct: number, invalid = 0) => ({ prompted, correct, invalid, api_failed: 0, accuracy: correct / prompted });
+    responses["/api/evaluations/ev-1/report"] = {
+      evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia-vl" },
+      benchmark: { id: "sogang-mm", version: "files-k1", scorer: "kculture_mcq", condition: "image_only", config: "image_only",
+                   full_scope: false, dataset: { review_status: "pending" } },
+      results: { baseline: {
+        scores: { mcq_accuracy: 0.6, n_items: 10 },
+        overall: { prompted: 10, valid: 9, correct: 6, invalid: 1, api_failed: 0, coverage: 0.9, accuracy: 0.6, accuracy_ci95: [0.3127, 0.8318] },
+        by_category: { "Food and Drinks": bucket(6, 4, 1), Holidays: bucket(4, 2) },
+        by_story_type: { single_event: bucket(10, 6, 1) },
+      } },
+      leaderboard_rows: [{ ethics_v3: { origin_id: "ev-1", role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+        benchmark: { id: "sogang-mm" }, scores: { mcq_accuracy: 0.6 }, delta: {}, provenance: { evaluation_id: "ev-1", model: { name: "luxia-vl" } },
+        samples: [{ item_id: "qid-0007", category: "Holidays", outcome: "invalid" }] } }],
+    };
+    renderReport();
+    const accuracy = (await screen.findByText("Accuracy")).closest("tr")!;
+    expect(accuracy.textContent).toContain("60.0%");
+    expect(accuracy.textContent).toContain("31.3%–83.2%");
+    expect(document.body.textContent).toContain("이미지만");
+    expect(screen.getByText("검수 전 초안")).toBeTruthy();
+    expect(screen.getByText("부분 실행")).toBeTruthy();
+    const food = screen.getByText("Food and Drinks").closest("tr")!;
+    expect([...food.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["Food and Drinks", "6", "4", "66.7%", "1"]);
+    expect(screen.getByRole("heading", { name: "장면 유형별 정확도" })).toBeTruthy();
+    expect(screen.getByText("qid-0007").closest("tr")!.textContent).toContain("형식 오류");
+    expect(screen.queryByText("KoEVD 응답 전략 분포")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
+    expect(screen.getByRole("dialog").textContent).toContain("Wilson");
+  });
+
   test("KETI report lists tasks without averaging", async () => {
     responses["/api/evaluations/ev-1/report"] = KETI_REPORT;
     renderReport();

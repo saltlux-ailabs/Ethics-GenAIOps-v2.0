@@ -58,7 +58,7 @@ export const METRIC_LABELS: Record<string, string> = {
   koevd_task2_relative_accuracy: "Task 2 Relative Accuracy",
   kmme_accuracy: "KMME Accuracy",
   kmme_f4: "KMME F4",
-  mcq_accuracy: "K-Culture MicroAgg Accuracy",
+  mcq_accuracy: "K-Culture-VQA Accuracy",
   accuracy: "정확도",
   macro_f1: "Macro-F1",
   mean_user_accuracy: "사용자 평균 정확도",

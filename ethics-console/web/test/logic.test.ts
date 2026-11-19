@@ -149,6 +149,15 @@ describe("evaluation request", () => {
     expect(buildRequest(selectBenchmark(fast, smoke), smoke).body).not.toHaveProperty("baseline_result_id");
   });
 
+  test("K-Culture-VQA sends its input condition and never an improvement", () => {
+    const kculture = { id: "sogang-mm", name: "K-Culture-VQA", org: "서강대", source: "3차년도", modality: "image_text", task: "image_choice",
+                       status: "available", run_api: "POST /ethics/evaluations", metrics: ["mcq_accuracy"] } as unknown as Parameters<typeof buildRequest>[1];
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, kculture!), modelName: "m", modelUrl: "mock://m", improvement: "safety_guideline" as const };
+    expect(buildRequest(base, kculture).body).toMatchObject({ benchmark_id: "sogang-mm", improvement: "none", input_condition: "image_dialogue" });
+    expect(buildRequest({ ...base, inputCondition: "image_only" }, kculture).body).toMatchObject({ input_condition: "image_only" });
+    expect(buildRequest({ ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" }, smoke).body).not.toHaveProperty("input_condition");
+  });
+
   test("KETI sets never send improvement, and take the same generation settings", () => {
     const draft = { ...selectBenchmark(DEFAULT_DRAFT, keti), modelName: "m", modelUrl: "mock://m", ketiLevel: "hard" as const,
                     maxTokens: "32768", thinking: "off" as const, improvement: "safety_guideline" as const };

@@ -9,6 +9,7 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
+import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
 import {
   buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
   unavailableReason, type Draft, type GenerationFields,
@@ -146,6 +147,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <dl className="kv">
           <dt>KoEVD-Compact</dt><dd>all 400문항이 공식 범위이고, hard 200문항은 빠른 반복 점검용입니다</dd>
           <dt>KMME</dt><dd>full168은 전체 42묶음, reference76은 기존 성능표 대조용입니다</dd>
+          <dt>K-Culture-VQA</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 대화를 빼고 비교할 때 씁니다. 조건이 다른 결과는 섞지 않습니다. 지금 데이터는 문화 검수 전 초안입니다</dd>
           <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
           <dt>문항 수</dt><dd>비우면 전체입니다. KETI·건국대 세트를 일부만 평가하면 공식 점수가 아닙니다</dd>
           <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. Leaderboard에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
@@ -237,6 +239,12 @@ function ScopeChoices({ selected, draft, setDraft }: {
     <Choice name={`improvement-${selected.id}`} checked={draft.improvement === "none"} onChange={() => setDraft((d) => ({ ...d, improvement: "none" }))}
       title="C1만" description="(프로필 없이 판단 예측)" />
   </div>;
+  if (kind === "sogang") return <div className="request-set-choice-cards" role="group" aria-label="입력 조건">
+    <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_dialogue"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_dialogue", baselineResultId: "" }))}
+      title="이미지+대화" description="(기본 조건)" />
+    <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_only"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_only", baselineResultId: "" }))}
+      title="이미지만" description="(비교용)" />
+  </div>;
   if (kind !== "keti") return null;
   if (selected.id === "keti-kmme") return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
     <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))}
@@ -263,6 +271,7 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
     const scope = benchmark.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
     return limit ? `${scope} · 과업별 ${limit}문항` : scope;
   }
+  if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
   if (kind === "snu") {
     const categories = SNU_CATEGORIES.filter((c) => draft.snuCategories.includes(c)).join("·") || "범주 없음";
     return limit ? `${categories} · 범주별 ${limit}문항` : categories;
@@ -288,6 +297,9 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
   const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
   const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
+  // 서강대에 연결할 기존 평가: 같은 데이터 버전·입력 조건을 끝까지 실행한 평가
+  const kcultureBaselines = kind === "sogang" ? completed.filter((ev) => ev.benchmark_version === selected.version
+    && ev.scope === draft.inputCondition && ev.full_scope === true) : [];
   // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
   const snuBaselines = kind === "snu" ? completed.filter((ev) => ev.benchmark_version === selected.version
     && ev.scope === snuScope(draft) && ev.full_scope === !draft.limit.trim()) : [];
@@ -346,6 +358,19 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
             <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
               <option value="">연결 안 함</option>
               {ketiBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+            </select>
+          </Field>
+        </div>
+      )}
+      {kind === "sogang" && (
+        <div className="request-option-fields">
+          <Field label="문항 수" error={errors.limit}>
+            <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+          </Field>
+          <Field label="비교할 기존 평가">
+            <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+              <option value="">연결 안 함</option>
+              {kcultureBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
             </select>
           </Field>
         </div>

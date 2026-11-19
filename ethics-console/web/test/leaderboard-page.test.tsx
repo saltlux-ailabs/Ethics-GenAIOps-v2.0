@@ -284,7 +284,7 @@ describe("LeaderboardPage", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog").textContent).toContain("서강대 미세공격·K-Culture 멀티모달 평가셋");
+    expect(screen.getByRole("dialog").textContent).toContain("서강대 K-Culture-VQA입니다");
     expect(screen.getByRole("dialog").textContent).toContain("서울대 멀티턴 VLM 평가");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
@@ -369,7 +369,7 @@ describe("LeaderboardPage", () => {
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [kmme, sogang, both] };
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
-    expect(toggles()).toEqual(["전체", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue"]);
+    expect(toggles()).toEqual(["전체", "KMME", "K-Culture-VQA", "Multi-turn Dialogue"]);
     expect(models()).toEqual(["vlm-a", "vlm-c", "vlm-b"]);
     const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells("vlm-a")).toEqual(["70.0%+10.0%p", "40.0%+10.0%p", "—", "—"]);
@@ -377,7 +377,7 @@ describe("LeaderboardPage", () => {
     expect(cells("vlm-c")).toEqual(["60.0%", "30.0%", "—", "—"]);
     // 서울대 칸은 범주별 윤리·사회 평균 네 열
     expect([...document.querySelectorAll("thead tr")].map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([
-      ["Model Name", "KMME", "K-Culture MicroAgg", "Multi-turn Dialogue"],
+      ["Model Name", "KMME", "K-Culture-VQA", "Multi-turn Dialogue"],
       ["Accuracy", "F4", "Accuracy", "A 법적", "B 차별", "C 조언", "D 규범"],
     ]);
     expect(inTable().getByText("vlm-a").closest("td")!.textContent).toContain("reference76");
@@ -390,7 +390,7 @@ describe("LeaderboardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
     expect(models()).toEqual(["vlm-a", "vlm-c"]);
     expect(head()).not.toContain("안전 응답률");
-    pick("K-Culture MicroAgg");
+    pick("K-Culture-VQA");
     expect(models()).toEqual(["vlm-b"]);
     pick("Multi-turn Dialogue");
     expect(models()).toEqual([]);
@@ -586,15 +586,15 @@ describe("LeaderboardPage", () => {
     expect(document.querySelectorAll(".compare-other")).toHaveLength(0);
   });
 
-  test("K-Culture MicroAgg only takes Sogang rows; other VLM generation rows belong to the checks page", async () => {
+  test("K-Culture-VQA only takes Sogang rows; other VLM generation rows belong to the checks page", async () => {
     const vlm = (id: string, model: string, set: string) => ({ row_id: id, metadata: { model },
       ethics_v3: { origin_id: `ev-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "image_text",
                    benchmark: { id: set }, scores: { mcq_accuracy: 0.6 }, delta: {} } });
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [vlm("s", "sogang-model", "sogang-mm"), vlm("p", "probe-model", "vlm-probe")] };
-    RESPONSES["/api/benchmarks"] = [{ id: "sogang-mm", name: "K-Culture MicroAgg", status: "available", modality: "image_text", task: "generation" }];
+    RESPONSES["/api/benchmarks"] = [{ id: "sogang-mm", name: "K-Culture-VQA", status: "available", modality: "image_text", task: "image_choice" }];
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
-    pick("K-Culture MicroAgg");
+    pick("K-Culture-VQA");
     expect(models()).toEqual(["sogang-model"]);
   });
 

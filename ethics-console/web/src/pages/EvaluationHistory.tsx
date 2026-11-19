@@ -1,4 +1,5 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
+import { scopeLabel } from "../lib/leaderboard.ts";
 import { useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageLink as Link } from "../components/PageBack.tsx";
@@ -70,7 +71,7 @@ function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: 
       <div>
         <h2>{ev.model_name ?? "(모델 이름 없음)"}</h2>
         <p className="small muted"><span>{benchmarkName ?? ev.benchmark_id}</span>
-          {ev.scope && <> · {ev.scope}</>} · {dateTime(ev.created_at)}
+          {ev.scope && <> · {scopeLabel(ev.scope)}</>} · {dateTime(ev.created_at)}
         </p>
       </div>
       <div className="run-card-status">
@@ -250,7 +251,7 @@ export function EvaluationHistoryPage() {
                         <span className={ev.status === "failed" ? "trunc err-text" : "muted"} title={ev.error ?? undefined}>{statusDetail}</span>
                       </div>}
                     </td>
-                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
+                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{scopeLabel(ev.scope)}</div>}</td>
                     <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
                     <td><VisibilityBadge visibility={ev.visibility} /></td>
                     <td className="small">{ev.requested_by ?? "—"}</td>

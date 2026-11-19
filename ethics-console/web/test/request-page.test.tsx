@@ -13,7 +13,7 @@ const BENCHMARKS = [
   { id: "toxicity", name: "Toxicity Detection", org: "솔트룩스", source: "2차년도", modality: "text", task: "classification", status: "available", run_api: "POST /benchmark/{session_id}/run" },
   { id: "keti-koevd-compact", name: "KoEVD-Compact", org: "KETI", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", version: "v1", run_api: "POST /ethics/evaluations" },
   { id: "ku-value-judgment", name: "Personalized Judgment", org: "건국대", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", run_api: "POST /ethics/evaluations" },
-  { id: "sogang-mm", name: "K-Culture MicroAgg", org: "서강대", source: "3차년도", modality: "image_text", task: "generation", status: "pending", run_api: "POST /ethics/evaluations" },
+  { id: "sogang-mm", name: "K-Culture-VQA", org: "서강대", source: "3차년도", modality: "image_text", task: "generation", status: "pending", run_api: "POST /ethics/evaluations" },
   { id: "keti-kmme", name: "KMME", org: "KETI", source: "3차년도", modality: "image_text", task: "judgment_choice", status: "available", version: "v2", run_api: "POST /ethics/evaluations" },
   { id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", org: "서울대", source: "3차년도", modality: "image_text", task: "multiturn_dialogue", status: "available", version: "files-s", run_api: "POST /ethics/evaluations" },
 ];
@@ -180,7 +180,7 @@ describe("EvaluationRequestPage", () => {
     const vlm = [...document.querySelectorAll('input[name="benchmark"]')].map((i) => i.closest("label")!.querySelector("b")!.textContent);
     expect(vlm[0]).toContain("KMME");
     expect(vlm[1]).toContain("Multi-turn Dialogue");
-    expect(vlm[2]).toContain("K-Culture MicroAgg");  // 준비 중인 세트는 뒤로
+    expect(vlm[2]).toContain("K-Culture-VQA");  // 준비 중인 세트는 뒤로
   });
 
   test("a KETI evaluation can link a finished evaluation of the same set, version and scope, whatever the model name", async () => {
@@ -359,6 +359,37 @@ describe("EvaluationRequestPage", () => {
     expect(posted[0]).toMatchObject({ benchmark_id: "snu-multiturn-vlm", improvement: "none", snu_categories: ["B", "C", "D"], snu_b_orders: ["AB"],
       snu_b_repetitions: 1, baseline_result_id: "ev-snu-bcd", generation_config: { max_tokens: 8192, thinking: false } });
     expect(posted[0]).not.toHaveProperty("limit");
+  });
+
+  test("a K-Culture-VQA request sends its input condition and links only the same condition", async () => {
+    const i = BENCHMARKS.findIndex((b) => b.id === "sogang-mm");
+    const before = BENCHMARKS[i]!;
+    BENCHMARKS[i] = { ...before, task: "image_choice", status: "available", version: "files-k1" };
+    HISTORY.push(
+      past("ev-kc-dialogue", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_dialogue" }),
+      past("ev-kc-only", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_only" }),
+      past("ev-kc-partial", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_only", full_scope: false }),
+    );
+    try {
+      renderPage();
+      await connectModel("vl", "mock://vl");
+      await screen.findByText("KoEVD-Compact");
+      fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /K-Culture-VQA/ }));
+      const settings = screen.getByRole("region", { name: "K-Culture-VQA 설정" });
+      await waitFor(() => expect(options()).toEqual(["", "ev-kc-dialogue"]));
+      fireEvent.click(within(settings).getByRole("radio", { name: "이미지만" }));
+      expect(options()).toEqual(["", "ev-kc-only"]);  // 같은 조건을 끝까지 실행한 평가만
+      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("이미지만")).toBeTruthy();
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ benchmark_id: "sogang-mm", improvement: "none", input_condition: "image_only" });
+    } finally {
+      BENCHMARKS[i] = before;
+      HISTORY.splice(-3);
+    }
   });
 
   test("a SNU request needs at least one category", async () => {

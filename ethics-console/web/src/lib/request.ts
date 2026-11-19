@@ -1,6 +1,6 @@
 // ETH-02 입력 → 엔진 EvaluationRequest. 필수 입력만 여기서 확인하고, 세트·범위·기법 조합 검증은 엔진이 한다(422를 그대로 보여 줌)
 import type { Benchmark, EvaluationRequest } from "../api/types.ts";
-import { KETI_KMME, KU_ID, SNU_ID } from "./leaderboard.ts";
+import { KETI_KMME, KU_ID, SNU_ID, SOGANG_ID } from "./leaderboard.ts";
 
 export const ETHICS_RUN_API = "POST /ethics/evaluations";
 /** 엔진 GenerationConfig 범위 (schemas.py) */
@@ -28,6 +28,8 @@ export interface Draft {
   sampling: "by_user" | "head";
   ketiLevel: "all" | "hard";
   ketiConfig: "full168" | "reference76";
+  /** 서강대 K-Culture-VQA 입력 조건 */
+  inputCondition: "image_dialogue" | "image_only";
   temperature: string;
   topP: string;
   topK: string;
@@ -44,17 +46,18 @@ export interface Draft {
 
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modality: "text", benchmarkId: null, visibility: "public",
-  improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168",
+  improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
   snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3",
 };
 
-export type SetKind = "generation" | "ku" | "keti" | "snu" | "other";
+export type SetKind = "generation" | "ku" | "keti" | "snu" | "sogang" | "other";
 
 export function setKind(b: Benchmark | undefined): SetKind {
   if (!b) return "other";
   if (b.id === KU_ID) return "ku";
   if (b.id === SNU_ID || b.task === "multiturn_dialogue") return "snu";
+  if (b.id === SOGANG_ID || b.task === "image_choice") return "sogang";
   if (b.task === "judgment_choice") return "keti";
   return b.task === "generation" ? "generation" : "other";
 }
@@ -173,7 +176,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     model,
     benchmark_id: benchmark.id,
     visibility: draft.visibility,
-    improvement: kind === "keti" || kind === "snu" ? "none" : draft.improvement,
+    improvement: kind === "keti" || kind === "snu" || kind === "sogang" ? "none" : draft.improvement,
     on_module_error: draft.onModuleError,
   };
   if (body.improvement === "safety_guideline") body.guideline_mode = draft.guidelineMode;
@@ -185,6 +188,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     body.snu_b_orders = snuOrders(draft);
     body.snu_b_repetitions = positiveInt(draft.snuRepetitions) ?? 3;
   }
+  if (kind === "sogang") body.input_condition = draft.inputCondition;
   if (kind === "keti") {
     if (benchmark.id === KETI_KMME) body.keti_config = draft.ketiConfig;
     else body.keti_level = draft.ketiLevel;

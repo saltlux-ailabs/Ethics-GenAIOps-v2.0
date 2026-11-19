@@ -118,6 +118,7 @@ export function sectionOf(row: Row, benchmarks: Map<string, Benchmark>): Section
   if (id === KETI_KMME) return "keti_kmme";
   if (id === KU_ID) return "ku";
   if (id === SNU_ID) return "snu";
+  if (id === SOGANG_ID) return "vlm";  // 선택형(image_choice)이라 아래 task 검사에 걸리지 않게 먼저 둔다
   const task = benchmarks.get(id)?.task;
   if (task && task !== "generation") return null;
   return row.v3.modality === "image_text" ? "vlm" : "text";
@@ -153,9 +154,17 @@ export function isChild(row: Row, list: Row[]): boolean {
 }
 
 /** KETI 범위(KoEVD level·KMME config) */
+/** 서강대 K-Culture-VQA 입력 조건 (엔진 kculture_vqa.CONDITIONS) */
+export const KCULTURE_CONDITIONS: Record<string, string> = { image_dialogue: "이미지+대화", image_only: "이미지만" };
+
+/** 실행 범위·조건 표기. 서강대 입력 조건은 한국어 이름으로 */
+export function scopeLabel(scope: unknown): string {
+  return scope == null || scope === "" ? "—" : KCULTURE_CONDITIONS[String(scope)] ?? String(scope);
+}
+
 export function ketiScope(row: Row): string {
   const s = row.v3.scoring ?? {};
-  return String(s.level ?? s.config ?? "—");
+  return scopeLabel(s.level ?? s.config);
 }
 
 /** 최근 순으로 표시하되, 기준선 연결 행은 기준선 아래에 둔다 */

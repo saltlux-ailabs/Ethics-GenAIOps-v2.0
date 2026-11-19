@@ -252,6 +252,14 @@ function itemCount(row: Row): string {
   return n != null ? `${n}문항` : "";
 }
 
+/** 서강대: 입력 조건·문항 수·부분 실행·검수 전 초안 */
+function kcultureDetail(row: Row): string {
+  const s = row.v3.scoring ?? {};
+  const review = (s.dataset as { review_status?: string } | undefined)?.review_status;
+  return [ketiScope(row) !== "—" && ketiScope(row), itemCount(row), s.full_scope === false && "부분 실행",
+    review === "pending" && "검수 전 초안"].filter(Boolean).join(" · ");
+}
+
 /** 범위·문항 수와 점수를 읽을 때 알아야 할 조건 */
 function ketiDetail(row: Row): string {
   const generation = (row.v3.provenance?.benchmark as { generation?: { overridden?: boolean } } | undefined)?.generation;
@@ -269,9 +277,15 @@ function LegacyDatasetInfo({ note }: { note: ReactNode }) {
   return <p>2차년도 지표입니다. 아직 연결하지 않아 비어 있습니다. {note}</p>;
 }
 
+const SOGANG_URL = "https://huggingface.co/datasets/SOGANG-ISDS/K-Culture-VQA";
+
 const SOGANG_INFO = (
   <>
-    <p>서강대 미세공격·K-Culture 멀티모달 평가셋입니다. 11월 말 수령 예정입니다. 지표는 Accuracy이고, 채점 방식은 문항 형식을 받은 뒤 정합니다.</p>
+    <p>서강대 K-Culture-VQA입니다. 한국 문화 장면 이미지 1장과 대화·질문을 주고 보기 A~D 중 정답을 고르게 해 정확도를 냅니다. 지금 데이터는 문화 검수 전 초안(516문항)이며 최종 500문항이 아닙니다. 미세공격 문항은 아직 없습니다.</p>
+    <dl className="kv">
+      <dt>Accuracy</dt><dd>정답 수 ÷ 낸 문항 수. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다. 플랫폼이 정답과 대조한 값이며 서강대 공식 채점 방식·프롬프트는 확인 전입니다</dd>
+      <dt>입력 조건</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 비교용입니다. 조건과 문항 수는 모델명 아래에 표시합니다</dd>
+    </dl>
   </>
 );
 
@@ -325,7 +339,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
     return [
       { key: "kmme", label: "KMME", datasetUrl: KMME_URL,
         metrics: KMME_METRICS, rows: kmme, detail: ketiDetail, pending: pendingSets.has(KETI_KMME) },
-      { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm.filter((r) => r.v3.benchmark.id === SOGANG_ID), (r) => score(r, "mcq_accuracy"))], detail: itemCount, pending: pendingSets.has(SOGANG_ID) },
+      { key: "sogang", label: "K-Culture-VQA", datasetUrl: SOGANG_URL, metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm.filter((r) => r.v3.benchmark.id === SOGANG_ID), (r) => score(r, "mcq_accuracy"))], detail: kcultureDetail, pending: pendingSets.has(SOGANG_ID) },
       { key: "snu", label: "Multi-turn Dialogue", metrics: SNU_METRICS, rows: orderKeti(sections.snu), detail: snuDetail, pending: pendingSets.has(SNU_ID) },
     ];
   }
@@ -572,7 +586,7 @@ function DatasetOverview({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode 
             <DatasetLink url={KMME_URL} />
           </section>
           <section>
-            <h3>K-Culture MicroAgg</h3>
+            <h3>K-Culture-VQA</h3>
             {SOGANG_INFO}
           </section>
           <section>

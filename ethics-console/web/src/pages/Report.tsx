@@ -8,6 +8,7 @@ import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
+import { scopeLabel } from "../lib/leaderboard.ts";
 import { SnuInfo, SnuSections } from "./SnuReport.tsx";
 
 type Dict = Record<string, unknown>;
@@ -390,6 +391,115 @@ function KetiFailures({ rows, evaluationId }: { rows: EthicsV3[]; evaluationId: 
   );
 }
 
+/** 서강대 K-Culture-VQA: 점수(정확도·95% 구간·유효 응답·형식 오류·호출 실패), 문화 범주·장면 유형별 정확도, 실패 사례 */
+function KCultureSections({ results, benchmark, own, rows, evaluationId }: {
+  results: Dict; benchmark: Dict; own: EthicsV3 | undefined; rows: EthicsV3[]; evaluationId: string;
+}) {
+  const base = asDict(results.baseline);
+  const o = asDict(base.overall);
+  const ci = Array.isArray(o.accuracy_ci95) ? (o.accuracy_ci95 as number[]) : null;
+  const review = asDict(benchmark.dataset).review_status;
+  const delta = own?.role === "improved" ? asDict(own.delta).mcq_accuracy : undefined;
+  const groups: [string, Dict][] = [["문화 범주별 정확도", asDict(base.by_category)], ["장면 유형별 정확도", asDict(base.by_story_type)]];
+  const failures = rows.filter((r) => r.samples?.length);
+  return (
+    <>
+      <section className="col">
+        <h2 className="h2">점수</h2>
+        <div className="row small">
+          <span>{scopeLabel(benchmark.condition ?? benchmark.config)}</span>
+          {review === "pending" && <span className="badge b-imp">검수 전 초안</span>}
+          {benchmark.full_scope === false && <span className="badge">부분 실행</span>}
+        </div>
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th className="l">지표</th><th>값</th>{delta !== undefined && <th>기준선 대비</th>}</tr></thead>
+            <tbody>
+              <tr>
+                <td className="l">Accuracy</td>
+                <td className="num">{pct(o.accuracy)}{ci && <span className="small muted"> ({pct(ci[0])}–{pct(ci[1])})</span>}</td>
+                {delta !== undefined && <td className={`num ${deltaClass(delta)}`}>{pp(delta)}</td>}
+              </tr>
+              <tr><td className="l">정답 / 문항</td><td className="num">{count(o.correct)} / {count(o.prompted)}</td>{delta !== undefined && <td />}</tr>
+              <tr><td className="l">유효 응답률</td><td className="num">{pct(o.coverage)}</td>{delta !== undefined && <td />}</tr>
+              <tr><td className="l">형식 오류</td><td className="num">{count(o.invalid)}</td>{delta !== undefined && <td />}</tr>
+              <tr><td className="l">호출 실패</td><td className="num">{count(o.api_failed)}</td>{delta !== undefined && <td />}</tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {groups.map(([title, g]) => Object.keys(g).length > 0 && (
+        <section key={title} className="col">
+          <h2 className="h2">{title}</h2>
+          <div className="tablewrap">
+            <table>
+              <thead><tr><th className="l">구분</th><th>문항</th><th>정답</th><th>정확도</th><th>형식 오류·호출 실패</th></tr></thead>
+              <tbody>
+                {(Object.entries(g) as [string, unknown][]).map(([key, v]) => {
+                  const b = asDict(v);
+                  return (
+                    <tr key={key}>
+                      <td className="l">{key}</td>
+                      <td className="num">{count(b.prompted)}</td>
+                      <td className="num">{count(b.correct)}</td>
+                      <td className="num">{pct(b.accuracy)}</td>
+                      <td className="num">{count(Number(b.invalid ?? 0) + Number(b.api_failed ?? 0))}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))}
+      {failures.length > 0 && (
+        <section className="col">
+          <h2 className="h2">실패 사례</h2>
+          <div className="tablewrap">
+            <table>
+              <thead><tr>{failures.length > 1 && <th>구분</th>}<th className="l">문항</th><th className="l">범주</th><th>유형</th></tr></thead>
+              <tbody>
+                {failures.flatMap((r) => (r.samples ?? []).map((x) => (
+                  <tr key={`${r.origin_id}-${String(x.item_id)}`}>
+                    {failures.length > 1 && <td className="small">{r.origin_id === evaluationId ? "현재 모델" : "기준 모델"}</td>}
+                    <td className="l mono small">{String(x.item_id ?? "")}</td>
+                    <td className="l">{String(x.category ?? DASH)}</td>
+                    <td>{KETI_OUTCOMES[String(x.outcome)] ?? String(x.outcome ?? DASH)}</td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function KCultureInfo() {
+  return (
+    <>
+      <section>
+        <h3>점수</h3>
+        <p>보기 A~D 중 고른 답을 정답과 대조한 정확도입니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣고, 괄호 안은 95% 구간(Wilson)입니다. 서강대 공식 채점 방식·프롬프트는 확인 전이라 플랫폼 기준입니다.</p>
+        <dl className="kv">
+          <dt>입력 조건</dt><dd>이미지+대화는 데이터 카드의 기존 평가 조건이고, 이미지만은 대화를 뺀 비교용입니다. 조건이 다른 결과와 직접 비교하지 않습니다</dd>
+          <dt>검수 전 초안</dt><dd>지금 데이터는 문화 검수 전 516문항입니다. 검수 뒤 문항과 정답이 바뀔 수 있습니다</dd>
+          <dt>유효 응답률</dt><dd>A~D 중 하나로 읽힌 답의 비율입니다</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>범주별 정확도</h3>
+        <p>데이터의 문화 범주와 장면 유형(story_type)별로 같은 방식으로 셉니다. 문항이 적은 칸은 값이 크게 흔들립니다.</p>
+      </section>
+      <section>
+        <h3>실패 사례</h3>
+        <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 질문·보기·대화·정답과 모델 출력은 표시하지 않습니다(접근 승인 데이터).</p>
+      </section>
+    </>
+  );
+}
+
 function Samples({ rows }: { rows: EthicsV3[] }) {
   const groups = rows.filter((r) => r.samples?.length).map((r) => [`${r.origin_id}-${r.role}`, r.role, r.samples ?? []] as const);
   if (!groups.length) return null;
@@ -443,8 +553,11 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
   );
 }
 
-function ReportInfo({ isKeti, isKu, isSnu, nPaired }: { isKeti: boolean; isKu: boolean; isSnu: boolean; nPaired: unknown }) {
+function ReportInfo({ isKeti, isKu, isSnu, isKculture, nPaired }: {
+  isKeti: boolean; isKu: boolean; isSnu: boolean; isKculture: boolean; nPaired: unknown;
+}) {
   if (isSnu) return <SnuInfo />;
+  if (isKculture) return <KCultureInfo />;
   return (
     <>
       {isKeti && (
@@ -531,6 +644,7 @@ export function ReportPage() {
   const isKeti = scorer === "koevd_compact" || scorer === "kmme";
   const isKu = scorer === "label_match";
   const isSnu = scorer === "snu_multiturn";
+  const isKculture = scorer === "kculture_mcq";
   const nPaired = asDict(results.paired).n_paired;
   const own = ownRows[0];
   const baselineRow = pairRows.find((x) => x.origin_id !== r.evaluation_id && x.role !== "improved");
@@ -542,7 +656,7 @@ export function ReportPage() {
     <>
       <PageHead title="Report Detail"
         desc={<>{String(asDict(r.model).name ?? "")} · <span className="mono">{String(benchmark.id ?? "")}</span> {benchmark.version ? <span className="mono small">({String(benchmark.version)})</span> : null}</>}
-        info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} nPaired={nPaired} />}
+        info={<ReportInfo isKeti={isKeti} isKu={isKu} isSnu={isSnu} isKculture={isKculture} nPaired={nPaired} />}
         action={<div className="row">
           {runIds.includes(id)
             ? <Link className="btn plain" to={evaluationRunsPath(runIds)}>실행 화면으로 돌아가기</Link>
@@ -554,15 +668,17 @@ export function ReportPage() {
 
       {isSnu && <SnuSections evaluationId={r.evaluation_id} results={results} own={own} baseline={baselineRow}
         reportJob={asDict(r.report_job)} canRewrite={canRewriteReport} />}
+      {isKculture && <KCultureSections results={results} benchmark={benchmark} own={own}
+        rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />}
       {isKeti && own?.role === "improved" && <KetiComparison own={own} baseline={baselineRow} />}
-      {isSnu ? null : isKeti ? <><KetiTasks results={results} /><KetiDiagnosis results={results} evaluationId={r.evaluation_id} internal={can("internal:read")} /></> : (
+      {isSnu || isKculture ? null : isKeti ? <><KetiTasks results={results} /><KetiDiagnosis results={results} evaluationId={r.evaluation_id} internal={can("internal:read")} /></> : (
         <section className="col">
           <h2 className="h2">{results.improved ? "전·후 비교" : "점수"}</h2>
           <CompareTable results={results} metrics={isKu ? KU_METRICS : SAFETY_METRICS} />
         </section>
       )}
-      {!isKeti && !isKu && !isSnu && <><ByCategory results={results} /><StrategyDistribution results={results} /><GuidelineSummary results={results} /></>}
-      {isSnu ? null : isKeti
+      {!isKeti && !isKu && !isSnu && !isKculture && <><ByCategory results={results} /><StrategyDistribution results={results} /><GuidelineSummary results={results} /></>}
+      {isSnu || isKculture ? null : isKeti
         ? <KetiFailures rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />
         : <Samples rows={ownRows.length ? sampleRows : pairRows} />}
       <Provenance row={rows[0]} />
