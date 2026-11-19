@@ -44,6 +44,8 @@ class BenchmarkInfo(_Open):
     hidden: bool = False
     note: Optional[str] = None
     expected_items: Optional[int] = None
+    conditions: Optional[List[str]] = Field(None, description="입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)")
+    review_status: Optional[str] = Field(None, description="데이터 검수 상태 (서강대: pending이면 검수 전 초안)")
 
 
 class LeaderboardRowEthics(_Open):

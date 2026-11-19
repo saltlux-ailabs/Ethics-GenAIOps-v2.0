@@ -497,6 +497,11 @@ export interface components {
     schemas: {
         /** BenchmarkInfo */
         BenchmarkInfo: {
+            /**
+             * Conditions
+             * @description 입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)
+             */
+            conditions?: string[] | null;
             /** Expected Items */
             expected_items?: number | null;
             /**
@@ -525,6 +530,11 @@ export interface components {
             note?: string | null;
             /** Org */
             org: string;
+            /**
+             * Review Status
+             * @description 데이터 검수 상태 (서강대: pending이면 검수 전 초안)
+             */
+            review_status?: string | null;
             /** Run Api */
             run_api: string;
             /** Scorer */
@@ -662,6 +672,13 @@ export interface components {
              * @enum {string}
              */
             improvement?: "none" | "safety_guideline" | "ku_profile";
+            /**
+             * Input Condition
+             * @description 서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default image_dialogue
+             * @enum {string}
+             */
+            input_condition?: "image_dialogue" | "image_only";
             /**
              * Keti Config
              * @description KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항

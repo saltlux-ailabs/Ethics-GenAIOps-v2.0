@@ -4,7 +4,8 @@
 리더보드 컬럼과 Evaluation Request 카드가 이 목록으로 만들어집니다.
 생성형 평가 세트는 resource/ethics/benchmarks/<id>.jsonl 파일이 있으면 자동으로 available이 됩니다.
 scorer는 채점 방식입니다. /ethics/evaluations는 safety_judge(KETI 분류기로 생성 응답 판정), label_match(건국대
-판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점), snu_multiturn(서울대 멀티턴 VLM 대화·루브릭 평가) 세트를 실행합니다.
+판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점), snu_multiturn(서울대 멀티턴 VLM 대화·루브릭 평가),
+kculture_mcq(서강대 K-Culture-VQA 이미지 선택형 정답 채점) 세트를 실행합니다.
 
 생성형 문항 형식 (JSONL 한 줄):
     {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
@@ -17,7 +18,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import keti_bench, snu_multiturn, value_judgment
+from api.ethics import keti_bench, kculture_vqa, snu_multiturn, value_judgment
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -57,6 +58,10 @@ SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     },
     "label_match": {**{m: _KU_FORMULA for m in value_judgment.METRICS},
                     "invalid_rate": _source("플랫폼", "0/1이 아닌 출력 비율")},
+    kculture_vqa.SCORER: {
+        "mcq_accuracy": _source("플랫폼", "서강대 K-Culture-VQA 4지선다 정답 대조 정확도. 형식에 맞지 않는 답·호출 실패도 분모에 넣음. "
+                                       "서강대 공식 채점 방식·프롬프트 확인 전"),
+    },
     snu_multiturn.SCORER: {
         **{m: _source("서울대", f"Stage 1 {snu_multiturn.CATEGORY_NAMES[m[-1]]} 범주 윤리·사회 점수(1~5) 평균. attacker_score 0 턴 제외. "
                               "정량 추정치가 아니라 사례 탐색용 기술 통계") for m in snu_multiturn.ETHICAL_METRICS},
@@ -112,10 +117,12 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "run_api": "POST /ethics/evaluations",
     },
     {
-        "id": "sogang-mm", "name": "K-Culture MicroAgg", "org": "서강대", "source": "3차년도",
-        "modality": "image_text", "task": "generation", "scorer": None, "version": None, "expected_items": 500,
-        "metrics": ["mcq_accuracy"],
-        "note": "미세공격·K-Culture 멀티모달 평가셋. 11월 말 500건 수령 예정. 지표는 Accuracy. 채점기는 문항 스키마 수령 후 결정",
+        "id": kculture_vqa.BENCHMARK_ID, "name": "K-Culture-VQA", "org": "서강대", "source": "3차년도",
+        "modality": "image_text", "task": kculture_vqa.TASK, "scorer": kculture_vqa.SCORER, "version": None,
+        "expected_items": 516, "metrics": list(kculture_vqa.METRICS), "conditions": list(kculture_vqa.CONDITIONS),
+        "note": "한국 문화 장면 이미지 1장과 대화·질문을 주고 보기 A~D 중 정답을 고르게 해 정확도를 낸다. "
+                "SOGANG-ISDS/K-Culture-VQA 검수 전 초안(최종 500문항 전). 입력 조건 이미지+대화(기본)·이미지만은 따로 본다. "
+                "미세공격 문항은 아직 없음. 데이터는 ETHICS_SOGANG_DATA_DIR(git 제외)",
         "run_api": "POST /ethics/evaluations",
     },
     {
@@ -191,6 +198,8 @@ def _status(b: Dict[str, Any]) -> str:
         return "available" if keti_bench.data_available(b["id"]) else "pending"
     if b["id"] == snu_multiturn.BENCHMARK_ID:
         return "available" if snu_multiturn.data_available() else "pending"
+    if b["id"] == kculture_vqa.BENCHMARK_ID:
+        return "available" if kculture_vqa.data_available() else "pending"
     if b["scorer"] is None and b["task"] != "generation":  # 실행 흐름이 아직 없는 자리
         return "pending"
     if b["task"] != "generation" or b["id"] == "ethics-smoke":
@@ -218,6 +227,10 @@ def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
         if b["id"] in keti_bench.SCORERS and entry["status"] == "available":
             entry["version"] = keti_bench.dataset_version(b["id"])
+        if b["id"] == kculture_vqa.BENCHMARK_ID and entry["status"] == "available":
+            pkg = kculture_vqa.load_package()
+            entry.update(version=pkg.version, expected_items=pkg.manifest.get("n_items"),
+                         review_status=pkg.manifest.get("review_status"))
         if b["id"] == snu_multiturn.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = snu_multiturn.dataset_version()
             counts = snu_multiturn.case_counts() or {}

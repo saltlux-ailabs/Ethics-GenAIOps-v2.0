@@ -4,6 +4,21 @@
       "BenchmarkInfo": {
         "additionalProperties": true,
         "properties": {
+          "conditions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)",
+            "title": "Conditions"
+          },
           "expected_items": {
             "anyOf": [
               {
@@ -71,6 +86,18 @@
           "org": {
             "title": "Org",
             "type": "string"
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "데이터 검수 상태 (서강대: pending이면 검수 전 초안)",
+            "title": "Review Status"
           },
           "run_api": {
             "title": "Run Api",
@@ -372,6 +399,16 @@
               "ku_profile"
             ],
             "title": "Improvement",
+            "type": "string"
+          },
+          "input_condition": {
+            "default": "image_dialogue",
+            "description": "서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "image_dialogue",
+              "image_only"
+            ],
+            "title": "Input Condition",
             "type": "string"
           },
           "keti_config": {

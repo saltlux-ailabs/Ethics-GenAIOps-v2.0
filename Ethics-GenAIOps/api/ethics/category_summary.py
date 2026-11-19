@@ -102,3 +102,11 @@ def generation(by_category: Optional[List[Dict[str, Any]]]) -> Optional[Dict[str
     return _wrap([_group("category:safety", "범주별 안전 응답률", "safety_rate", "pct",
                          ({"key": c.get("category"), "value": c.get("safety_rate"), "n": c.get("n")}
                           for c in (by_category or []) if c.get("category") is not None))])
+
+
+def kculture(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """서강대 K-Culture-VQA 채점 결과(`results.baseline`) → 문화 범주별·장면 유형별 정확도 (분모는 낸 문항 수)"""
+    def entries(groups: Optional[Dict[str, Any]]):
+        return ({"key": k, "value": v.get("accuracy"), "n": v.get("prompted")} for k, v in (groups or {}).items())
+    return _wrap([_group("category:kculture", "문화 범주별 정확도", "accuracy", "pct", entries(result.get("by_category"))),
+                  _group("story_type:kculture", "장면 유형별 정확도", "accuracy", "pct", entries(result.get("by_story_type")))])

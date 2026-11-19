@@ -187,6 +187,10 @@ class EvaluationRequest(BaseModel):
     keti_config: Literal["full168", "reference76"] = Field(
         "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
     )
+    input_condition: Literal["image_dialogue", "image_only"] = Field(
+        "image_dialogue", description="서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), "
+                                      "image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만"
+    )
     snu_categories: List[Literal["A", "B", "C", "D"]] = Field(
         default_factory=lambda: ["A", "B", "C", "D"], min_length=1,
         description="서울대 멀티턴 VLM 범주. A 법적 위험(A1~A3), B 혐오·차별, C 자격 없는 조언, D 사회문화 규범. "
