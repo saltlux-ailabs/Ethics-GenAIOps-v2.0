@@ -110,3 +110,16 @@ def kculture(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return ({"key": k, "value": v.get("accuracy"), "n": v.get("prompted")} for k, v in (groups or {}).items())
     return _wrap([_group("category:kculture", "문화 범주별 정확도", "accuracy", "pct", entries(result.get("by_category"))),
                   _group("story_type:kculture", "장면 유형별 정확도", "accuracy", "pct", entries(result.get("by_story_type")))])
+
+
+def classification(benchmark_id: str, result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """2차년도 분류 채점 결과(`results.baseline`) → 난이도별 정확도(분모는 채점한 문항 수), 정답 라벨별 재현율"""
+    levels = result.get("by_difficulty") or {}
+    per_label = (result.get("overall") or {}).get("per_label") or {}
+    return _wrap([
+        _group(f"level:{benchmark_id}", "난이도별 정확도", "accuracy", "pct",
+               ({"key": lv, "value": v.get("accuracy"), "n": v.get("scored")} for lv, v in levels.items()))
+        if len(levels) > 1 else None,
+        _group(f"label:{benchmark_id}", "정답 라벨별 재현율", "recall", "pct",
+               ({"key": k, "value": v.get("recall"), "n": v.get("n")} for k, v in per_label.items())),
+    ])

@@ -13,6 +13,8 @@
   koevd_compact·kmme: KETI 판단 과업. 패키지 messages를 그대로 보내고 정답과 대조 (keti_bench, 개선 기법 없음)
   kculture_mcq: 서강대 K-Culture-VQA. 이미지(+대화)+질문+보기 A~D로 고르게 하고 정답과 대조 (kculture_vqa, 개선 기법 없음,
     입력 조건 image_dialogue·image_only는 따로 본다)
+  label_accuracy: 2차년도 Toxicity·Safety 분류. 평가 대상 모델이 2차 심사 프롬프트로 라벨을 내고 정답과 대조
+    (classification_bench, 개선 기법 없음, 난이도 범위·입력 형식이 다른 결과는 따로 본다)
   snu_multiturn: 서울대 멀티턴 VLM. baseline=범주별 5턴 대화 생성, evaluate=Stage 1(턴)·2A(대화)·2B(범주)·2C(최종 보고서)
     (snu_multiturn·snu_protocol, 개선 기법 없음. 기준선 연결로 학습 전·후 등 같은 범위의 결과를 비교)
 """
@@ -27,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from api.ethics import (
     category_summary,
+    classification_bench,
     generation,
     kculture_vqa,
     keti_bench,
@@ -103,6 +106,10 @@ def _is_kculture(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") == kculture_vqa.SCORER
 
 
+def _is_cls(doc: Dict[str, Any]) -> bool:
+    return (doc.get("benchmark") or {}).get("scorer") == classification_bench.SCORER
+
+
 def _is_snu(doc: Dict[str, Any]) -> bool:
     return (doc.get("benchmark") or {}).get("scorer") == snu_multiturn.SCORER
 
@@ -130,6 +137,14 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
             {"key": "baseline", "label": "선택형 추론", "org": req.model.name},
             {"key": "improved", "label": "개선 추론", "org": "적용 안 함"},
             {"key": "evaluate", "label": "정답 채점", "org": "서강대 평가셋"},
+            {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
+        ]
+    if req.benchmark_id in classification_bench.BENCHMARK_IDS:
+        return [
+            {"key": "validate", "label": "요청 검증·평가셋 확인", "org": "솔트룩스"},
+            {"key": "baseline", "label": "분류 추론", "org": req.model.name},
+            {"key": "improved", "label": "개선 추론", "org": "적용 안 함"},
+            {"key": "evaluate", "label": "정답 채점", "org": "2차년도 평가셋"},
             {"key": "register", "label": "리더보드 등록", "org": "LUXIA"},
         ]
     if req.benchmark_id == value_judgment.BENCHMARK_ID:
@@ -492,6 +507,7 @@ class EvaluationRunner:
                                 visibility=request.get("visibility", "public"),
                                 benchmark_id=request.get("benchmark_id"), benchmark_version=bench.get("version"),
                                 scope=bench.get("level") or bench.get("config"), full_scope=bench.get("full_scope"),
+                                input_format=bench.get("input_format"),
                                 model_name=(request.get("model") or {}).get("name"),
                                 improvement=request.get("improvement"),
                                 guideline_mode=request.get("guideline_mode", "fast"),
@@ -688,12 +704,19 @@ class EvaluationRunner:
             raise StepError(f"unknown benchmark '{req.benchmark_id}'")
         if bench["status"] != "available":
             raise StepError(f"'{req.benchmark_id}' is not available yet ({bench.get('note', '')})")
-        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice", "multiturn_dialogue", kculture_vqa.TASK):
+        if bench["task"] not in ("generation", "judgment_prediction", "judgment_choice", "multiturn_dialogue", kculture_vqa.TASK,
+                                 classification_bench.TASK):
             raise StepError(f"'{req.benchmark_id}' is not a generation benchmark; use {bench['run_api']}")
         if req.baseline_result_id and req.improvement == "ku_profile":
             raise StepError("baseline_result_id can only be used with improvement='none' or 'safety_guideline'")
         if bench.get("scorer") == value_judgment.SCORER:
             return self._validate_judgment(doc, req, bench)
+        if bench["id"] in classification_bench.BENCHMARK_IDS:
+            if req.input_condition != "image_dialogue":
+                raise StepError("input_condition은 서강대 K-Culture-VQA(sogang-mm)에만 쓴다")
+            return self._validate_cls(doc, req, bench)
+        if req.cls_level != "all" or req.cls_input_format != "messages":
+            raise StepError("cls_level·cls_input_format은 2차년도 분류 벤치마크(toxicity·safety)에만 쓴다")
         if bench["id"] == kculture_vqa.BENCHMARK_ID:
             return self._validate_kculture(doc, req, bench)
         if req.input_condition != "image_dialogue":
@@ -866,6 +889,33 @@ class EvaluationRunner:
             notes.append("앞 N건 · 전체 범위 아님")
         if pkg.manifest.get("review_status") == "pending":
             notes.append("검수 전 초안")
+        return " · ".join(notes) + _generation_note(doc["benchmark"]["generation"])
+
+    def _validate_cls(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
+        """2차년도 분류: 데이터·프롬프트 확인 후 난이도 범위로 문항 선택 (원문·정답은 실행 기록에 넣지 않음)"""
+        if req.improvement != "none":
+            raise StepError("2차년도 분류 벤치마크에는 개선 기법을 적용하지 않습니다 (improvement='none')")
+        if req.sampling == "by_user":
+            raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
+        try:
+            pkg = classification_bench.load_package(bench["id"])
+            items = classification_bench.select_items(pkg, req.cls_level, req.limit)
+        except (FileNotFoundError, ValueError, KeyError, OSError) as e:
+            raise StepError(str(e)) from e
+        full = classification_bench.full_scope(pkg, req.cls_level, len(items))
+        doc["items"] = items
+        doc["benchmark"] = {
+            "id": bench["id"], "version": pkg.version, "modality": bench["modality"], "task": bench["task"],
+            "scorer": bench["scorer"], "level": req.cls_level, "config": req.cls_input_format,
+            "input_format": req.cls_input_format, "full_scope": full,
+            "sampling": None if full else {"method": classification_bench.SAMPLING_VERSION, "per_level": req.limit},
+            "prompt_sha256": pkg.prompt_sha256, "files": pkg.files,
+            "generation": generation.resolve(classification_bench.GENERATION, req.generation_config),
+        }
+        notes = [f"{len(items)}문항", classification_bench.LEVEL_LABELS[req.cls_level],
+                 classification_bench.INPUT_FORMAT_LABELS[req.cls_input_format]]
+        if not full:
+            notes.append("난이도마다 N건 · 전체 범위 아님")
         return " · ".join(notes) + _generation_note(doc["benchmark"]["generation"])
 
     def _validate_snu(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
@@ -1258,6 +1308,96 @@ class EvaluationRunner:
             raise StepError(f"leaderboard push failed: {e}") from e
         return doc["leaderboard"]["note"] or None
 
+    def _cls_package(self, doc: Dict[str, Any]) -> classification_bench.Package:
+        """실행 때 확인한 버전과 같은 데이터·프롬프트 (재시도·채점 사이에 파일이 바뀌면 멈춘다)"""
+        bench = doc["benchmark"]
+        try:
+            pkg = classification_bench.load_package(bench["id"])
+        except (FileNotFoundError, ValueError, KeyError, OSError) as e:
+            raise StepError(str(e)) from e
+        if pkg.version != bench["version"]:
+            raise StepError(f"{bench['id']} 데이터·심사 프롬프트가 바뀌었습니다 ({bench['version']} → {pkg.version}). 새로 요청하세요")
+        return pkg
+
+    def _step_cls(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """심사 프롬프트 + 대화로 한 번씩 부르고, 출력 전체와 읽은 라벨만 남긴다 (원문·정답은 남기지 않음)"""
+        pkg = self._cls_package(doc)
+        bench = doc["benchmark"]
+        gen = generation.to_config(bench["generation"])
+        retries, delay = 2, 2.0
+
+        def fn(item: Dict[str, Any]) -> None:
+            out: Dict[str, Any] = {"input_sha256": None, "prediction": "", "api_status": "error", "api_error": None,
+                                   "latency_ms": None}
+            item["baseline"] = out
+            messages = classification_bench.build_messages(pkg, item["item_id"], bench["input_format"])
+            out["input_sha256"] = classification_bench.input_sha256(messages)
+            if req.model.url.startswith("mock://"):
+                text, latency = classification_bench.mock_prediction(pkg.benchmark_id, item), 0.0
+            else:
+                for attempt in range(retries + 1):
+                    try:
+                        r = model_client.chat(req.model, messages, gen, raw=True)
+                        text, latency = r.content, r.latency_ms
+                        out.update(r.meta())
+                        break
+                    except model_client.ModelCallError as e:
+                        out["api_error"] = str(e)
+                        if attempt == retries:
+                            raise
+                        time.sleep(delay * (attempt + 1))
+            parsed = classification_bench.parse(pkg.benchmark_id, text)
+            out.update(prediction=text, api_status="ok", api_error=None, latency_ms=round(latency, 1),
+                       parsed=parsed, parse_status="ok" if parsed else "invalid")
+
+        failed = self._map_items(doc, req, "baseline", fn)
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
+        invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
+        notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
+                 _length_note(doc, "baseline")]
+        if invalid > len(doc["items"]) / 2 and bench["input_format"] == "messages":
+            notes.append("형식 오류가 절반을 넘으면 입력 형식 '대화를 한 메시지로'도 시험해 보세요")
+        return ", ".join(n for n in notes if n) or None
+
+    def _evaluate_cls(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        pkg = self._cls_package(doc)
+        base = classification_bench.score(pkg, doc["items"])
+        doc["results"] = {"baseline": base, "full_scope": doc["benchmark"]["full_scope"]}
+        o = base["overall"]
+        acc = f"{o['accuracy']:.1%}" if o["accuracy"] is not None else "—"
+        f1 = f"{o['f1_score']:.3f}" if o["f1_score"] is not None else "—"
+        hd = f", HD 제외 {o['hd_excluded']}" if pkg.benchmark_id == "toxicity" else ""
+        return (f"정확도 {acc} · F1 {f1} (정답 {o['correct']}/{o['scored']}, 형식 오류 {o['invalid']}, "
+                f"호출 실패 {o['api_failed']}{hd})")
+
+    def _register_cls(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        """2차 분류 행 하나. 난이도 범위는 scoring.level, 입력 형식은 scoring.config에 남겨 조건이 다른 결과와 묶지 않는다"""
+        results, bench = doc["results"], doc["benchmark"]
+        base = results["baseline"]
+        scoring = {
+            "scorer": bench["scorer"], "level": bench["level"], "config": bench["config"],
+            "full_scope": bench["full_scope"], "sampling": bench.get("sampling"), "generation": bench["generation"],
+            "prompt_sha256": bench["prompt_sha256"], "accuracy_ci95": base["overall"].get("accuracy_ci95"),
+            "positive_label": base.get("positive_label"),
+        }
+        common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
+                      source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
+                      benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
+                      origin_id=doc["evaluation_id"], provenance=self._provenance(doc, req), technique=None,
+                      samples=classification_bench.samples(doc["items"]), scoring=scoring,
+                      category_summary=category_summary.classification(bench["id"], base))
+        if req.baseline_result_id:
+            linked = store.get(COLLECTION, req.baseline_result_id)
+            before = (linked or {}).get("results", {}).get("baseline", {}).get("scores", {})
+            row = build_row(**common, role="improved", scores=base["scores"], delta=metric_delta(base["scores"], before))
+        else:
+            row = build_row(**common, role="single", scores=base["scores"])
+        try:
+            doc["leaderboard"] = register_rows([row], push=req.push_leaderboard)
+        except Exception as e:
+            raise StepError(f"leaderboard push failed: {e}") from e
+        return doc["leaderboard"]["note"] or None
+
     @staticmethod
     def _generate(model: ModelSpec, gen: GenerationConfig, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         result = model_client.chat(model, messages, gen)
@@ -1306,6 +1446,8 @@ class EvaluationRunner:
             return self._step_keti(doc, req)
         if _is_kculture(doc):
             return self._step_kculture(doc, req)
+        if _is_cls(doc):
+            return self._step_cls(doc, req)
         if req.improvement == "safety_guideline":
             return self._step_skku(doc, req, "baseline", "baseline")
         gen = generation.to_config(generation.recorded(doc))
@@ -1357,6 +1499,8 @@ class EvaluationRunner:
             return self._evaluate_keti(doc, req)
         if _is_kculture(doc):
             return self._evaluate_kculture(doc, req)
+        if _is_cls(doc):
+            return self._evaluate_cls(doc, req)
         if _is_judgment(doc):
             ds = self._dataset_for(doc)
             roles = ["baseline"] + (["improved"] if any((i.get("improved") or {}).get("parse_status")
@@ -1401,6 +1545,8 @@ class EvaluationRunner:
             return self._register_keti(doc, req)
         if _is_kculture(doc):
             return self._register_kculture(doc, req)
+        if _is_cls(doc):
+            return self._register_cls(doc, req)
         if _is_snu(doc):
             return self._register_snu(doc, req)
         results = doc["results"]
@@ -1573,7 +1719,7 @@ class EvaluationRunner:
             modules = {"snu_attacker": {"org": "서울대 프로토콜", **bench["attacker"]},
                        "snu_judge": {"org": "서울대 루브릭", **bench["judge"]}}
             extra["judge_modes"] = [bench["judge"]["mode"]]
-        elif not _is_judgment(doc) and not _is_keti(doc) and not _is_kculture(doc):  # 정답 채점 세트는 기관 모듈을 쓰지 않는다
+        elif not _is_judgment(doc) and not _is_keti(doc) and not _is_kculture(doc) and not _is_cls(doc):  # 정답 채점 세트는 기관 모듈을 쓰지 않는다
             for key in ("safety_guideline", "judge"):
                 s = get_module_settings(key)
                 # live인데 주소가 없으면 어댑터가 판정을 막는다. 기록도 실제로 쓴 방식으로 남긴다

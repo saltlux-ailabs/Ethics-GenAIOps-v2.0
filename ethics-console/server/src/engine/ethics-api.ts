@@ -511,8 +511,25 @@ export interface components {
             hidden?: boolean;
             /** Id */
             id: string;
+            /**
+             * Input Formats
+             * @description 입력 형식 (2차 분류: messages | transcript)
+             */
+            input_formats?: string[] | null;
             /** Input Modalities */
             input_modalities: string[];
+            /**
+             * Level Counts
+             * @description 난이도별 문항 수 (2차 분류)
+             */
+            level_counts?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Levels
+             * @description 고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)
+             */
+            levels?: string[] | null;
             /** Metric Sources */
             metric_sources: {
                 [key: string]: components["schemas"]["MetricSource"];
@@ -655,6 +672,20 @@ export interface components {
              * @description GET /ethics/benchmarks 의 생성형·판단 예측 벤치마크 ID
              */
             benchmark_id: string;
+            /**
+             * Cls Input Format
+             * @description 2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default messages
+             * @enum {string}
+             */
+            cls_input_format?: "messages" | "transcript";
+            /**
+             * Cls Level
+             * @description 2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default all
+             * @enum {string}
+             */
+            cls_level?: "all" | "easy" | "medium" | "hard";
             /** Email */
             email?: string | null;
             generation_config?: components["schemas"]["GenerationConfig"];
@@ -783,6 +814,11 @@ export interface components {
             guideline_mode?: string | null;
             /** Improvement */
             improvement?: string | null;
+            /**
+             * Input Format
+             * @description 2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다
+             */
+            input_format?: string | null;
             /**
              * Interrupted At
              * @description 엔진 재시작으로 멈춘 시각 (재실행 대상)

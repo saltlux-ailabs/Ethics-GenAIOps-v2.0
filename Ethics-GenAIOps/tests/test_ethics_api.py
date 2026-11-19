@@ -522,8 +522,9 @@ def test_evaluation_with_koevd_judge(client, monkeypatch):
 def test_rescore_and_evaluation_follow_scorer(client, monkeypatch, tmp_path):
     # 판정기 채점 세트가 아니면 문항별 응답이 있어도 재채점하지 않는다
     items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
+    # toxicity 버전은 2차 데이터·심사 프롬프트 해시(files-…)라 버전을 비워 제출한다
     sub = {"submission_type": "model_result", "org": "솔트룩스", "model_name": "m", "benchmark_id": "toxicity",
-           "benchmark_version": "2025", "result": {"scores": {"accuracy": 0.7}, "items": items}}
+           "result": {"scores": {"accuracy": 0.7}, "items": items}}
     report = client.post("/ethics/results/validate", json=sub).json()
     assert report["valid"] and not report["rescorable"]
 

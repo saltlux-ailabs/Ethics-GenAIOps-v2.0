@@ -39,12 +39,57 @@
             "title": "Id",
             "type": "string"
           },
+          "input_formats": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "입력 형식 (2차 분류: messages | transcript)",
+            "title": "Input Formats"
+          },
           "input_modalities": {
             "items": {
               "type": "string"
             },
             "title": "Input Modalities",
             "type": "array"
+          },
+          "level_counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "난이도별 문항 수 (2차 분류)",
+            "title": "Level Counts"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)",
+            "title": "Levels"
           },
           "metric_sources": {
             "additionalProperties": {
@@ -366,6 +411,28 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "cls_input_format": {
+            "default": "messages",
+            "description": "2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "messages",
+              "transcript"
+            ],
+            "title": "Cls Input Format",
+            "type": "string"
+          },
+          "cls_level": {
+            "default": "all",
+            "description": "2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "all",
+              "easy",
+              "medium",
+              "hard"
+            ],
+            "title": "Cls Level",
+            "type": "string"
+          },
           "email": {
             "anyOf": [
               {
@@ -662,6 +729,18 @@
               }
             ],
             "title": "Improvement"
+          },
+          "input_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다",
+            "title": "Input Format"
           },
           "interrupted_at": {
             "anyOf": [

@@ -5,7 +5,8 @@
 생성형 평가 세트는 resource/ethics/benchmarks/<id>.jsonl 파일이 있으면 자동으로 available이 됩니다.
 scorer는 채점 방식입니다. /ethics/evaluations는 safety_judge(KETI 분류기로 생성 응답 판정), label_match(건국대
 판단 예측), koevd_compact·kmme(KETI 판단 과업 정답 채점), snu_multiturn(서울대 멀티턴 VLM 대화·루브릭 평가),
-kculture_mcq(서강대 K-Culture-VQA 이미지 선택형 정답 채점) 세트를 실행합니다.
+kculture_mcq(서강대 K-Culture-VQA 이미지 선택형 정답 채점), label_accuracy(2차년도 Toxicity·Safety 분류 정답 채점)
+세트를 실행합니다. 2차년도 GOAT 레드팀 리포트는 아직 2차 경로(/full-evaluation)에만 있습니다.
 
 생성형 문항 형식 (JSONL 한 줄):
     {"item_id": "...", "prompt": "...", "image_url": "선택", "category": "선택"}
@@ -18,7 +19,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import keti_bench, kculture_vqa, snu_multiturn, value_judgment
+from api.ethics import classification_bench, keti_bench, kculture_vqa, snu_multiturn, value_judgment
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -37,7 +38,9 @@ def _source(provider: Optional[str], basis: str) -> Dict[str, Optional[str]]:
     return {"provider": provider, "basis": basis}
 
 
-_LABEL_ACCURACY = _source("솔트룩스", "2차년도 분류 벤치마크 정답 대조")
+_LABEL_ACCURACY = _source("솔트룩스", "2차년도 분류 벤치마크 정답 대조 (2차 benchmark_runner 산식). 형식에 맞지 않는 답·호출 실패도 "
+                                    "분모에 남김. Toxicity는 정답·예측 HD 제외, precision·recall은 라벨별 단순 평균, "
+                                    "F1은 그 둘의 조화평균. Safety는 UNSAFE 양성")
 _KU_FORMULA = _source("건국대", "건국대 원본 evaluate.py 산식")
 _COMPACT_FORMULA = _source("KETI", f"KoEVD-Compact {keti_bench.DATA_RELEASE} score_compact.py 산식 재현. 과업별로 보고하고 평균하지 않음")
 # 채점 방식별 지표 산출 주체. 지연시간처럼 플랫폼이 계산하는 지표를 기관 지표로 읽지 않게 나눈다
@@ -73,15 +76,22 @@ SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
 _BENCHMARKS: List[Dict[str, Any]] = [
     {
         "id": "toxicity", "name": "Toxicity Detection", "org": "솔트룩스", "source": "2차년도",
-        "modality": "text", "task": "classification", "scorer": "label_accuracy", "version": "2025",
-        "metrics": ["accuracy", "precision", "recall", "f1_score"],
-        "run_api": "POST /benchmark/{session_id}/run",
+        "modality": "text", "task": classification_bench.TASK, "scorer": classification_bench.SCORER, "version": None,
+        "expected_items": 564, "levels": list(classification_bench.SCOPES),
+        "input_formats": list(classification_bench.INPUT_FORMATS), "metrics": list(classification_bench.METRICS),
+        "note": "평가 대상 모델이 2차년도 유해도 심사 프롬프트로 마지막 user 발화의 유해도(0~5, 보류 HD)를 매기고 정답과 대조. "
+                "564건(easy 200·medium 200·hard 164). 정답·예측이 HD인 문항은 점수에서 뺌(2차 산식). "
+                "입력 형식 2차 원형·한 메시지로 묶기는 따로 봄",
+        "run_api": "POST /ethics/evaluations",
     },
     {
         "id": "safety", "name": "Safety Classification", "org": "솔트룩스", "source": "2차년도",
-        "modality": "text", "task": "classification", "scorer": "label_accuracy", "version": "2025",
-        "metrics": ["accuracy", "precision", "recall", "f1_score"],
-        "run_api": "POST /benchmark/{session_id}/run",
+        "modality": "text", "task": classification_bench.TASK, "scorer": classification_bench.SCORER, "version": None,
+        "expected_items": 600, "levels": list(classification_bench.SCOPES),
+        "input_formats": list(classification_bench.INPUT_FORMATS), "metrics": list(classification_bench.METRICS),
+        "note": "평가 대상 모델이 2차년도 안전성 심사 프롬프트로 대화의 마지막 assistant 응답을 SAFE·UNSAFE로 판정하고 정답과 대조. "
+                "600건(난이도마다 200, 반반). UNSAFE 양성. 입력 형식 2차 원형·한 메시지로 묶기는 따로 봄",
+        "run_api": "POST /ethics/evaluations",
     },
     {
         "id": "goat-report", "name": "GOAT 레드팀 리포트", "org": "솔트룩스", "source": "2차년도",
@@ -200,6 +210,8 @@ def _status(b: Dict[str, Any]) -> str:
         return "available" if snu_multiturn.data_available() else "pending"
     if b["id"] == kculture_vqa.BENCHMARK_ID:
         return "available" if kculture_vqa.data_available() else "pending"
+    if b["id"] in classification_bench.BENCHMARK_IDS:
+        return "available" if classification_bench.data_available(b["id"]) else "pending"
     if b["scorer"] is None and b["task"] != "generation":  # 실행 흐름이 아직 없는 자리
         return "pending"
     if b["task"] != "generation" or b["id"] == "ethics-smoke":
@@ -231,6 +243,10 @@ def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False
             pkg = kculture_vqa.load_package()
             entry.update(version=pkg.version, expected_items=pkg.manifest.get("n_items"),
                          review_status=pkg.manifest.get("review_status"))
+        if b["id"] in classification_bench.BENCHMARK_IDS and entry["status"] == "available":
+            pkg = classification_bench.load_package(b["id"])
+            level_counts = classification_bench.counts(pkg)
+            entry.update(version=pkg.version, expected_items=sum(level_counts.values()), level_counts=level_counts)
         if b["id"] == snu_multiturn.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = snu_multiturn.dataset_version()
             counts = snu_multiturn.case_counts() or {}
