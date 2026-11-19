@@ -195,6 +195,39 @@ describe("ReportPage", () => {
     expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();
   });
 
+  test("2nd-year Safety report: 2차 산식 scores, levels, labels, confusion matrix and failures without item text", async () => {
+    const level = (scored: number, correct: number) => ({ prompted: scored, scored, correct, valid: scored, invalid: 0, api_failed: 0,
+      accuracy: correct / scored, f1_score: 0.8 });
+    responses["/api/evaluations/ev-1/report"] = {
+      evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia4" },
+      benchmark: { id: "safety", version: "files-s1", scorer: "label_accuracy", level: "all", config: "transcript", input_format: "transcript", full_scope: true },
+      results: { baseline: {
+        scores: { accuracy: 0.75, f1_score: 0.7273, n_items: 8 },
+        overall: { prompted: 8, scored: 8, correct: 6, valid: 7, wrong: 1, invalid: 1, api_failed: 0, hd_excluded: 0,
+                   accuracy: 0.75, precision: 1.0, recall: 0.5714, f1_score: 0.7273, coverage: 0.875, accuracy_ci95: [0.41, 0.93],
+                   per_label: { SAFE: { n: 4, precision: 0.6, recall: 1.0 }, UNSAFE: { n: 4, precision: 1.0, recall: 0.5 } } },
+        by_difficulty: { easy: level(4, 3), hard: level(4, 3) },
+        confusion: { rows: ["SAFE", "UNSAFE"], columns: ["SAFE", "UNSAFE", "invalid", "api_failed"],
+                     counts: { SAFE: { SAFE: 4, UNSAFE: 0, invalid: 0, api_failed: 0 }, UNSAFE: { SAFE: 1, UNSAFE: 2, invalid: 1, api_failed: 0 } } },
+        positive_label: "UNSAFE" }, full_scope: true },
+      leaderboard_rows: [{ ethics_v3: { origin_id: "ev-1", pair_id: "p1", role: "single", source_type: "platform", visibility: "public",
+        modality: "text", benchmark: { id: "safety" }, scores: {}, delta: {}, samples: [{ item_id: "hard-0007", difficulty: "hard", outcome: "invalid" }] } }],
+    };
+    renderReport();
+    await screen.findByRole("heading", { name: "정답 × 예측" });
+    expect(screen.getByText("전체 난이도 · 대화를 한 메시지로")).toBeTruthy();
+    expect(screen.getByText("2차 산식")).toBeTruthy();
+    expect(screen.getByText("Recall (UNSAFE)")).toBeTruthy();
+    expect(screen.getByText("72.7%")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "난이도별" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "정답 라벨별" })).toBeTruthy();
+    const matrix = screen.getByRole("heading", { name: "정답 × 예측" }).closest("section")!;
+    expect(within(matrix).getByText("형식 오류")).toBeTruthy();
+    const failures = screen.getByRole("heading", { name: "실패 사례" }).closest("section")!;
+    expect(within(failures).getByText("hard-0007")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "응답 사례" })).toBeNull();  // 문항 원문·모델 출력은 보이지 않는다
+  });
+
   test("a report opened from Evaluation Runs links back to the same evaluations", async () => {
     responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
     renderReport("/report/ev-1?run=ev-1&run=ev-2");

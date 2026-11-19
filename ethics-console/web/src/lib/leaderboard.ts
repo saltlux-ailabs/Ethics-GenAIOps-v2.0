@@ -40,6 +40,8 @@ export function conditionKey(row: Row): ConditionKey {
   const s = v3.scoring ?? {};
   const p = v3.provenance ?? {};
   const scope = s.level ?? s.config ?? s.scope;
+  // 2차 분류는 범위(level)와 입력 형식(config)을 함께 가진다. 형식이 다른 결과를 한 구역에 두지 않는다
+  const format = s.level != null && s.config != null ? scopeLabel(s.config) : null;
   const partial = isPartial(row) ? `부분${s.limit != null ? ` ${fmt(s.limit)}문항` : ""}${s.sampling != null ? ` ${fmt(s.sampling)}` : ""}` : null;
   const gen = (p.generation_config ?? null) as Record<string, unknown> | null;
   const genParts = gen ? ["temperature", "max_tokens", "top_p", "top_k", "seed"].filter((k) => gen[k] != null)
@@ -62,10 +64,10 @@ export function conditionKey(row: Row): ConditionKey {
   // 범위 표기가 없는 세트(생성형 등)도 문항 수가 다르면 같은 조건이 아니다
   const nItems = typeof v3.scores?.n_items === "number" ? `${v3.scores.n_items}문항` : null;
   const unknown = genParts.length === 0;
-  const parts = [scope != null && fmt(scope), partial, nItems, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
+  const parts = [scope != null && fmt(scope), format, partial, nItems, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
   const set = [v3.benchmark.id, v3.benchmark.version ?? ""].join("@");
   return {
-    key: unknown ? `${set}|미확인|${[scope, partial, nItems, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
+    key: unknown ? `${set}|미확인|${[scope, format, partial, nItems, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
     label: unknown ? ["조건 미확인", ...parts].join(" · ") : parts.join(" · "),
     unknown,
   };
@@ -79,8 +81,11 @@ export const SOGANG_ID = "sogang-mm";
 export const KETI_KMME = "keti-kmme";
 export const KU_ID = "ku-value-judgment";
 export const SNU_ID = "snu-multiturn-vlm";
+/** 2차년도 분류 벤치마크 (엔진 classification_bench.BENCHMARK_IDS) */
+export const CLS_IDS: readonly string[] = ["toxicity", "safety"];
+export const isClsId = (id: string | null | undefined) => id != null && CLS_IDS.includes(id);
 
-export type Section = "text" | "vlm" | "keti_compact" | "keti_kmme" | "ku" | "snu";
+export type Section = "text" | "vlm" | "keti_compact" | "keti_kmme" | "ku" | "snu" | "cls";
 
 export interface Row {
   id: string;
@@ -118,6 +123,7 @@ export function sectionOf(row: Row, benchmarks: Map<string, Benchmark>): Section
   if (id === KETI_KMME) return "keti_kmme";
   if (id === KU_ID) return "ku";
   if (id === SNU_ID) return "snu";
+  if (isClsId(id)) return "cls";
   if (id === SOGANG_ID) return "vlm";  // 선택형(image_choice)이라 아래 task 검사에 걸리지 않게 먼저 둔다
   const task = benchmarks.get(id)?.task;
   if (task && task !== "generation") return null;
@@ -153,13 +159,22 @@ export function isChild(row: Row, list: Row[]): boolean {
   return row.v3.role === "improved" && list.some((p) => p !== row && p.v3.pair_id === row.v3.pair_id && p.v3.role !== "improved");
 }
 
-/** KETI 범위(KoEVD level·KMME config) */
 /** 서강대 K-Culture-VQA 입력 조건 (엔진 kculture_vqa.CONDITIONS) */
 export const KCULTURE_CONDITIONS: Record<string, string> = { image_dialogue: "이미지+대화", image_only: "이미지만" };
+/** 2차 분류 입력 형식 (엔진 classification_bench.INPUT_FORMAT_LABELS) */
+export const CLS_INPUT_FORMATS: Record<string, string> = { messages: "2차 원형(개별 메시지)", transcript: "대화를 한 메시지로" };
 
-/** 실행 범위·조건 표기. 서강대 입력 조건은 한국어 이름으로 */
+/** 실행 범위·조건 표기. 서강대 입력 조건·2차 분류 입력 형식은 한국어 이름으로 */
 export function scopeLabel(scope: unknown): string {
-  return scope == null || scope === "" ? "—" : KCULTURE_CONDITIONS[String(scope)] ?? String(scope);
+  if (scope == null || scope === "") return "—";
+  const key = String(scope);
+  return KCULTURE_CONDITIONS[key] ?? CLS_INPUT_FORMATS[key] ?? key;
+}
+
+/** 2차 분류: 난이도 범위 · 입력 형식 */
+export function clsScope(row: Row): string {
+  const s = row.v3.scoring ?? {};
+  return [s.level != null && (s.level === "all" ? "전체 난이도" : String(s.level)), s.config != null && scopeLabel(s.config)].filter(Boolean).join(" · ") || "—";
 }
 
 export function ketiScope(row: Row): string {
@@ -215,7 +230,7 @@ export function checkRows(sections: Record<Section, Row[]>): Row[] {
 }
 
 export function groupBySection(rows: Row[], benchmarks: Map<string, Benchmark>): Record<Section, Row[]> {
-  const out: Record<Section, Row[]> = { text: [], vlm: [], keti_compact: [], keti_kmme: [], ku: [], snu: [] };
+  const out: Record<Section, Row[]> = { text: [], vlm: [], keti_compact: [], keti_kmme: [], ku: [], snu: [], cls: [] };
   for (const row of rows) {
     const section = sectionOf(row, benchmarks);
     if (section) out[section].push(row);

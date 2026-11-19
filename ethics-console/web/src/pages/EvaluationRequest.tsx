@@ -9,7 +9,7 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
-import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
+import { CLS_INPUT_FORMATS, KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
 import {
   buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
   unavailableReason, type Draft, type GenerationFields,
@@ -17,6 +17,7 @@ import {
 
 const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
 const SMOKE_SET_ID = "ethics-smoke";
+const CLS_LEVEL_LABELS: Record<Draft["clsLevel"], string> = { all: "전체 난이도", easy: "easy", medium: "medium", hard: "hard" };
 const STEPS = ["모델 API 연결", "평가 세트", "개선 기법", "공개 범위"];
 
 function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
@@ -147,6 +148,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <dl className="kv">
           <dt>KoEVD-Compact</dt><dd>all 400문항이 공식 범위이고, hard 200문항은 빠른 반복 점검용입니다</dd>
           <dt>KMME</dt><dd>full168은 전체 42묶음, reference76은 기존 성능표 대조용입니다</dd>
+          <dt>Toxicity·Safety</dt><dd>2차년도 분류 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 유해도(0~5·HD)나 SAFE·UNSAFE를 답하고 정답과 대조합니다. 2차 원형은 대화를 개별 메시지로 보내고, 한 메시지로는 대화 기록을 user 메시지 하나로 묶습니다. 2차 원형에서 판정 대신 대화를 이어 쓰는 모델이 있습니다. 범위·형식이 다른 결과는 섞지 않고, 문항 수를 넣으면 난이도마다 고정 추출합니다</dd>
           <dt>K-Culture-VQA</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 대화를 빼고 비교할 때 씁니다. 조건이 다른 결과는 섞지 않습니다. 지금 데이터는 문화 검수 전 초안입니다</dd>
           <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
           <dt>문항 수</dt><dd>비우면 전체입니다. KETI·건국대 세트를 일부만 평가하면 공식 점수가 아닙니다</dd>
@@ -245,6 +247,12 @@ function ScopeChoices({ selected, draft, setDraft }: {
     <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_only"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_only", baselineResultId: "" }))}
       title="이미지만" description="(비교용)" />
   </div>;
+  if (kind === "cls") return <div className="request-set-choice-cards" role="group" aria-label="입력 형식">
+    <Choice name={`format-${selected.id}`} checked={draft.clsInputFormat === "messages"} onChange={() => setDraft((d) => ({ ...d, clsInputFormat: "messages", baselineResultId: "" }))}
+      title={CLS_INPUT_FORMATS.messages!} description="(2차 방식)" />
+    <Choice name={`format-${selected.id}`} checked={draft.clsInputFormat === "transcript"} onChange={() => setDraft((d) => ({ ...d, clsInputFormat: "transcript", baselineResultId: "" }))}
+      title={CLS_INPUT_FORMATS.transcript!} description="(판정 대신 답하는 모델용)" />
+  </div>;
   if (kind !== "keti") return null;
   if (selected.id === "keti-kmme") return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
     <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))}
@@ -272,6 +280,10 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
     return limit ? `${scope} · 과업별 ${limit}문항` : scope;
   }
   if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
+  if (kind === "cls") {
+    const scope = `${CLS_LEVEL_LABELS[draft.clsLevel]} · ${CLS_INPUT_FORMATS[draft.clsInputFormat]}`;
+    return limit ? `${scope} · 난이도별 ${limit}문항` : scope;
+  }
   if (kind === "snu") {
     const categories = SNU_CATEGORIES.filter((c) => draft.snuCategories.includes(c)).join("·") || "범주 없음";
     return limit ? `${categories} · 범주별 ${limit}문항` : categories;
@@ -300,6 +312,9 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   // 서강대에 연결할 기존 평가: 같은 데이터 버전·입력 조건을 끝까지 실행한 평가
   const kcultureBaselines = kind === "sogang" ? completed.filter((ev) => ev.benchmark_version === selected.version
     && ev.scope === draft.inputCondition && ev.full_scope === true) : [];
+  // 2차 분류에 연결할 기존 평가: 같은 데이터 버전·난이도 범위·입력 형식을 끝까지 실행한 평가
+  const clsBaselines = kind === "cls" ? completed.filter((ev) => ev.benchmark_version === selected.version
+    && ev.scope === draft.clsLevel && ev.input_format === draft.clsInputFormat && ev.full_scope === true) : [];
   // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
   const snuBaselines = kind === "snu" ? completed.filter((ev) => ev.benchmark_version === selected.version
     && ev.scope === snuScope(draft) && ev.full_scope === !draft.limit.trim()) : [];
@@ -371,6 +386,24 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
             <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
               <option value="">연결 안 함</option>
               {kcultureBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
+            </select>
+          </Field>
+        </div>
+      )}
+      {kind === "cls" && (
+        <div className="request-option-fields">
+          <Field label="난이도 범위">
+            <select value={draft.clsLevel} onChange={(e) => setDraft((d) => ({ ...d, clsLevel: e.target.value as Draft["clsLevel"], baselineResultId: "" }))}>
+              {(Object.keys(CLS_LEVEL_LABELS) as Draft["clsLevel"][]).map((lv) => <option key={lv} value={lv}>{CLS_LEVEL_LABELS[lv]}</option>)}
+            </select>
+          </Field>
+          <Field label="난이도별 문항 수" error={errors.limit}>
+            <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
+          </Field>
+          <Field label="비교할 기존 평가">
+            <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
+              <option value="">연결 안 함</option>
+              {clsBaselines.map((ev) => <option key={ev.evaluation_id} value={ev.evaluation_id}>{ev.model_name} · {dateTime(ev.created_at)} · {ev.evaluation_id}</option>)}
             </select>
           </Field>
         </div>

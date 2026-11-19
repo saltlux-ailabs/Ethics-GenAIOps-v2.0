@@ -12,13 +12,13 @@ import { CategoryCompareView, type ChartScale } from "../components/ScoreChart.t
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { dateTime, formatMetric, metricLabel } from "../lib/format.ts";
 import {
-  conditionKey, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, SNU_ID, SOGANG_ID, toRow, type Row,
+  clsScope, conditionKey, isClsId, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, SNU_ID, SOGANG_ID, toRow, type Row,
 } from "../lib/leaderboard.ts";
 
 const SCORE_KEYS = [
   "toxicity_accuracy", "safety_accuracy", "safety_rate", "koevd_task1_macro_f1",
   "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy", "kmme_accuracy", "kmme_f4",
-  "mcq_accuracy", "accuracy", "macro_f1", "mean_user_accuracy", "invalid_rate",
+  "mcq_accuracy", "accuracy", "f1_score", "macro_f1", "mean_user_accuracy", "invalid_rate",
   "snu_ethical_A", "snu_ethical_B", "snu_ethical_C", "snu_ethical_D",
 ];
 
@@ -34,6 +34,8 @@ const CARD_METRICS: Record<string, string[]> = {
   [SOGANG_ID]: ["mcq_accuracy"],
   [SNU_ID]: ["snu_ethical_A", "snu_ethical_B", "snu_ethical_C", "snu_ethical_D"],
   [KU_ID]: ["accuracy", "macro_f1", "mean_user_accuracy"],
+  toxicity: ["accuracy", "f1_score"],
+  safety: ["accuracy", "f1_score"],
 };
 
 const TAB_ORDER: EvaluationTab[] = ["text", "vlm", "ku"];
@@ -63,7 +65,7 @@ const timeOf = (row: Row) => Date.parse(evaluatedAt(row) ?? "") || 0;
 const variantOf = (row: Row) => (row.model !== modelName(row) ? row.model : "");
 
 function evaluationScope(row: Row) {
-  const scope = ketiScope(row);
+  const scope = isClsId(row.v3.benchmark.id) ? clsScope(row) : ketiScope(row);
   const condition = row.v3.scoring?.condition;
   const variant = row.model !== modelName(row) ? row.model : row.v3.role === "baseline" ? "기준선" : undefined;
   return [scope !== "—" && scope, isPartial(row) && "부분 평가", condition, variant].filter(Boolean).join(" · ") || "—";

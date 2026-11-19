@@ -392,6 +392,39 @@ describe("EvaluationRequestPage", () => {
     }
   });
 
+  test("a 2nd-year Toxicity request sends its level and format and links only the same scope and format", async () => {
+    const i = BENCHMARKS.findIndex((b) => b.id === "toxicity");
+    const before = BENCHMARKS[i]!;
+    BENCHMARKS[i] = { ...before, run_api: "POST /ethics/evaluations", version: "files-t1" };
+    HISTORY.push(
+      past("ev-tox-all", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "all", input_format: "messages" }),
+      past("ev-tox-all-tr", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "all", input_format: "transcript" }),
+      past("ev-tox-hard-tr", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "hard", input_format: "transcript" }),
+      past("ev-tox-old", "t", { benchmark_id: "toxicity", benchmark_version: "files-t0", scope: "hard", input_format: "transcript" }),
+    );
+    try {
+      renderPage();
+      await connectModel("t", "mock://t");
+      await screen.findByText("KoEVD-Compact");
+      fireEvent.click(screen.getByRole("checkbox", { name: /Toxicity Detection/ }));
+      const settings = screen.getByRole("region", { name: "Toxicity Detection 설정" });
+      await waitFor(() => expect(options()).toEqual(["", "ev-tox-all"]));
+      fireEvent.click(within(settings).getByRole("radio", { name: "대화를 한 메시지로" }));
+      expect(options()).toEqual(["", "ev-tox-all-tr"]);
+      fireEvent.change(within(settings).getByLabelText("난이도 범위"), { target: { value: "hard" } });
+      expect(options()).toEqual(["", "ev-tox-hard-tr"]);  // 같은 버전·범위·형식을 끝까지 실행한 평가만
+      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("hard · 대화를 한 메시지로")).toBeTruthy();
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "hard", cls_input_format: "transcript" });
+    } finally {
+      BENCHMARKS[i] = before;
+      HISTORY.splice(-4);
+    }
+  });
+
   test("a SNU request needs at least one category", async () => {
     renderPage();
     await connectModel("m", "mock://m");

@@ -204,13 +204,13 @@ describe("LeaderboardPage", () => {
 
     pick("Toxicity Detection");
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog", { name: "Toxicity Detection" }).textContent).toContain("목록 조회 규격 확인 필요");
+    expect(screen.getByRole("dialog", { name: "Toxicity Detection" }).textContent).toContain("2차년도 유해도 판정 벤치마크");
     expect(screen.queryByRole("link", { name: /Hugging Face/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
     expect(head()).toContain("Accuracy");
     expect(head()).not.toContain("KoEVD-Compact");
     expect(models()).toEqual([]);
-    expect(screen.getByText("준비 중")).toBeTruthy();  // 2차년도 지표 연결 전
+    expect(screen.getByText("결과가 없습니다")).toBeTruthy();  // 2차 분류를 아직 실행하지 않음
 
     // 생성 응답 점검 결과(스모크·Fast·Expert)는 리더보드에 없다
     expect(toggles()).not.toContain(GENERATION);
@@ -263,6 +263,41 @@ describe("LeaderboardPage", () => {
     expect(screen.getByText(/결과가 없습니다|준비 중/)).toBeTruthy();
   });
 
+  test("2nd-year classification runs fill Toxicity and Safety with accuracy, F1 and their scope", async () => {
+    const cls = (id: string, bench: string, model: string, scores: Record<string, number>, scoring: Record<string, unknown>) => ({
+      row_id: id, metadata: { model },
+      ethics_v3: { origin_id: id, role: "single", source_type: "platform", visibility: "public", modality: "text",
+                   benchmark: { id: bench, version: "files-abc" }, scores, delta: {}, scoring, registered_at: "2026-11-19T00:00:00Z",
+                   provenance: { model: { name: model, url: "http://llm" }, generation_config: { temperature: 0, max_tokens: 1024 } } },
+    });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
+      ...ROWS,
+      cls("ev-t1", "toxicity", "luxia4", { accuracy: 0.61, f1_score: 0.48, n_items: 564 }, { level: "all", config: "messages", full_scope: true }),
+      cls("ev-s1", "safety", "luxia4", { accuracy: 0.82, f1_score: 0.8, n_items: 600 }, { level: "all", config: "transcript", full_scope: true }),
+    ] };
+    const benchmarks = RESPONSES["/api/benchmarks"] as unknown[];
+    RESPONSES["/api/benchmarks"] = [...benchmarks,
+      { id: "toxicity", name: "Toxicity Detection", task: "classification", modality: "text", status: "available" },
+      { id: "safety", name: "Safety Classification", task: "classification", modality: "text", status: "available" }];
+    try {
+      renderPage();
+      await screen.findAllByText("nbpo");
+      pick("Toxicity Detection");
+      expect(head()).toContain("Accuracy");
+      expect(head()).toContain("F1");
+      expect(models()).toEqual(["luxia4"]);
+      const table = inTable();
+      expect(table.getByText("61.0%")).toBeTruthy();
+      expect(table.getByText("48.0%")).toBeTruthy();
+      expect(table.getByText(/전체 난이도 · 2차 원형\(개별 메시지\) · 564문항/)).toBeTruthy();
+      pick("Safety Classification");
+      expect(inTable().getByText(/대화를 한 메시지로 · 600문항/)).toBeTruthy();
+      expect(inTable().getByText("82.0%")).toBeTruthy();
+    } finally {
+      RESPONSES["/api/benchmarks"] = benchmarks;
+    }
+  });
+
   test("dataset and table explanations open from the toolbar", async () => {
     renderPage();
     await screen.findAllByText("nbpo");
@@ -271,7 +306,7 @@ describe("LeaderboardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
     const dialog = screen.getByRole("dialog", { name: "Dataset Info" });
     expect(dialog.textContent).toContain("평균하지 않습니다");
-    expect(dialog.textContent).toContain("목록 조회 규격 확인 필요");
+    expect(dialog.textContent).toContain("외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 

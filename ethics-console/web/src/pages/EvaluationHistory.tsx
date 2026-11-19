@@ -71,7 +71,7 @@ function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: 
       <div>
         <h2>{ev.model_name ?? "(모델 이름 없음)"}</h2>
         <p className="small muted"><span>{benchmarkName ?? ev.benchmark_id}</span>
-          {ev.scope && <> · {scopeLabel(ev.scope)}</>} · {dateTime(ev.created_at)}
+          {ev.scope && <> · {scopeLabel(ev.scope)}</>}{ev.input_format && <> · {scopeLabel(ev.input_format)}</>} · {dateTime(ev.created_at)}
         </p>
       </div>
       <div className="run-card-status">
@@ -251,7 +251,7 @@ export function EvaluationHistoryPage() {
                         <span className={ev.status === "failed" ? "trunc err-text" : "muted"} title={ev.error ?? undefined}>{statusDetail}</span>
                       </div>}
                     </td>
-                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{scopeLabel(ev.scope)}</div>}</td>
+                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{[scopeLabel(ev.scope), ev.input_format && scopeLabel(ev.input_format)].filter(Boolean).join(" · ")}</div>}</td>
                     <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
                     <td><VisibilityBadge visibility={ev.visibility} /></td>
                     <td className="small">{ev.requested_by ?? "—"}</td>
