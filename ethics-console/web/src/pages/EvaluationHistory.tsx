@@ -213,10 +213,13 @@ export function EvaluationHistoryPage() {
       {!deleting && selected.length > 0 && (
         <div className="row history-selection-actions" role="group" aria-label="선택한 평가 작업">
           <span className="small muted">{selected.length}건 선택</span>
-          {!canDeleteSelected && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          {!canDeleteSelected && can("evaluation:request") && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
           {comparison.ok
             ? <Link className="btn sm" to={comparePath(comparison.base.evaluation_id, comparison.cand.evaluation_id)}>두 실행 비교</Link>
-            : <button type="button" className="btn sm" disabled title={comparison.reason}>두 실행 비교</button>}
+            : <>
+              <button type="button" className="btn sm" disabled title={comparison.reason}>두 실행 비교</button>
+              {selected.length === 2 && <span className="small muted">{comparison.reason}</span>}
+            </>}
           <Link className="btn history-selection-view sm" to={evaluationRunsPath(selected.map((ev) => ev.evaluation_id))}>선택 상세 보기</Link>
           {confirmingDelete && canDeleteSelected ? <>
             <span className="small">선택한 평가와 연결된 Leaderboard 행을 삭제합니다.</span>

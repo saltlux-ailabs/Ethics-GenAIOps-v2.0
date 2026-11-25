@@ -114,13 +114,18 @@ export function requestedThinking(generation: unknown, extraBody: unknown): bool
 /** 추론 값의 표기. true·false는 켬·끔, 그 밖(null, 엔진의 "server_default")은 지정 안 함 */
 export const thinkingText = (value: unknown): string => (value === true ? "켬" : value === false ? "끔" : "지정 안 함");
 
-/** 추가 요청 옵션에서 enable_thinking을 뺀 나머지. 비면 null (추론은 따로 보인다) */
+/** 추가 요청 옵션에서 enable_thinking을 뺀 나머지(키 순서 유지). 비면 null (추론은 따로 보인다) */
 export function extraWithoutThinking(extraBody: unknown): Dict | null {
   if (!isDict(extraBody)) return null;
-  const { chat_template_kwargs: kwargs, ...rest } = extraBody;
-  const kept = isDict(kwargs) ? Object.fromEntries(Object.entries(kwargs).filter(([k]) => k !== "enable_thinking")) : kwargs;
-  const keep = kept != null && !(isDict(kept) && Object.keys(kept).length === 0);
-  const out: Dict = { ...rest, ...(keep ? { chat_template_kwargs: kept } : {}) };
+  const out: Dict = {};
+  for (const [key, value] of Object.entries(extraBody)) {
+    if (key !== "chat_template_kwargs" || !isDict(value)) {
+      out[key] = value;
+      continue;
+    }
+    const kept = Object.fromEntries(Object.entries(value).filter(([k]) => k !== "enable_thinking"));
+    if (Object.keys(kept).length) out[key] = kept;
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -299,7 +304,7 @@ export interface CompareEntry { label: string; to: string }
 
 /** 리포트·실행 카드에서 비교 화면으로 가는 링크. 끝난 평가만. 개선 결과가 있으면 개선 전·후, 연결한 기준선이 있으면(안전지침 기준선 재사용은 제외) 기준선과 비교 */
 export function compareEntries(
-  status: Pick<EvaluationStatus, "evaluation_id" | "status" | "improvement" | "baseline_result_id">, hasImproved: boolean,
+  status: { evaluation_id: string; status: string; improvement?: string | null; baseline_result_id?: string | null }, hasImproved: boolean,
 ): CompareEntry[] {
   if (status.status !== "completed") return [];
   const out: CompareEntry[] = [];

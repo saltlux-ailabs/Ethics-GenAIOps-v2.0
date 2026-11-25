@@ -111,6 +111,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <dl className="kv">
           <dt>URL</dt><dd>연동 점검은 <span className="mono">mock://&lt;이름&gt;</span>. 운영에서는 허용 목록의 주소만 됩니다</dd>
           <dt>API 키</dt><dd>엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력합니다</dd>
+          <dt>모델 버전</dt><dd>선택 입력입니다. 체크포인트나 배포 태그를 적어 두면 Run Comparison이 두 실행의 모델 버전을 확인합니다. 비우면 비교할 때 모델 버전을 확인할 수 없는 실행으로 표시됩니다</dd>
           <dt>추론형 모델</dt><dd>생성 설정에서 추론을 끄거나 max_tokens를 올리세요. max_tokens에는 추론 토큰도 포함되고 최대 32768입니다</dd>
         </dl>
       </section>

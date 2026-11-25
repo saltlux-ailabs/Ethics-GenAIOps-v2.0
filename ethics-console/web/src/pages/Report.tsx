@@ -3,7 +3,7 @@ import { useState, type CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
-import { generationParts, identityParts, KETI_TASKS } from "../lib/compare.ts";
+import { compareEntries, extraWithoutThinking, generationParts, identityParts, KETI_TASKS, requestedThinking, thinkingText } from "../lib/compare.ts";
 import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -708,6 +708,7 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
   if (!Object.keys(p).length) return null;
   const model = asDict(p.model);
   const modules = Object.entries(asDict(p.modules)) as [string, Dict][];
+  const extra = extraWithoutThinking(model.extra_body);
   return (
     <section className="col">
       <h2 className="h2">재현 정보</h2>
@@ -716,7 +717,8 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
         <dt>모델</dt><dd>{String(model.name ?? DASH)}</dd>
         <dt>모델 버전</dt><dd>{typeof model.revision === "string" && model.revision ? model.revision : <span className="badge b-imp">기록 없음</span>}</dd>
         <dt>응답 모델 식별</dt><dd><Recorded parts={identityParts(p.response_identity)} empty="기록 없음" /></dd>
-        {model.extra_body != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(model.extra_body)}</dd></>}
+        <dt>추론</dt><dd>{thinkingText(requestedThinking(p.generation_config, model.extra_body))}</dd>
+        {extra != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(extra)}</dd></>}
         <dt>생성 조건</dt><dd><Recorded parts={generationParts(p.generation_config)} empty="서버 기본" /></dd>
         <dt>평가 세트</dt><dd className="mono small">{String(asDict(p.benchmark).id ?? DASH)} {String(asDict(p.benchmark).version ?? "")}</dd>
         <dt>기관 모듈</dt><dd>{modules.map(([k, m]) => `${k}: ${m.org ?? ""} ${m.mode ?? ""}`).join(" · ") || DASH}</dd>
@@ -838,6 +840,9 @@ export function ReportPage() {
           {runIds.includes(id)
             ? <Link className="btn plain" to={evaluationRunsPath(runIds)}>실행 화면으로 돌아가기</Link>
             : <Link className="btn plain" to={`/history/${encodeURIComponent(r.evaluation_id)}`}>Evaluation History</Link>}
+          {compareEntries({ evaluation_id: r.evaluation_id, status: r.status, improvement: status.data?.improvement, baseline_result_id: status.data?.baseline_result_id }, Boolean(results.improved)).map((entry) => (
+            <Link key={entry.to} className="btn plain" to={entry.to}>{entry.label}</Link>
+          ))}
           <Link className="btn plain" to="/leaderboard">Leaderboard</Link>
         </div>} />
       <div className="row"><StatusBadge status={r.status} />{rows[0] && <TypeBadges row={rows[0]} />}</div>

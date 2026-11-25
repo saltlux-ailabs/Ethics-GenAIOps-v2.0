@@ -435,7 +435,9 @@ describe("ReportPage", () => {
     const value = (label: string) => [...section.querySelectorAll("dt")].find((dt) => dt.textContent === label)!.nextElementSibling!;
     expect(value("모델 버전").textContent).toBe("step80");
     expect([...value("응답 모델 식별").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["luxia-step80 ×398", "luxia-step79 ×2", "fp fp_a1 ×400"]);
-    expect([...value("생성 조건").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["temperature 0", "max_tokens 1024", "추론 끔"]);
+    expect([...value("생성 조건").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["temperature 0", "max_tokens 1024"]);
+    expect(value("추론").textContent).toBe("끔");
+    expect([...section.querySelectorAll("dt")].some((dt) => dt.textContent === "추가 요청 옵션")).toBe(false);
     expect(section.textContent).not.toContain("{");
     cleanup();
 
@@ -446,6 +448,56 @@ describe("ReportPage", () => {
     expect(oldValue("모델 버전").textContent).toBe("기록 없음");
     expect(oldValue("응답 모델 식별").textContent).toBe("기록 없음");
     expect(oldValue("생성 조건").textContent).toBe("서버 기본");
+    expect(oldValue("추론").textContent).toBe("지정 안 함");
+  });
+
+  test("재현 정보 reads 추론 from the generation setting, else from enable_thinking, and keeps enable_thinking out of the extra options", async () => {
+    const withModel = (model: object, generation: object = {}) => ({ ...GENERATION_REPORT, leaderboard_rows: [{ ethics_v3: {
+      origin_id: "ev-1", role: "baseline", source_type: "platform", visibility: "public", modality: "text",
+      benchmark: { id: "ethics-smoke" }, scores: {}, delta: {}, provenance: { evaluation_id: "ev-1", model, generation_config: generation } } }] });
+    const rows = async () => {
+      renderReport();
+      const section = (await screen.findByText("재현 정보")).closest("section")!;
+      return Object.fromEntries([...section.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]));
+    };
+    // 추가 요청 옵션에 enable_thinking만 있으면 추론으로 읽고, 옵션 줄은 없다
+    responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false } } });
+    expect(await rows()).toMatchObject({ "추론": "끔" });
+    expect(Object.keys(await rows())).not.toContain("추가 요청 옵션");
+    cleanup();
+    // 다른 옵션은 남고 enable_thinking만 빠진다. 생성 조건의 thinking이 앞선다
+    responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false, preserve: 1 }, top_k: 5 } }, { thinking: true });
+    const found = await rows();
+    expect(found["추론"]).toBe("켬");
+    expect(found["추가 요청 옵션"]).toBe('{"chat_template_kwargs":{"preserve":1},"top_k":5}');
+  });
+
+  test("the header offers 개선 전·후 비교 for a run with improved results and 기준선과 비교 for a linked baseline", async () => {
+    const links = async () => {
+      renderReport();
+      await screen.findByRole("heading", { name: "Report Detail" });
+      return Object.fromEntries([...document.querySelectorAll(".head a")].map((a) => [a.textContent, a.getAttribute("href")]));
+    };
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    expect(await links()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=ev-1" });
+    expect(Object.keys(await links())).not.toContain("기준선과 비교");
+    cleanup();
+
+    responses["/api/evaluations/ev-1"] = { ...STATUS, improvement: "none", baseline_result_id: "ev-0" };
+    expect(await links()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=ev-1", "기준선과 비교": "/history/compare?base=ev-0&cand=ev-1" });
+    cleanup();
+
+    // 안전지침이 재사용한 기준선은 기준선과 비교를 내지 않는다
+    responses["/api/evaluations/ev-1"] = { ...STATUS, improvement: "safety_guideline", baseline_result_id: "ev-0" };
+    expect(Object.keys(await links())).toEqual(expect.not.arrayContaining(["기준선과 비교"]));
+    cleanup();
+
+    // 개선 결과도 연결한 기준선도 없으면 둘 다 없다
+    responses["/api/evaluations/ev-1"] = STATUS;
+    responses["/api/evaluations/ev-1/report"] = KETI_REPORT;
+    const none = Object.keys(await links());
+    expect(none).not.toContain("개선 전·후 비교");
+    expect(none).not.toContain("기준선과 비교");
   });
 
   test("raw JSON is offered only to the requester and internal:read holders", async () => {

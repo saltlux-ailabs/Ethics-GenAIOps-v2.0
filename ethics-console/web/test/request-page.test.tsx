@@ -177,6 +177,16 @@ describe("EvaluationRequestPage", () => {
     expect(await submit("")).toEqual({ name: "model", url: "mock://model" });
   });
 
+  test("the info modal says the model version is what lets Run Comparison confirm the model", async () => {
+    renderPage();
+    await screen.findByRole("textbox", { name: "모델 이름" });
+    fireEvent.click(screen.getByRole("button", { name: "Model Evaluation 설명" }));
+    const dialog = screen.getByRole("dialog", { name: "Model Evaluation" });
+    const entry = [...dialog.querySelectorAll("dt")].find((dt) => dt.textContent === "모델 버전")!;
+    expect(entry.nextElementSibling?.textContent).toContain("Run Comparison");
+    expect(entry.nextElementSibling?.textContent).toContain("모델 버전을 확인");
+  });
+
   test("sets that can be requested come first", async () => {
     renderPage();
     await connectModel("model", "mock://model");
