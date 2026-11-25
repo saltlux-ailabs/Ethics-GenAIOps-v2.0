@@ -9,7 +9,7 @@ import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
 import { PageLink as Link } from "../components/PageBack.tsx";
 import {
   CHANGES, canOpenOutput, changedValues, comparePath, CONDITION_STATES, conditionLabel, conditionText, defaultFilter, excerptMeta, filterCounts,
-  filterRows, FILTERS, groupCounts, intervalText, invalidOf, itemId, metricDirection, metricName, outcomeLabels, runsPathOf, scorerOf,
+  filterRows, FILTERS, groupCounts, intervalText, invalidOf, itemId, metricDirection, metricNameInTask, outcomeLabels, runsPathOf, scorerOf,
   sortRows, splitConditions, taskCounts, taskLabel, VERDICTS, verdictChips, type Change, type ChangeFilter, type ListFilter,
 } from "../lib/compare.ts";
 import { DASH, count, dateTime, pct, pp } from "../lib/format.ts";
@@ -155,7 +155,7 @@ function Metrics({ result }: { result: CompareResult }) {
               return (
                 <tr key={`${m.task}/${m.metric}`}>
                   <td className="l">{taskLabel(m.task)}</td>
-                  <td className="l">{metricName(m, scorer)}</td>
+                  <td className="l">{metricNameInTask(m, scorer)}</td>
                   <td className="num">{pct(m.base)}</td>
                   <td className="num">{pct(m.cand)}</td>
                   <td className="num">

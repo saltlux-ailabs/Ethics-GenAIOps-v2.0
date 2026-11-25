@@ -206,17 +206,32 @@ describe("RunComparisonPage", () => {
     for (const name of ["지표 변화", "문항 변화", "문항 목록"]) expect(screen.queryByRole("region", { name })).toBeNull();
   });
 
+  test("improvement and empty generation use the console's own labels", async () => {
+    result = { ...RESULT,
+      conditions: CONDITIONS.map((c) => c.key === "improvement"
+        ? { ...c, state: "different", base: { improvement: "none" }, cand: { improvement: "ku_profile" } }
+        : c.key === "generation" ? { ...c, state: "different", base: {}, cand: { temperature: 0 } } : c),
+      verdict: { ...(RESULT.verdict as object), changed: ["improvement"], changed_labels: ["개선 기법"] } };
+    renderPage();
+    await screen.findByText("확인 필요");
+    const rows = section("실행 조건").getAllByRole("row").slice(1).map(cells);
+    expect(rows).toContainEqual(["개선 기법", "개선 없음", "건국대 프로필(C2)", "다름"]);
+    expect(rows).toContainEqual(["생성 조건", "지정 안 함", "temperature 0", "다름"]);
+    expect(document.body.textContent).not.toContain("ku_profile");
+    expect(screen.getByRole("link", { name: "비교 리포트" }).closest(".cmp-card")!.textContent).toContain("개선 기법 건국대 프로필(C2)");
+  });
+
   test("metrics: the badge appears only when the interval excludes 0", async () => {
     renderPage();
     await screen.findByRole("region", { name: "지표 변화" });
     const table = section("지표 변화");
     const rows = Object.fromEntries(table.getAllByRole("row").slice(1).map((tr) => [`${cells(tr)[0]} ${cells(tr)[1]}`, cells(tr)]));
     // 지표 이름은 리포트와 같고, 리포트에 공식 지표로 없는 짝지은 정답률만 "정답률". 구간이 없으면 "구간 없음", 형식 오류는 기준 → 비교
-    expect(rows["Task 1 Task 1 Macro F1"]).toEqual(["Task 1", "Task 1 Macro F1", "70.0%", "50.4%", "-19.6%p", "구간 없음", "9 → 0"]);
+    expect(rows["Task 1 Macro F1"]).toEqual(["Task 1", "Macro F1", "70.0%", "50.4%", "-19.6%p", "구간 없음", "9 → 0"]);
     expect(rows["Task 1 정답률"]).toEqual(["Task 1", "정답률", "70.0%", "58.5%", "-11.5%p 나빠짐", "-17.2 ~ -5.6%p", "9 → 0"]);
-    expect(rows["Task 2 Best Task 2 Best Accuracy"]![4]).toBe("-3.0%p");
-    expect(rows["Task 2 Relative Task 2 Relative Accuracy"]![4]).toBe("+1.0%p 좋아짐");
-    expect(rows["Task 2 Relative Task 2 Relative Accuracy"]![6]).toBe("12 → 0");
+    expect(rows["Task 2 Best Accuracy"]![4]).toBe("-3.0%p");
+    expect(rows["Task 2 Relative Accuracy"]![4]).toBe("+1.0%p 좋아짐");
+    expect(rows["Task 2 Relative Accuracy"]![6]).toBe("12 → 0");
     expect(table.getByText("형식 오류")).toBeTruthy();
     expect(table.getByText("비교 − 기준")).toBeTruthy();
   });

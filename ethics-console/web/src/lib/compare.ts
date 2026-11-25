@@ -1,7 +1,7 @@
 // Run Comparison이 쓰는 표기·정렬 규칙. 판정·짝짓기·구간은 엔진이 계산해 오고, 여기서는 받은 값을 읽기 좋게 바꾸기만 한다
 import type { CompareCondition, CompareCount, CompareMetric, CompareOutputs, CompareResult, CompareRow, CompareVerdict, EvaluationStatus } from "../api/types.ts";
 import { evaluationRunsPath } from "./evaluationRuns.ts";
-import { DASH, metricLabel, METRIC_LABELS } from "./format.ts";
+import { DASH, improvementLabel, metricLabel, METRIC_LABELS } from "./format.ts";
 
 export const KETI_TASKS: Record<string, string> = { task1: "Task 1", task2_best: "Task 2 Best", task2_relative: "Task 2 Relative", kmme: "KMME" };
 
@@ -154,7 +154,7 @@ export function conditionText(key: string, value: unknown): string {
     case "response_identity":
       return identityParts(value).join(" · ") || DASH;
     case "generation":
-      return generationParts(value).join(" · ") || "서버 기본";
+      return generationParts(value).join(" · ") || "지정 안 함";
     case "thinking":
       return thinkingText(value);
     case "extra_body":
@@ -163,8 +163,7 @@ export function conditionText(key: string, value: unknown): string {
       return Array.isArray(value) ? value.map(scalar).join(", ") : scalar(value);
     case "improvement": {
       if (!isDict(value)) return scalar(value);
-      const technique = value.improvement === "none" ? "없음" : scalar(value.improvement);
-      return [technique, value.guideline_mode, isDict(value.skku) ? "성균관대 서버" : null].filter(Boolean).map(scalar).join(" · ");
+      return scalar(improvementLabel(typeof value.improvement === "string" ? value.improvement : null, typeof value.guideline_mode === "string" ? value.guideline_mode : null) ?? DASH);
     }
     default:
       return isDict(value) ? pairs(value) || DASH : Array.isArray(value) ? value.map(scalar).join(", ") : scalar(value);
@@ -212,6 +211,13 @@ export function metricName(metric: Pick<CompareMetric, "task" | "metric" | "labe
     : [scorer === "kculture_mcq" ? "mcq_accuracy" : metric.metric];
   const key = keys.find((k) => k in METRIC_LABELS);
   return key ? metricLabel(key) : metric.label;
+}
+
+/** 과업 칸이 따로 있는 표에서 쓰는 지표 이름: 앞의 과업 이름을 뗀다 ("Task 1 Macro F1" → "Macro F1") */
+export function metricNameInTask(metric: Pick<CompareMetric, "task" | "metric" | "label">, scorer?: string): string {
+  const name = metricName(metric, scorer);
+  const prefix = `${taskLabel(metric.task)} `;
+  return metric.task && name.startsWith(prefix) ? name.slice(prefix.length) : name;
 }
 
 /** 과업(없으면 세트 전체) 하나의 형식 오류 수 */

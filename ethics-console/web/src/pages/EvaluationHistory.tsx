@@ -12,7 +12,7 @@ import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from
 import { Steps } from "../components/Steps.tsx";
 import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
 import { comparePath, pairForComparison } from "../lib/compare.ts";
-import { dateTime } from "../lib/format.ts";
+import { dateTime, improvementLabel } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
 const SKIPPABLE = new Set(["diagnose", "improved"]);
@@ -36,10 +36,6 @@ function deletionOrder(evaluations: EvaluationStatus[]) {
   return ordered;
 }
 
-const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
-const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
-  ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
-  : IMPROVEMENT_LABELS[ev.improvement ?? ""] ?? ev.improvement);
 
 const HISTORY_INFO = (
   <>
@@ -260,7 +256,7 @@ export function EvaluationHistoryPage() {
                       </div>}
                     </td>
                     <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{[scopeLabel(ev.scope), ev.input_format && scopeLabel(ev.input_format)].filter(Boolean).join(" · ")}</div>}</td>
-                    <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
+                    <td className="l">{improvementLabel(ev.improvement, ev.guideline_mode)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
                     <td><VisibilityBadge visibility={ev.visibility} /></td>
                     <td className="small">{ev.requested_by ?? "—"}</td>
                     <td className="small">{dateTime(ev.created_at)}</td>
@@ -405,7 +401,7 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
       <details className="run-details">
         <summary>실행 정보</summary>
         <p className="small muted">
-          {improvementLabel(status)}{status.baseline_result_id && <> · 기준선 <span className="mono">{status.baseline_result_id}</span></>}
+          {improvementLabel(status.improvement, status.guideline_mode)}{status.baseline_result_id && <> · 기준선 <span className="mono">{status.baseline_result_id}</span></>}
           {" · "}요청자 {status.requested_by ?? "—"} · <span className="mono">{id}</span>
         </p>
         <ul className="run-step-notes">
