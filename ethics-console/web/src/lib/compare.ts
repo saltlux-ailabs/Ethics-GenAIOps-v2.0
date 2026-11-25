@@ -110,6 +110,14 @@ export function conditionText(key: string, value: unknown): string {
   }
 }
 
+/** 문항 출력 발췌에 딸린 짧은 표기(예측·파싱·종료 사유). 값이 있는 것만 */
+export function excerptMeta(excerpt: Record<string, unknown> | null | undefined): string[] {
+  if (!excerpt) return [];
+  const fields: [string, string][] = [["parsed", "예측"], ["judgment", "판단"], ["judge", "판정"], ["parse_status", "파싱"],
+    ["api_error", "호출 오류"], ["error", "오류"], ["finish_reason", "종료"]];
+  return fields.filter(([key]) => excerpt[key] != null && excerpt[key] !== "").map(([key, label]) => `${label} ${scalar(excerpt[key])}`);
+}
+
 // ---- 지표 ----
 
 /** 구간이 0을 지나지 않을 때만 방향을 말한다. 구간이 없으면 말하지 않는다 */
@@ -121,7 +129,7 @@ export function metricDirection(metric: Pick<CompareMetric, "ci">): "improved" |
 
 export function intervalText(ci: CompareMetric["ci"]): string {
   if (!ci) return DASH;
-  const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v * 100).toFixed(1)}`;
+  const signed = (v: number) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}`;
   return `${signed(ci[0])} ~ ${signed(ci[1])}%p`;
 }
 

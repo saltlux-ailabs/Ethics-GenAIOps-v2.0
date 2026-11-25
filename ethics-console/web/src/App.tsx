@@ -11,6 +11,7 @@ import { LoginPage } from "./pages/Login.tsx";
 import { ChecksPage } from "./pages/Checks.tsx";
 import { ModelScoreHistoryPage } from "./pages/ModelScoreHistory.tsx";
 import { ReportPage } from "./pages/Report.tsx";
+import { RunComparisonPage } from "./pages/RunComparison.tsx";
 
 function RequireLogin({ children }: { children: ReactNode }) {
   const { me, loading } = useSession();
@@ -32,6 +33,7 @@ const router = createBrowserRouter([
       { path: "history/runs", element: <EvaluationRunsPage /> },
       { path: "history/model", element: <ModelScoreHistoryPage /> },
       { path: "history/checks", element: <ChecksPage /> },
+      { path: "history/compare", element: <RunComparisonPage /> },
       { path: "history/:id", element: <EvaluationDetailPage /> },
       { path: "report/:id", element: <ReportPage /> },
       { path: "*", element: <Navigate to="/leaderboard" replace /> },
