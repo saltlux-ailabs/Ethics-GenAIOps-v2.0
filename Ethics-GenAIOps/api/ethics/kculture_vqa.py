@@ -31,6 +31,7 @@ from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 BENCHMARK_ID = "sogang-mm"
 SCORER = "kculture_mcq"
+SCORING_RULE = "분모는 전체 문항이다. 보기 A~D가 아닌 답(형식 오류)과 호출 실패는 오답으로 센다."
 TASK = "image_choice"
 HF_REPO = "SOGANG-ISDS/K-Culture-VQA"
 FORMAT = "kculture-vqa-package-v1"

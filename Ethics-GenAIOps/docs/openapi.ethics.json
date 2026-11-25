@@ -1197,10 +1197,42 @@
         "title": "EvaluationStatus",
         "type": "object"
       },
+      "EvidenceFile": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "when": {
+            "description": "항상 담음(always), 비교를 고르면(comparison), 문항별 결과를 고르면(items)",
+            "enum": [
+              "always",
+              "comparison",
+              "items"
+            ],
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "when"
+        ],
+        "title": "EvidenceFile",
+        "type": "object"
+      },
       "EvidenceInfo": {
         "properties": {
           "comparisons": {
             "$ref": "#/components/schemas/Comparisons"
+          },
+          "files": {
+            "description": "zip이 담을 수 있는 파일과 담는 조건. build가 이 순서로 쓴다",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceFile"
+            },
+            "title": "Files",
+            "type": "array"
           },
           "items_supported": {
             "description": "문항별 결과(items.jsonl)를 만들 수 있는 채점 방식",
@@ -1223,12 +1255,29 @@
             "description": "세트가 공개용 증빙을 허용한다(registry public_evidence)",
             "title": "Public Allowed",
             "type": "boolean"
+          },
+          "scope_items": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "범위마다 문항별 결과를 담을 수 있는지",
+            "propertyNames": {
+              "enum": [
+                "internal",
+                "org",
+                "public"
+              ]
+            },
+            "title": "Scope Items",
+            "type": "object"
           }
         },
         "required": [
           "items_supported",
           "public_allowed",
-          "comparisons"
+          "comparisons",
+          "files",
+          "scope_items"
         ],
         "title": "EvidenceInfo",
         "type": "object"

@@ -31,6 +31,8 @@ from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 BENCHMARK_ID = "ku-value-judgment"
 SCORER = "label_match"
+SCORING_RULE = ("정확도와 Macro F1은 0 또는 1로 답한 유효 출력만으로 계산한다. 형식 오류·호출 오류 문항은 분모에서 빠지고 "
+                "무효 수·오류 수로 따로 센다.")
 DATA_FILES = ("profiles.jsonl", "questions.jsonl", "answers.jsonl")
 METRICS = ("accuracy", "macro_f1", "mean_user_accuracy")
 # 2026-10-22에 내용을 검토한 원본 evaluate.py. 해시가 다르면 실행하지 않는다

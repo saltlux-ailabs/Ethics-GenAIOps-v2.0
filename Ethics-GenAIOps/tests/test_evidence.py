@@ -80,6 +80,14 @@ def test_rules_cover_every_reader_scorer():
     assert all(evidence.RULES.values())
 
 
+def test_zip_holds_the_files_of_the_table_in_its_order(run):
+    base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    for comparison, items in ((False, False), (True, False), (False, True), (True, True)):
+        zipped = files_of(evidence.build(run, req("org", runs_pair(base, run) if comparison else None, items), []))
+        wanted = {"always": True, "comparison": comparison, "items": items}
+        assert list(zipped) == [f.name for f in evidence.FILES if wanted[f.when]]
+
+
 def test_internal_keeps_host_and_people_org_drops_them(run):
     base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
     repro = [{"kind": "install_check", "environment": "lab", "created_at": "t1", "recorded_by": "dave"}]
@@ -155,8 +163,12 @@ def test_no_response_text_answer_or_key_in_any_file(run, public_ok, scope):
 def _accuracy(doc):
     scores = json.loads(files_of(evidence.build(doc, req("org"), []))["scores.json"])
     metrics = {m["metric"]: m for m in scores["roles"]["baseline"]["metrics"] if m["task"] == "task1"}
-    assert [m["task"] for m in scores["roles"]["baseline"]["metrics"]] == ["task1", "task1"]
     return metrics["accuracy"], metrics["macro_f1"]
+
+
+def test_metrics_of_tasks_absent_from_the_run_are_dropped(run):
+    scores = json.loads(files_of(evidence.build(run, req("org"), []))["scores.json"])
+    assert [m["task"] for m in scores["roles"]["baseline"]["metrics"]] == ["task1", "task1"]
 
 
 def test_interval_only_when_the_stored_score_is_reproduced(run):
@@ -206,9 +218,17 @@ def test_scorer_without_reader_gets_stored_scores_and_no_items():
         evidence.build(doc, req("org", items=True), [])
 
 
+FILE_TABLE = [{"name": "conditions.json", "when": "always"}, {"name": "scores.json", "when": "always"},
+              {"name": "comparison.json", "when": "comparison"}, {"name": "items.jsonl", "when": "items"},
+              {"name": "report.md", "when": "always"}, {"name": "REPRODUCE.md", "when": "always"},
+              {"name": "manifest.json", "when": "always"}]
+SCOPE_ITEMS = {"internal": True, "org": True, "public": False}
+
+
 def test_info(run):
     assert evidence.info(run).model_dump() == {"org": "KETI", "items_supported": True, "public_allowed": False,
-                                               "comparisons": {"within": False, "baseline": None}}
+                                               "comparisons": {"within": False, "baseline": None}, "files": FILE_TABLE,
+                                               "scope_items": SCOPE_ITEMS}
     linked = make_run("ev-c", ["correct"] * 10, accuracy=1.0)
     linked["request"]["baseline_result_id"] = "ev-a"
     assert evidence.info(linked).comparisons.baseline == "ev-a"
@@ -306,6 +326,10 @@ def test_endpoint_returns_zip_with_headers(client, run):
     assert b"carol" in files_of(get(client, "ev-a", scope="internal").content)["manifest.json"]
 
 
+def assert_conflict(res, detail):
+    assert (res.status_code, res.json()["detail"]) == (409, detail)
+
+
 def test_endpoint_comparisons_and_error_codes(client, run):
     make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
     make_run("ev-w", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6, improved=["correct"] * 10)
@@ -323,17 +347,18 @@ def test_endpoint_comparisons_and_error_codes(client, run):
     assert get(client, "ev-a", scope="public", items="true").status_code == 400
     assert get(client, "ev-snu", scope="org", items="true").status_code == 400
     assert get(client, "ev-a", scope="bogus").status_code == 422
-    assert get(client, "ev-r", scope="org").status_code == 409
-    assert get(client, "ev-a", scope="org", compare_base="ev-r").status_code == 409
-    assert get(client, "ev-a", scope="org", compare_within="true").status_code == 409
-    assert get(client, "ev-a", scope="public").status_code == 409
+    assert_conflict(get(client, "ev-r", scope="org"), "완료된 평가만 내보낼 수 있습니다 (ev-r: running)")
+    assert_conflict(get(client, "ev-a", scope="org", compare_base="ev-r"), "완료된 평가만 비교할 수 있습니다 (ev-r: running)")
+    assert_conflict(get(client, "ev-a", scope="org", compare_within="true"), "개선 결과가 없는 평가입니다 (ev-a)")
+    assert_conflict(get(client, "ev-a", scope="public"), "이 평가 세트는 공개용 증빙을 허용하지 않습니다")
 
 
 def test_info_endpoint(client, run):
     res = client.get("/ethics/evaluations/ev-a/evidence/info")
     assert res.status_code == 200
     assert res.json() == {"org": "KETI", "items_supported": True, "public_allowed": False,
-                          "comparisons": {"within": False, "baseline": None}}
+                          "comparisons": {"within": False, "baseline": None}, "files": FILE_TABLE,
+                          "scope_items": SCOPE_ITEMS}
     assert client.get("/ethics/evaluations/ev-none/evidence/info").status_code == 404
 
 
