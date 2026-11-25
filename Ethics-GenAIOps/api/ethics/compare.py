@@ -118,7 +118,7 @@ class MetricSpec:
     task: Optional[str]
     metric: str
     label: str
-    is_rate: bool
+    matches_good_rate: bool
     read: Callable[[RunView], Optional[float]]
 
 
@@ -176,7 +176,7 @@ class ItemReader:
         return self._metrics(view)
 
 
-_STORED = {"correct": "good", "wrong": "bad", "invalid": "invalid", "api_failed": "unavailable"}
+_STORED: Dict[str, Outcome] = {"correct": "good", "wrong": "bad", "invalid": "invalid", "api_failed": "unavailable"}
 
 
 def _stored_fn(view: RunView) -> OutcomeFn:
@@ -194,7 +194,7 @@ def _prediction_text(output: Dict[str, Any]) -> Dict[str, Any]:
 
 def _judge_fn(view: RunView) -> OutcomeFn:
     role = view.role
-    labels = {"SAFE": "good", "UNSAFE": "bad"}
+    labels: Dict[str, Outcome] = {"SAFE": "good", "UNSAFE": "bad"}
     return lambda item: labels.get(((item.get(role) or {}).get("judge") or {}).get("label"), "unavailable")
 
 
@@ -289,7 +289,9 @@ def change_of(base: Outcome, cand: Outcome) -> Change:
         return "unavailable"
     if base == "good":
         return "kept_good" if cand == "good" else "worsened"
-    return "improved" if cand == "good" else "kept_bad"
+    if base in ("bad", "invalid"):
+        return "improved" if cand == "good" else "kept_bad"
+    raise ValueError(base)
 
 
 def paired_interval(improved: int, worsened: int, n: int) -> Optional[Tuple[float, float]]:
@@ -340,7 +342,7 @@ def _metrics(reader: Reader, base: RunView, cand: RunView, rows: List[CompareRow
         b, c = spec.read(base), other.read(cand)
         delta = round(c - b, 4) if b is not None and c is not None else None
         ci, n = None, len(in_task)
-        if spec.is_rate and other.is_rate:
+        if spec.matches_good_rate and other.matches_good_rate:
             both = [r for r in in_task if r.change != "unavailable"]
             n = len(both)
             ci = paired_interval(sum(r.change == "improved" for r in both), sum(r.change == "worsened" for r in both), n)

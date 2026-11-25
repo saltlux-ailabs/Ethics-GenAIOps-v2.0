@@ -202,7 +202,7 @@ class Spec:
     read: Callable[[RunView], Any]
     show: Callable[[Any], Any] = lambda v: v
     norm: Callable[[Any], Any] = lambda v: v
-    counts: bool = True
+    counts_as_change: bool = True
 
 
 SPECS: Tuple[Spec, ...] = (
@@ -212,12 +212,12 @@ SPECS: Tuple[Spec, ...] = (
     Spec("items", "문항 집합", "identity", "", _items, show=len),
     Spec("model", "모델", "condition", "model", _model_row),
     Spec("revision", "모델 버전", "record", "model", lambda v: _model(v).get("revision") or None),
-    Spec("response_identity", "응답 모델 식별", "record", "model", response_identity, norm=_same_keys, counts=False),
+    Spec("response_identity", "응답 모델 식별", "record", "model", response_identity, norm=_same_keys, counts_as_change=False),
     Spec("generation", "생성 조건", "condition", "generation", _generation),
     Spec("thinking", "추론(thinking)", "condition", "thinking", _thinking),
     Spec("extra_body", "추가 요청 옵션", "condition", "extra", _extra_body),
     Spec("judge", "판정기", "condition", "judge", _judge),
-    Spec("judge_versions", "판정기 버전", "record", "judge", _judge_versions, counts=False),
+    Spec("judge_versions", "판정기 버전", "record", "judge", _judge_versions, counts_as_change=False),
     Spec("improvement", "개선 기법", "condition", "improvement", _improvement),
     Spec("input", "입력 조건", "condition", "input", _input),
 )
@@ -267,7 +267,7 @@ def condition_rows(base: RunView, cand: RunView) -> List[ConditionRow]:
 def _changed_groups(rows: List[ConditionRow]) -> List[str]:
     changed: List[str] = []
     for r in rows:
-        if r.kind != "identity" and r.state == "different" and _SPEC_BY_KEY[r.key].counts and r.group not in changed:
+        if r.kind != "identity" and r.state == "different" and _SPEC_BY_KEY[r.key].counts_as_change and r.group not in changed:
             changed.append(r.group)
     return changed
 
@@ -300,11 +300,6 @@ def compare_conditions(base: RunView, cand: RunView) -> Tuple[List[ConditionRow]
         reasons.append("모델 버전 기록 없음")
     if len(changed) >= 2:
         state = "unconfirmed"
-        reasons.append(f"바뀐 조건 {len(changed)}개")
-    elif changed:
-        reasons.append(f"{labels[0]} 하나만 다름")
-    else:
-        reasons.append("바뀐 조건 없음")
     return rows, Verdict(state=state, changed=changed, changed_labels=labels, reasons=reasons)
 
 

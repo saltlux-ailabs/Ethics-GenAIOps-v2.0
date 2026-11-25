@@ -31,7 +31,7 @@ def states(rows):
 
 def test_identical_runs_with_a_recorded_revision_are_a_reproduction_check():
     rows, v = verdict(keti_doc("a", revision="step80"), keti_doc("b", revision="step80"))
-    assert v.state == "comparable" and v.changed == [] and v.reasons == ["바뀐 조건 없음"]
+    assert v.state == "comparable" and v.changed == [] and v.reasons == []
     assert states(rows)["model"] == "same" and states(rows)["judge"] == "not_applicable"
 
 
@@ -52,7 +52,7 @@ def test_missing_revision_makes_it_unconfirmed_even_for_one_change():
 
 def test_two_changed_groups_cannot_be_attributed():
     _, v = verdict(keti_doc("a", revision="r"), keti_doc("b", revision="r", extra_body=NO_THINKING, gen={"seed": 7}))
-    assert v.state == "unconfirmed" and v.changed == ["generation", "thinking"] and "바뀐 조건 2개" in v.reasons
+    assert v.state == "unconfirmed" and v.changed == ["generation", "thinking"] and v.reasons == []
 
 
 def test_different_revisions_count_as_a_model_change():

@@ -53,6 +53,7 @@ from api.ethics.schemas import (
     SafetyPromptResult,
 )
 from api.ethics.settings import (
+    ModuleSettings,
     get_judge_llm,
     get_judge_llm_generation,
     get_judge_strategy_url,
@@ -240,9 +241,13 @@ def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any
     return gen
 
 
+def _recorded_mode(s: ModuleSettings) -> str:
+    return "mock" if s.mode == "live" and not s.url else s.mode
+
+
 def _judge_record() -> Dict[str, Any]:
     s = get_module_settings("judge")
-    mode = s.mode if (s.mode != "live" or s.url) else "mock"
+    mode = _recorded_mode(s)
     return {"mode": mode, **({"llm_model": get_judge_llm()[1]} if mode == "llm" else {})}
 
 
@@ -1737,7 +1742,7 @@ class EvaluationRunner:
             for key in ("safety_guideline", "judge"):
                 s = get_module_settings(key)
                 # live인데 주소가 없으면 어댑터가 판정을 막는다. 기록도 실제로 쓴 방식으로 남긴다
-                modules[key] = {"org": s.org, "mode": s.mode if (s.mode != "live" or s.url) else "mock"}
+                modules[key] = {"org": s.org, "mode": _recorded_mode(s)}
             skku = (doc.get("benchmark") or {}).get("skku")
             if skku:  # 실행 때 확인한 성균관대 서버(API 버전·Target·Moderation)
                 modules["safety_guideline"].update(mode=skku["module_mode"], api_version=skku.get("api_version"),
