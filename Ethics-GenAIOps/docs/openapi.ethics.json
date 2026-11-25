@@ -132,6 +132,12 @@
             "title": "Org",
             "type": "string"
           },
+          "public_evidence": {
+            "default": false,
+            "description": "공개용 증빙 zip을 허용하는 세트 (기관 허용을 확인한 세트만 true)",
+            "title": "Public Evidence",
+            "type": "boolean"
+          },
           "review_status": {
             "anyOf": [
               {
@@ -481,6 +487,32 @@
           "change"
         ],
         "title": "CompareRow",
+        "type": "object"
+      },
+      "Comparisons": {
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 실행이 기준선으로 이은 평가 ID(이 저장소에 있을 때)",
+            "title": "Baseline"
+          },
+          "within": {
+            "description": "이 실행에 기준선과 개선 출력이 둘 다 있다",
+            "title": "Within",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "within"
+        ],
+        "title": "Comparisons",
         "type": "object"
       },
       "ConditionRow": {
@@ -1165,6 +1197,91 @@
         "title": "EvaluationStatus",
         "type": "object"
       },
+      "EvidenceFile": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "when": {
+            "description": "항상 담음(always), 비교를 고르면(comparison), 문항별 결과를 고르면(items)",
+            "enum": [
+              "always",
+              "comparison",
+              "items"
+            ],
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "when"
+        ],
+        "title": "EvidenceFile",
+        "type": "object"
+      },
+      "EvidenceInfo": {
+        "properties": {
+          "comparisons": {
+            "$ref": "#/components/schemas/Comparisons"
+          },
+          "files": {
+            "description": "zip이 담을 수 있는 파일과 담는 조건. build가 이 순서로 쓴다",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "items_supported": {
+            "description": "문항별 결과(items.jsonl)를 만들 수 있는 채점 방식",
+            "title": "Items Supported",
+            "type": "boolean"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "평가 세트를 가진 기관",
+            "title": "Org"
+          },
+          "public_allowed": {
+            "description": "세트가 공개용 증빙을 허용한다(registry public_evidence)",
+            "title": "Public Allowed",
+            "type": "boolean"
+          },
+          "scope_items": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "범위마다 문항별 결과를 담을 수 있는지",
+            "propertyNames": {
+              "enum": [
+                "internal",
+                "org",
+                "public"
+              ]
+            },
+            "title": "Scope Items",
+            "type": "object"
+          }
+        },
+        "required": [
+          "items_supported",
+          "public_allowed",
+          "comparisons",
+          "files",
+          "scope_items"
+        ],
+        "title": "EvidenceInfo",
+        "type": "object"
+      },
       "GenerationConfig": {
         "description": "대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)\n\n비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 512·seed 42,\nKETI 실행기 0.0·1024(Compact)/2048(KMME), 서울대 0.7·4096, 성균관대 안전지침 0.7·top_p 0.9·20·seed 0\n(성균관대 서버의 Target에 적용, max_tokens 256까지, top_k·thinking 불가). 기본값도 없는 항목은 요청에 넣지 않는다(서버 기본값).",
         "properties": {
@@ -1733,6 +1850,120 @@
           "n_paired"
         ],
         "title": "Pairing",
+        "type": "object"
+      },
+      "Reproduction": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "install_check",
+              "procedure_repro"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "reproduction_id": {
+            "title": "Reproduction Id",
+            "type": "string"
+          },
+          "result_evaluation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Evaluation Id"
+          },
+          "result_found": {
+            "description": "결과 평가 ID가 이 저장소의 같은 세트 완료 실행이다",
+            "title": "Result Found",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reproduction_id",
+          "evaluation_id",
+          "environment",
+          "kind",
+          "created_at",
+          "result_found"
+        ],
+        "title": "Reproduction",
+        "type": "object"
+      },
+      "ReproductionRequest": {
+        "properties": {
+          "environment": {
+            "description": "재현한 환경 (기관·장비 등)",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Environment",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "install_check",
+              "procedure_repro"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          },
+          "result_evaluation_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "재현 결과 평가 ID. procedure_repro는 필수",
+            "title": "Result Evaluation Id"
+          }
+        },
+        "required": [
+          "environment",
+          "kind"
+        ],
+        "title": "ReproductionRequest",
         "type": "object"
       },
       "ResultItem": {
@@ -3641,6 +3872,206 @@
         ]
       }
     },
+    "/ethics/evaluations/{evaluation_id}/evidence": {
+      "get": {
+        "description": "scope: internal(모델 주소·사람 포함) | org(주소·사람 뺌) | public(문항별 결과·비교 행도 뺌, 세트가 공개를 허용해야 함). compare_base는 이 평가와 비교할 다른 평가 ID, compare_within은 이 평가의 기준선·개선 출력 비교(둘을 함께 쓸 수 없음). items는 문항별 결과(응답 원문 제외). 없는 평가·비교 평가 404, 미완료·공개 불허·비교 불가 409, 요청 조합 오류(비교 둘 함께, public에 items, 문항 결과 미지원 채점) 400. 응답 원문·정답은 어느 범위에도 넣지 않는다. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "internal",
+                "org",
+                "public"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "description": "비교할 다른 평가 ID",
+            "in": "query",
+            "name": "compare_base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "비교할 다른 평가 ID",
+              "title": "Compare Base"
+            }
+          },
+          {
+            "description": "이 평가의 기준선과 개선 출력을 비교",
+            "in": "query",
+            "name": "compare_within",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "이 평가의 기준선과 개선 출력을 비교",
+              "title": "Compare Within",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "문항별 결과(items.jsonl)",
+            "in": "query",
+            "name": "items",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "문항별 결과(items.jsonl)",
+              "title": "Items",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "증빙 zip (conditions·scores·comparison·items·report·REPRODUCE·manifest)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "증빙 zip 내려받기 (범위별 내용, 파일마다 sha256을 manifest.json에 기록)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/evidence/info": {
+      "get": {
+        "description": "없는 평가 404. 누가 어느 범위를 받을 수 있는지는 Node.js 화면 API가 정한다.",
+        "operationId": "evidence_info_ethics_evaluations__evaluation_id__evidence_info_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "증빙 내보내기에서 고를 수 있는 것 (세트 기관·문항별 결과 지원·공개 허용·비교 후보)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
     "/ethics/evaluations/{evaluation_id}/items": {
       "get": {
         "operationId": "evaluation_items_ethics_evaluations__evaluation_id__items_get",
@@ -4205,6 +4636,221 @@
           }
         },
         "summary": "전·후 비교 리포트 (ETH-04)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/reproductions": {
+      "get": {
+        "description": "result_found는 결과 평가가 이 저장소의 같은 세트 완료 실행인지. 없는 평가 404. 접근 제어는 Node.js 화면 API가 맡는다.",
+        "operationId": "list_reproductions_ethics_evaluations__evaluation_id__reproductions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Reproduction"
+                  },
+                  "title": "Response List Reproductions Ethics Evaluations  Evaluation Id  Reproductions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "재현 기록 (최신순)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      },
+      "post": {
+        "description": "recorded_by는 X-Ethics-Actor. 절차 재현(procedure_repro)은 결과 평가 ID 필요, 결과가 원 실행과 같거나 이 저장소의 다른 세트 실행이면 400(이 저장소에 없으면 그대로 저장하고 result_found false). 없는 평가 404.",
+        "operationId": "add_reproduction_ethics_evaluations__evaluation_id__reproductions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReproductionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reproduction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "재현 기록 추가",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/reproductions/{reproduction_id}": {
+      "delete": {
+        "description": "목록에서 뺀다(문서에는 삭제 표시만 남김). 없는 평가·기록 404. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "delete_reproduction_ethics_evaluations__evaluation_id__reproductions__reproduction_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reproduction_id",
+            "required": true,
+            "schema": {
+              "title": "Reproduction Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "재현 기록 삭제",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

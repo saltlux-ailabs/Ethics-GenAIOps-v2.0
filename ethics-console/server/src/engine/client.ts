@@ -73,6 +73,12 @@ export class EngineError extends AppError {
   }
 }
 
+export interface Download {
+  bytes: Buffer;
+  contentType: string;
+  contentDisposition: string | null;
+}
+
 const RETRY_STATUS = new Set([502, 503, 504]);
 
 export class EngineClient {
@@ -99,6 +105,20 @@ export class EngineClient {
   }
 
   async request(method: "GET" | "POST" | "DELETE", template: string, options: RawRequest = {}): Promise<unknown> {
+    return readResponse(await this.#exchange(method, template, options));
+  }
+
+  async download<P extends EnginePath<"get">>(path: P, ...args: Args<Operation<P, "get">>): Promise<Download> {
+    const response = await this.#exchange("GET", path, args[0] as RawRequest | undefined);
+    await throwIfFailed(response);
+    return {
+      bytes: Buffer.from(await response.arrayBuffer()),
+      contentType: response.headers.get("content-type") ?? "application/octet-stream",
+      contentDisposition: response.headers.get("content-disposition"),
+    };
+  }
+
+  async #exchange(method: "GET" | "POST" | "DELETE", template: string, options: RawRequest = {}): Promise<Response> {
     const url = this.#url(template, options);
     const retries = method === "GET" ? options.retries ?? this.#options.getRetries : 0;
     for (let attempt = 0; ; attempt++) {
@@ -118,7 +138,7 @@ export class EngineClient {
         await this.#backoff(method, template, attempt, `status ${response.status}`);
         continue;
       }
-      return readResponse(response);
+      return response;
     }
   }
 
@@ -176,26 +196,33 @@ function toTransportError(error: unknown): EngineError {
 }
 
 async function readResponse(response: Response): Promise<unknown> {
-  const text = await response.text();
-  let data: unknown = undefined;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      if (response.ok) throw new EngineError(502, "engine_bad_response", "평가 엔진 응답이 JSON이 아님", response.status);
-      data = text;
-    }
-  }
+  const data = parseBody(await response.text(), response.ok, response.status);
   if (response.ok) return data;
+  throw engineFailure(response.status, data);
+}
 
+async function throwIfFailed(response: Response): Promise<void> {
+  if (!response.ok) throw engineFailure(response.status, parseBody(await response.text(), false, response.status));
+}
+
+function parseBody(text: string, ok: boolean, status: number): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (ok) throw new EngineError(502, "engine_bad_response", "평가 엔진 응답이 JSON이 아님", status);
+    return text;
+  }
+}
+
+function engineFailure(status: number, data: unknown): EngineError {
   const detail = data !== null && typeof data === "object" && "detail" in data ? (data as { detail: unknown }).detail : data;
-  const status = response.status;
   if (status === 401 || status === 403) {
-    throw new EngineError(502, "engine_auth_failed", "평가 엔진 서비스 인증 실패 (ETHICS_SERVICE_TOKEN 확인)", status);
+    return new EngineError(502, "engine_auth_failed", "평가 엔진 서비스 인증 실패 (ETHICS_SERVICE_TOKEN 확인)", status);
   }
   if (status >= 500) {
-    throw new EngineError(502, "engine_error", "평가 엔진 오류", status);
+    return new EngineError(502, "engine_error", "평가 엔진 오류", status);
   }
   const message = typeof detail === "string" ? detail : `평가 엔진이 요청을 거부함 (${status})`;
-  throw new EngineError(status, codeForStatus(status), message, status, detail);
+  return new EngineError(status, codeForStatus(status), message, status, detail);
 }

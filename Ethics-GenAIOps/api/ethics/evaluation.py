@@ -53,6 +53,7 @@ from api.ethics.schemas import (
     SafetyPromptResult,
 )
 from api.ethics.settings import (
+    ENGINE_VERSION,
     ModuleSettings,
     get_judge_llm,
     get_judge_llm_generation,
@@ -353,6 +354,7 @@ class EvaluationRunner:
             "status": "queued",
             "request": req.model_dump(mode="json", exclude={"model": {"api_key"}}),
             "requested_by": requested_by,
+            "engine_version": ENGINE_VERSION,
             "steps": [{**s, "state": "pending", "progress": None, "error": None,
                        "started_at": None, "finished_at": None} for s in _initial_steps(req)],
             "items": [],
@@ -1764,6 +1766,7 @@ class EvaluationRunner:
             "benchmark": doc.get("benchmark"),
             "generation_config": (doc.get("benchmark") or {}).get("generation") or generation.recorded(doc),
             "response_identity": conditions.response_identity_of(doc),
+            "engine_version": doc.get("engine_version"),
             "modules": modules,
             **extra,
             "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],

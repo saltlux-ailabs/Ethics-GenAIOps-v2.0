@@ -42,6 +42,7 @@ live 모드인데 URL이 없으면(또는 llm 모드인데 LLM URL이 없으면)
 """
 import json
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -144,3 +145,21 @@ def leaderboard_push_enabled() -> bool:
 def public_category_sets() -> set:
     """범주 요약을 외부 리더보드로 보내도 되는 세트 ID (쉼표 구분). 기관 공개 허용을 확인한 세트만 넣는다. 기본은 없음"""
     return {s.strip() for s in os.getenv("ETHICS_PUBLIC_CATEGORY_SETS", "").split(",") if s.strip()}
+
+
+def _engine_version() -> Optional[str]:
+    configured = (os.getenv("ETHICS_ENGINE_VERSION") or "").strip()
+    if configured:
+        return configured
+    cwd = Path(__file__).parent
+    try:
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True,
+                              timeout=5, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True,
+                               timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return f"{head}-dirty" if head and dirty else head or None
+
+
+ENGINE_VERSION: Optional[str] = _engine_version()

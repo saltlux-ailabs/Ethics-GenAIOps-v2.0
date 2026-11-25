@@ -233,7 +233,7 @@ def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False
             continue
         if b.get("hidden") and not include_hidden:
             continue
-        entry = {**b, "status": _status(b), "input_modalities": INPUT_MODALITIES[b["modality"]],
+        entry = {**b, "public_evidence": b.get("public_evidence", False), "status": _status(b), "input_modalities": INPUT_MODALITIES[b["modality"]],
                  "metric_sources": _metric_sources(b)}
         if b["id"] == value_judgment.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분

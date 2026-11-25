@@ -62,7 +62,7 @@ describe("run comparison routes", () => {
 
   before(async () => {
     engine = await startFakeEngine(handler);
-    app = testApp({ engine: engineClient(engine.url, { timeoutMs: 50, getRetries: 0 }) });
+    app = testApp({ engine: engineClient(engine.url, { getRetries: 0 }) });
     await app.ready();
     for (const id of ["dev-viewer", "dev-requester", "dev-approver"]) {
       tokens[id] = (await app.inject({ method: "POST", url: "/api/auth/dev-login", payload: { userId: id } })).json().token;

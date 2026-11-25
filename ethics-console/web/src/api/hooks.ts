@@ -2,7 +2,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
+  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
+  Reproduction, ReproductionKind, SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -160,3 +161,39 @@ export const useCompareItem = (target: CompareTarget, key: string | null) =>
     retry: false,
     staleTime: LEADERBOARD_STALE_MS,
   });
+
+export const useEvidenceOptions = (id: string, fixedBase?: string) =>
+  useQuery({
+    queryKey: ["evidence-options", id, fixedBase ?? null],
+    queryFn: () => api<EvidenceOptions>(`/api/evaluations/${encodeURIComponent(id)}/evidence/options${fixedBase ? `?${new URLSearchParams({ compare_base: fixedBase })}` : ""}`),
+    retry: false,
+    staleTime: LEADERBOARD_STALE_MS,
+  });
+
+export const useReproductions = (id: string) =>
+  useQuery({ queryKey: ["reproductions", id], queryFn: () => api<Reproduction[]>(`/api/evaluations/${encodeURIComponent(id)}/reproductions`) });
+
+export interface ReproductionInput {
+  environment: string;
+  kind: ReproductionKind;
+  result_evaluation_id?: string;
+  note?: string;
+}
+
+export function useAddReproduction(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ReproductionInput) =>
+      api<Reproduction>(`/api/evaluations/${encodeURIComponent(id)}/reproductions`, { method: "POST", body }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["reproductions", id] }),
+  });
+}
+
+export function useDeleteReproduction(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (reproductionId: string) =>
+      api<null>(`/api/evaluations/${encodeURIComponent(id)}/reproductions/${encodeURIComponent(reproductionId)}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["reproductions", id] }),
+  });
+}

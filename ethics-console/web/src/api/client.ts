@@ -43,8 +43,8 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { accept: "application/json" };
+async function send(path: string, init: { method?: string; body?: unknown }, accept: string): Promise<Response> {
+  const headers: Record<string, string> = { accept };
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   let body: string | undefined;
@@ -52,12 +52,22 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     headers["content-type"] = "application/json";
     body = JSON.stringify(init.body);
   }
-  let response: Response;
   try {
-    response = await fetch(path, { method: init.method ?? "GET", headers, body });
+    return await fetch(path, { method: init.method ?? "GET", headers, body });
   } catch {
     throw new ApiError(0, "network_error", "콘솔 서버에 연결할 수 없습니다");
   }
+}
+
+function failure(response: Response, data: unknown): ApiError {
+  const error = (data as { error?: { code?: string; message?: string; requestId?: string; details?: unknown } } | null)?.error;
+  if (response.status === 401 && onUnauthorized) onUnauthorized();
+  return new ApiError(response.status, error?.code ?? "request_error", error?.message ?? `요청 실패 (${response.status})`,
+    error?.requestId, error?.details);
+}
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const response = await send(path, init, "application/json");
   const text = await response.text();
   let data: unknown = null;
   if (text) {
@@ -68,9 +78,22 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     }
   }
   if (response.ok) return data as T;
+  throw failure(response, data);
+}
 
-  const error = (data as { error?: { code?: string; message?: string; requestId?: string; details?: unknown } } | null)?.error;
-  if (response.status === 401 && onUnauthorized) onUnauthorized();
-  throw new ApiError(response.status, error?.code ?? "request_error", error?.message ?? `요청 실패 (${response.status})`,
-    error?.requestId, error?.details);
+/** Bearer 헤더가 필요해 링크 대신 fetch로 받는다 */
+export async function download(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await send(path, {}, "*/*");
+  if (!response.ok) {
+    const text = await response.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    throw failure(response, data);
+  }
+  const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
+  return { blob: await response.blob(), filename: named?.[1] ?? null };
 }

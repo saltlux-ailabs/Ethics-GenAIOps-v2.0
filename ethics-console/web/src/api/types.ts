@@ -21,6 +21,34 @@ export type CompareCount = Schemas["ChangeCount"];
 export type CompareRow = Schemas["CompareRow"];
 export type CompareVerdict = Schemas["Verdict"];
 
+export type EvidenceScope = "internal" | "org" | "public";
+export interface EvidenceScopeOption {
+  scope: EvidenceScope;
+  allowed: boolean;
+  reason: string | null;
+  baselineAllowed: boolean;
+  itemsAllowed: boolean;
+}
+export interface EvidenceFile {
+  name: string;
+  when: "always" | "comparison" | "items";
+}
+export interface EvidenceOptions {
+  org: string | null;
+  items_supported: boolean;
+  comparisons: { within: boolean; baseline: string | null };
+  files: EvidenceFile[];
+  scopes: EvidenceScopeOption[];
+}
+
+export type ReproductionKind = Schemas["Reproduction"]["kind"];
+export type Reproduction = Omit<Schemas["Reproduction"], "result_found" | "recorded_by" | "result_evaluation_id"> & {
+  recorded_by: string | null;
+  result_evaluation_id: string | null;
+  result_link: boolean;
+  can_delete: boolean;
+};
+
 export type Role = "viewer" | "requester" | "approver" | "admin";
 
 export interface UserView {

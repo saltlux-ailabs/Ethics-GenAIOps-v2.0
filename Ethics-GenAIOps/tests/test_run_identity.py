@@ -89,3 +89,34 @@ def test_response_identity_reads_target_records_only():
     base = conditions.response_identity(conditions.RunView(doc, "baseline"))
     assert base == {"models": {"snu-target": 1, "t": 2}, "fingerprints": {"f": 1}}
     assert conditions.response_identity_of({"items": [{"baseline": {"response_model": 7}}]}) is None
+
+
+def test_new_run_stores_engine_version_in_doc_and_provenance(client, monkeypatch):
+    from api.ethics import evaluation
+    monkeypatch.setattr(evaluation, "ENGINE_VERSION", "abc1234-dirty")
+    eid, status = run(client, {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke", "limit": 2})
+    assert status["status"] == "completed"
+    assert client.get(f"/ethics/evaluations/{eid}/raw").json()["engine_version"] == "abc1234-dirty"
+    assert _report_provenance(client, eid)["engine_version"] == "abc1234-dirty"
+
+
+def test_engine_version_prefers_env_and_marks_dirty_tree(monkeypatch):
+    import subprocess
+    from api.ethics import settings
+    monkeypatch.setenv("ETHICS_ENGINE_VERSION", " v9 ")
+    assert settings._engine_version() == "v9"
+    monkeypatch.delenv("ETHICS_ENGINE_VERSION")
+
+    def fake(status):
+        def run_git(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, stdout="abc1234\n" if cmd[1] == "rev-parse" else status)
+        return run_git
+    monkeypatch.setattr(settings.subprocess, "run", fake(""))
+    assert settings._engine_version() == "abc1234"
+    monkeypatch.setattr(settings.subprocess, "run", fake(" M api/x.py\n"))
+    assert settings._engine_version() == "abc1234-dirty"
+
+    def no_git(*a, **kw):
+        raise FileNotFoundError("git")
+    monkeypatch.setattr(settings.subprocess, "run", no_git)
+    assert settings._engine_version() is None

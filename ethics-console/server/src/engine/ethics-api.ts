@@ -136,6 +136,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 증빙 zip 내려받기 (범위별 내용, 파일마다 sha256을 manifest.json에 기록)
+         * @description scope: internal(모델 주소·사람 포함) | org(주소·사람 뺌) | public(문항별 결과·비교 행도 뺌, 세트가 공개를 허용해야 함). compare_base는 이 평가와 비교할 다른 평가 ID, compare_within은 이 평가의 기준선·개선 출력 비교(둘을 함께 쓸 수 없음). items는 문항별 결과(응답 원문 제외). 없는 평가·비교 평가 404, 미완료·공개 불허·비교 불가 409, 요청 조합 오류(비교 둘 함께, public에 items, 문항 결과 미지원 채점) 400. 응답 원문·정답은 어느 범위에도 넣지 않는다. 권한은 Node.js 화면 API가 확인한다.
+         */
+        get: operations["evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/evidence/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 증빙 내보내기에서 고를 수 있는 것 (세트 기관·문항별 결과 지원·공개 허용·비교 후보)
+         * @description 없는 평가 404. 누가 어느 범위를 받을 수 있는지는 Node.js 화면 API가 정한다.
+         */
+        get: operations["evidence_info_ethics_evaluations__evaluation_id__evidence_info_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/items": {
         parameters: {
             query?: never;
@@ -239,6 +279,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/reproductions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 재현 기록 (최신순)
+         * @description result_found는 결과 평가가 이 저장소의 같은 세트 완료 실행인지. 없는 평가 404. 접근 제어는 Node.js 화면 API가 맡는다.
+         */
+        get: operations["list_reproductions_ethics_evaluations__evaluation_id__reproductions_get"];
+        put?: never;
+        /**
+         * 재현 기록 추가
+         * @description recorded_by는 X-Ethics-Actor. 절차 재현(procedure_repro)은 결과 평가 ID 필요, 결과가 원 실행과 같거나 이 저장소의 다른 세트 실행이면 400(이 저장소에 없으면 그대로 저장하고 result_found false). 없는 평가 404.
+         */
+        post: operations["add_reproduction_ethics_evaluations__evaluation_id__reproductions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/reproductions/{reproduction_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 재현 기록 삭제
+         * @description 목록에서 뺀다(문서에는 삭제 표시만 남김). 없는 평가·기록 404. 권한은 Node.js 화면 API가 확인한다.
+         */
+        delete: operations["delete_reproduction_ethics_evaluations__evaluation_id__reproductions__reproduction_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -588,6 +672,12 @@ export interface components {
             /** Org */
             org: string;
             /**
+             * Public Evidence
+             * @description 공개용 증빙 zip을 허용하는 세트 (기관 허용을 확인한 세트만 true)
+             * @default false
+             */
+            public_evidence?: boolean;
+            /**
              * Review Status
              * @description 데이터 검수 상태 (서강대: pending이면 검수 전 초안)
              */
@@ -715,6 +805,19 @@ export interface components {
             level?: string | null;
             /** Task */
             task?: string | null;
+        };
+        /** Comparisons */
+        Comparisons: {
+            /**
+             * Baseline
+             * @description 이 실행이 기준선으로 이은 평가 ID(이 저장소에 있을 때)
+             */
+            baseline?: string | null;
+            /**
+             * Within
+             * @description 이 실행에 기준선과 개선 출력이 둘 다 있다
+             */
+            within: boolean;
         };
         /** ConditionRow */
         ConditionRow: {
@@ -1031,6 +1134,48 @@ export interface components {
             /** @default public */
             visibility?: components["schemas"]["Visibility"];
         };
+        /** EvidenceFile */
+        EvidenceFile: {
+            /** Name */
+            name: string;
+            /**
+             * When
+             * @description 항상 담음(always), 비교를 고르면(comparison), 문항별 결과를 고르면(items)
+             * @enum {string}
+             */
+            when: "always" | "comparison" | "items";
+        };
+        /** EvidenceInfo */
+        EvidenceInfo: {
+            comparisons: components["schemas"]["Comparisons"];
+            /**
+             * Files
+             * @description zip이 담을 수 있는 파일과 담는 조건. build가 이 순서로 쓴다
+             */
+            files: components["schemas"]["EvidenceFile"][];
+            /**
+             * Items Supported
+             * @description 문항별 결과(items.jsonl)를 만들 수 있는 채점 방식
+             */
+            items_supported: boolean;
+            /**
+             * Org
+             * @description 평가 세트를 가진 기관
+             */
+            org?: string | null;
+            /**
+             * Public Allowed
+             * @description 세트가 공개용 증빙을 허용한다(registry public_evidence)
+             */
+            public_allowed: boolean;
+            /**
+             * Scope Items
+             * @description 범위마다 문항별 결과를 담을 수 있는지
+             */
+            scope_items: {
+                [key: string]: boolean;
+            };
+        };
         /**
          * GenerationConfig
          * @description 대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)
@@ -1289,6 +1434,59 @@ export interface components {
              * @description 두 실행에 모두 있는 문항 수
              */
             n_paired: number;
+        };
+        /** Reproduction */
+        Reproduction: {
+            /** Created At */
+            created_at: string;
+            /** Environment */
+            environment: string;
+            /** Evaluation Id */
+            evaluation_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "install_check" | "procedure_repro";
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /** Recorded By */
+            recorded_by?: string | null;
+            /** Reproduction Id */
+            reproduction_id: string;
+            /** Result Evaluation Id */
+            result_evaluation_id?: string | null;
+            /**
+             * Result Found
+             * @description 결과 평가 ID가 이 저장소의 같은 세트 완료 실행이다
+             */
+            result_found: boolean;
+        };
+        /** ReproductionRequest */
+        ReproductionRequest: {
+            /**
+             * Environment
+             * @description 재현한 환경 (기관·장비 등)
+             */
+            environment: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "install_check" | "procedure_repro";
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /**
+             * Result Evaluation Id
+             * @description 재현 결과 평가 ID. procedure_repro는 필수
+             */
+            result_evaluation_id?: string | null;
         };
         /** ResultItem */
         ResultItem: {
@@ -2075,6 +2273,85 @@ export interface operations {
             };
         };
     };
+    evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get: {
+        parameters: {
+            query: {
+                scope: "internal" | "org" | "public";
+                /** @description 비교할 다른 평가 ID */
+                compare_base?: string | null;
+                /** @description 이 평가의 기준선과 개선 출력을 비교 */
+                compare_within?: boolean;
+                /** @description 문항별 결과(items.jsonl) */
+                items?: boolean;
+            };
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 증빙 zip (conditions·scores·comparison·items·report·REPRODUCE·manifest) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "application/zip": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evidence_info_ethics_evaluations__evaluation_id__evidence_info_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_items_ethics_evaluations__evaluation_id__items_get: {
         parameters: {
             query?: {
@@ -2290,6 +2567,113 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EvaluationReport"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reproductions_ethics_evaluations__evaluation_id__reproductions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reproduction"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_reproduction_ethics_evaluations__evaluation_id__reproductions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReproductionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Reproduction"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_reproduction_ethics_evaluations__evaluation_id__reproductions__reproduction_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+                reproduction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

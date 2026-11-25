@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Tuple
 
 from pydantic import BaseModel, Field
 
-from api.ethics import classification_bench, keti_bench, kculture_vqa, value_judgment
+from api.ethics import classification_bench, keti_bench, kculture_vqa, safety_scores, value_judgment
 from api.ethics.conditions import (
     ConditionRow,
     RunView,
@@ -278,7 +278,7 @@ READERS: Dict[str, Reader] = {
     keti_bench.SCORERS[keti_bench.KMME_ID]: _stored_reader(_kmme_metrics),
     kculture_vqa.SCORER: _stored_reader(_kculture_metrics),
     classification_bench.SCORER: _stored_reader(_cls_metrics),
-    "safety_judge": ItemReader(_judge_fn, _response_text, _judge_metrics),
+    safety_scores.SCORER: ItemReader(_judge_fn, _response_text, _judge_metrics),
     value_judgment.SCORER: ItemReader(_ku_fn, _judgment_text, _ku_metrics),
 }
 
