@@ -413,6 +413,8 @@ th .small { white-space: normal; font-weight: 400; }
 .request-form-fields .choice b { color: var(--fg); }
 .request-set-choice-cards .choice b { display: inline; }
 .request-set-choice-cards .choice b + span { margin-inline-start: 5px; }
+.request-report-option { align-items: center; }
+.request-report-option .choice { flex: 0 1 auto; align-items: center; }
 .request-improvement-cards, .request-visibility { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 8px; }
 @media (max-width: 1050px) {
   .request-layout { grid-template-columns: minmax(0, 1fr); }

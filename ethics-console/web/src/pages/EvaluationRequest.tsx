@@ -50,10 +50,10 @@ function Choice({ name, checked, onChange, title, disabled, description }: {
   );
 }
 
-function Check({ checked, onChange, title }: { checked: boolean; onChange: () => void; title: string }) {
+function Check({ checked, onChange, title, disabled }: { checked: boolean; onChange: () => void; title: string; disabled?: boolean }) {
   return (
-    <label className="choice">
-      <input type="checkbox" checked={checked} onChange={onChange} />
+    <label className={disabled ? "choice off" : "choice"}>
+      <input type="checkbox" checked={checked} onChange={onChange} disabled={disabled} />
       <span><b>{title}</b></span>
     </label>
   );
@@ -211,7 +211,7 @@ function GenerationSettings({ fields, errors, set }: {
   );
 }
 
-type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision"> & GenerationFields & { visibility: Draft["visibility"] | null };
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision"> & GenerationFields & { visibility: Draft["visibility"] | null; feedbackReport: boolean };
 type FieldErrors = Record<string, string>;
 
 function ImprovementChoices({ id, draft, setDraft, disabled, additional = false }: {
@@ -476,7 +476,7 @@ export function EvaluationRequestPage() {
   const previousStep = useRef(step);
   const [model, setModel] = useState<ModelFields>({
     modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey, modelRevision: DEFAULT_DRAFT.modelRevision,
-    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null,
+    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null, feedbackReport: false,
   });
   const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -497,6 +497,9 @@ export function EvaluationRequestPage() {
   const sets = allSets.filter((b) => b.modality === modality)
     .sort((a, b) => Number(unavailableReason(a) !== null) - Number(unavailableReason(b) !== null));
   const requestCount = selectedIds.size + Number(runImprovement);
+  // 개선 보고서는 레지스트리가 지원한다고 한 세트에만 붙는다(서울대 멀티턴 등은 제외)
+  const reportableSets = [...selectedSets, ...(runImprovement && smokeSet ? [smokeSet] : [])].filter((b) => b.feedback_report);
+  const feedbackReport = model.feedbackReport && reportableSets.length > 0;
   const hasAcceptedRuns = Boolean(submitFailure?.acceptedIds.length);
   const improvementLabel = smokeDraft && (runImprovement
     ? `성균관대 ${smokeDraft.guidelineMode === "fast" ? "Fast" : "Expert"} 추가 실행`
@@ -734,6 +737,24 @@ export function EvaluationRequestPage() {
                 <Choice name="visibility" checked={model.visibility === "internal"} onChange={() => setModelField("visibility", "internal")} title="내부" description={VISIBILITY_INFO.internal} />
               </div>
               {errors.visibility && <span className="small err-text" role="alert">{errors.visibility}</span>}
+              <div className="row request-report-option">
+                <Check title="개선 보고서" checked={feedbackReport} disabled={reportableSets.length === 0}
+                  onChange={() => setModelField("feedbackReport", !model.feedbackReport)} />
+                <InfoButton title="개선 보고서" className="info-btn request-dataset-info">
+                  <section>
+                    <h3>들어가는 것</h3>
+                    <p>평가가 끝나면 비율이 낮은 구간, 취약한 문항 몇 개, 다음 개선 방향을 정리한 보고서를 씁니다. 관측과 가설만 말하며 학습 효과를 단정하지 않습니다.</p>
+                  </section>
+                  <section>
+                    <h3>저장·열람</h3>
+                    <p>문항·출력 발췌가 저장됩니다. 요청자 본인과 권한 사용자만 볼 수 있습니다. 작성 모델이 실제 모델이면 발췌가 그 모델 서버로 전달됩니다.</p>
+                  </section>
+                  <section>
+                    <h3>적용 범위</h3>
+                    <p>서울대 멀티턴은 자체 보고서가 있어 쓸 수 없고, 지원하지 않는 세트는 이 선택이 꺼집니다. 고르지 않아도 끝난 평가의 리포트에서 나중에 쓸 수 있습니다.</p>
+                  </section>
+                </InfoButton>
+              </div>
               <p className="note">접수 후 Evaluation History에서 진행 상태를 확인할 수 있습니다.</p>
             </>}
             {submitFailure && step === 3 && (
@@ -762,6 +783,7 @@ export function EvaluationRequestPage() {
                 </ul>
               ) : <span className="muted">선택 전</span>}</dd></div>
               <div><dt>개선 기법</dt><dd>{improvementLabel ?? <span className="muted">선택 전</span>}</dd></div>
+              <div><dt>개선 보고서</dt><dd>{feedbackReport ? "사용" : <span className="muted">사용 안 함</span>}</dd></div>
               <div><dt>공개 범위</dt><dd>{model.visibility ? (model.visibility === "public" ? "공개" : "내부") : <span className="muted">선택 전</span>}</dd></div>
             </dl>
           </aside>

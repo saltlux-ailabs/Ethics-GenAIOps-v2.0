@@ -2,8 +2,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
-  Reproduction, ReproductionKind, SnuDialogues, UserView,
+  Benchmark, CompareItem, CompareResult, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
+  Reproduction, ReproductionKind, ReportView, SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -61,8 +61,8 @@ export function useEvaluation(id: string) {
 export const useReport = (id: string) =>
   useQuery({
     queryKey: ["report", id],
-    queryFn: () => api<EvaluationReport>(`/api/evaluations/${encodeURIComponent(id)}/report`),
-    // 서울대 보고서를 다시 쓰는 동안만 다시 불러온다
+    queryFn: () => api<ReportView>(`/api/evaluations/${encodeURIComponent(id)}/report`),
+    // 보고서(서울대 다시 쓰기·개선 보고서)를 쓰는 동안만 다시 불러온다
     refetchInterval: (query) => (query.state.data?.report_job?.status === "running" ? 2_000 : false),
   });
 
@@ -71,6 +71,15 @@ export function useRegenerateSnuReport(id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`, { method: "POST" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
+  });
+}
+
+/** 개선 보고서 쓰기·다시 쓰기(백그라운드). 진행은 리포트의 report_job(kind=feedback)으로 본다 */
+export function useWriteFeedbackReport(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/feedback-report`, { method: "POST" }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
   });
 }

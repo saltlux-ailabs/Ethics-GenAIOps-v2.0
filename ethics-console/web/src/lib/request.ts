@@ -46,6 +46,8 @@ export interface Draft {
   snuCategories: SnuCategory[];
   snuOrders: "AB_BA" | "AB" | "BA";
   snuRepetitions: string;
+  /** 평가가 끝나면 개선 보고서를 쓴다. 레지스트리의 feedback_report가 true인 세트에만 보낸다 */
+  feedbackReport: boolean;
 }
 
 export const DEFAULT_DRAFT: Draft = {
@@ -53,7 +55,7 @@ export const DEFAULT_DRAFT: Draft = {
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
   clsLevel: "all", clsInputFormat: "messages",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
-  snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3",
+  snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false,
 };
 
 export type SetKind = "generation" | "ku" | "keti" | "snu" | "sogang" | "cls" | "other";
@@ -205,6 +207,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     else body.keti_level = draft.ketiLevel;
   }
   if (Object.keys(generation).length) body.generation_config = generation;
+  if (draft.feedbackReport && benchmark.feedback_report) body.feedback_report = true;
   if (draft.baselineResultId.trim() && body.improvement !== "ku_profile") body.baseline_result_id = draft.baselineResultId.trim();
   return { body: body as Partial<EvaluationRequest>, errors };
 }

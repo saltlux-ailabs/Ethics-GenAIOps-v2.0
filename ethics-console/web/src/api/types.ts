@@ -10,6 +10,9 @@ export type EvaluationStatus = Schemas["EvaluationStatus"];
 export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
+/** 화면 서버가 돌려주는 리포트. 개선 보고서를 볼 권한이 없으면 보고서를 비우고 hidden을 켠다 */
+export type ReportView = EvaluationReport & { feedback_report_hidden?: boolean };
+export type FeedbackReportData = Schemas["FeedbackReport"];
 export type LeaderboardRow = Schemas["LeaderboardRow"];
 export type CompareOutputs = "all" | "except_task1" | "none";
 export type CompareResult = Schemas["CompareResult"] & { outputs: CompareOutputs };

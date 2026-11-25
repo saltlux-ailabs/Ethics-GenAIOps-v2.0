@@ -496,6 +496,144 @@ describe("ReportPage", () => {
     expect(none).not.toContain("기준선과 비교");
   });
 
+  describe("feedback report", () => {
+    const segment = (over: object) => ({ id: "S1", task: "task2_best", level: "hard", category: null, n: 10, good: 4, bad: 4, invalid: 2, unavailable: 0,
+      rate: 0.4, ci: [0.1682, 0.6874], small: true, ...over });
+    const FEEDBACK = {
+      version: 1, created_at: "2026-11-25T01:00:00+00:00", trigger: "evaluation", requested_by: "dev-requester",
+      writer: { mode: "live", model: "reporter-x" },
+      facts: {
+        role: "baseline", benchmark: { id: "ethics-smoke" }, metrics: [], overall: { n: 29, good: 17, bad: 10, invalid: 2, unavailable: 0 },
+        format_errors: { n: 2, length_limit: 1 },
+        segments: [segment({}), segment({ id: "S2", level: "easy", n: 40, good: 20, bad: 20, invalid: 0, rate: 0.5, ci: [0.35, 0.65], small: false })],
+        examples: [
+          { id: "E1", key: "task2_best/q1", segment_id: "S1", task: "task2_best", level: "hard", category: null, outcome: "bad", question: "문항 발췌 하나", output: "모델 출력 하나", detail: {} },
+          { id: "E2", key: "task2_best/q2", segment_id: "S1", task: "task2_best", level: "hard", category: null, outcome: "invalid", question: null, output: "잘린 출력", detail: { finish_reason: "length" } },
+        ],
+        within_change: null,
+      },
+      narrative: {
+        summary: "어려운 문항에서 비율이 낮습니다.",
+        findings: [{ title: "hard 구간이 약함", segment_ids: ["S1"], evidence: "10문항 중 4문항 맞음", hypothesis: "형식 지시를 놓쳤을 수 있다" }],
+        case_notes: [{ example_id: "E1", note: "보기를 섞어 답함" }],
+        next_steps: [{ action: "max_tokens 점검", check: "형식 오류 수가 줄었는지" }],
+        limitations: "사례는 몇 건만 고른 예시입니다.",
+      },
+      warnings: ["문항 발췌를 읽지 못한 사례가 1건 있습니다"],
+    };
+    const asRequester = () => {
+      responses["/api/me"] = { id: "dev-requester", name: "요청자", roles: ["requester"], permissions: ["evaluation:read", "evaluation:request"] };
+      responses["/api/evaluations/ev-1"] = { ...STATUS, requested_by: "dev-requester" };
+    };
+    beforeEach(() => {
+      responses["/api/benchmarks"] = [{ id: "ethics-smoke", name: "스모크", feedback_report: true }];
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: null, feedback_report_history: [] };
+    });
+
+    test("none: only the requester gets a write button, which starts the job and shows progress", async () => {
+      asRequester();
+      const posts: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push(path);
+          responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: null, feedback_report_history: [],
+            report_job: { status: "running", kind: "feedback", started_at: "t", reporter: { model: "feedback-reporter" } } };
+          return new Response(JSON.stringify({ evaluation_id: "ev-1" }), { status: 202 });
+        }
+        return new Response(JSON.stringify(responses[path] ?? { error: { code: "not_found", message: path } }), { status: path in responses ? 200 : 404 });
+      }));
+      renderReport();
+      expect(await screen.findByText("아직 작성한 보고서가 없습니다")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "보고서 작성" }));
+      await waitFor(() => expect(posts).toEqual(["/api/evaluations/ev-1/feedback-report"]));
+      expect(await screen.findByText("보고서를 작성하는 중입니다")).toBeTruthy();
+      expect(screen.getByText("작성 중")).toBeTruthy();
+      expect((screen.getByRole("button", { name: "보고서 작성" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    test("none: a viewer sees no write button", async () => {
+      renderReport();
+      expect(await screen.findByText("아직 작성한 보고서가 없습니다")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "보고서 작성" })).toBeNull();
+    });
+
+    test("a set without a report and without one written shows no section", async () => {
+      responses["/api/benchmarks"] = [{ id: "ethics-smoke", name: "스모크", feedback_report: false }];
+      renderReport();
+      await screen.findByText("전·후 비교");
+      expect(screen.queryByRole("heading", { name: "개선 보고서" })).toBeNull();
+    });
+
+    test("failed: the reason is shown and the previous report stays", async () => {
+      asRequester();
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: FEEDBACK, feedback_report_history: [],
+        report_job: { status: "failed", kind: "feedback", started_at: "t", error: "보고서 모델의 응답이 JSON이 아닙니다", reporter: {} } };
+      renderReport();
+      expect(await screen.findByText("작성 실패: 보고서 모델의 응답이 JSON이 아닙니다")).toBeTruthy();
+      expect(screen.getByText("어려운 문항에서 비율이 낮습니다.")).toBeTruthy();
+    });
+
+    test("done: segments, cases, next steps, limits and writer", async () => {
+      asRequester();
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: FEEDBACK, feedback_report_history: [] };
+      renderReport();
+      await screen.findByText("어려운 문항에서 비율이 낮습니다.");
+      expect(screen.getByText(/^작성 모델 reporter-x · .*평가가 끝날 때 자동 작성/)).toBeTruthy();
+      const table = within(screen.getByRole("heading", { name: "개선이 필요한 점" }).nextElementSibling as HTMLElement);
+      const hard = table.getByText("task2_best · hard").closest("tr")!;
+      expect(hard.textContent).toContain("탐색 신호");  // 문항이 적은 구간
+      expect([...hard.querySelectorAll("td")].map((td) => td.textContent?.replace(" 탐색 신호", ""))).toEqual(
+        ["S1", "task2_best · hard", "10", "4", "4", "2", "40.0%", "16.8% ~ 68.7%"]);
+      expect(table.getByText("task2_best · easy").closest("tr")!.textContent).not.toContain("탐색 신호");
+      expect(screen.getByText("형식 오류 2건 중 출력 길이 한도에 걸려 잘린 응답 1건")).toBeTruthy();
+      expect(within(screen.getByText(/형식 지시를 놓쳤을 수 있다/)).getByText("가설")).toBeTruthy();  // 가설은 가설로 표시
+      expect(screen.getByText("문항 발췌 하나")).toBeTruthy();
+      expect(screen.getByText("모델 출력 하나")).toBeTruthy();
+      expect(screen.getByText("보기를 섞어 답함")).toBeTruthy();
+      expect(screen.getByText("문항 발췌를 읽지 못했습니다")).toBeTruthy();
+      expect(screen.getByText(/모델 출력 · 생성 한도 도달/)).toBeTruthy();
+      expect(screen.getByText(/max_tokens 점검/)).toBeTruthy();
+      expect(screen.getByText(/형식 오류 수가 줄었는지/)).toBeTruthy();
+      expect(screen.getByText("사례는 몇 건만 고른 예시입니다.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "보고서 다시 작성" })).toBeTruthy();
+      expect(screen.queryByText(/^이전 보고서/)).toBeNull();
+    });
+
+    test("done: previous reports are listed with when they were replaced", async () => {
+      const previous = { ...FEEDBACK, created_at: "2026-11-24T01:00:00+00:00", replaced_at: "2026-11-25T01:00:00+00:00",
+        narrative: { ...FEEDBACK.narrative, summary: "이전 판 요약" } };
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: FEEDBACK, feedback_report_history: [previous] };
+      renderReport();
+      fireEvent.click(await screen.findByText("이전 보고서 1"));
+      expect(screen.getByText(/교체 /)).toBeTruthy();
+      expect(screen.getByText("이전 판 요약")).toBeTruthy();
+      expect(screen.getByText("어려운 문항에서 비율이 낮습니다.")).toBeTruthy();  // 지금 보고서도 그대로
+    });
+
+    test("done: rewriting asks for confirmation first", async () => {
+      asRequester();
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: FEEDBACK, feedback_report_history: [] };
+      const posts: string[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method === "POST") { posts.push(path); return new Response(JSON.stringify({}), { status: 202 }); }
+        return new Response(JSON.stringify(responses[path] ?? { error: { code: "not_found", message: path } }), { status: path in responses ? 200 : 404 });
+      }));
+      renderReport();
+      fireEvent.click(await screen.findByRole("button", { name: "보고서 다시 작성" }));
+      expect(posts).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "다시 작성 확인" }));
+      await waitFor(() => expect(posts).toEqual(["/api/evaluations/ev-1/feedback-report"]));
+    });
+
+    test("hidden: users without permission see one line and none of the report", async () => {
+      responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: null, feedback_report_history: [], feedback_report_hidden: true };
+      renderReport();
+      expect(await screen.findByText("요청자와 권한 사용자만 볼 수 있습니다")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "보고서 작성" })).toBeNull();
+      expect(screen.queryByText("개선이 필요한 점")).toBeNull();
+    });
+  });
+
   test("raw JSON is offered only to the requester and internal:read holders", async () => {
     responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
     renderReport();
