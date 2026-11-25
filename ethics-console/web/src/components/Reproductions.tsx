@@ -124,8 +124,8 @@ export function Reproductions({ runId }: { runId: string }) {
                     <td className="l"><span className={`badge ${KINDS[row.kind].badge}`}>{KINDS[row.kind].label}</span></td>
                     <td className="l nowrap"><ResultCell row={row} /></td>
                     <td className="l"><DiffCell runId={runId} row={row} /></td>
-                    <td className="l">{row.recorded_by ?? <span className="muted">{DASH}</span>}</td>
-                    <td className="l">{dateTime(row.created_at)}</td>
+                    <td className="l nowrap">{row.recorded_by ?? <span className="muted">{DASH}</span>}</td>
+                    <td className="l nowrap">{dateTime(row.created_at)}</td>
                     <td><DeleteCell runId={runId} row={row} /></td>
                   </tr>
                 ))}
