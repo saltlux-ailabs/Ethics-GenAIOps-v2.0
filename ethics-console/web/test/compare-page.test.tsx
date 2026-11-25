@@ -76,15 +76,27 @@ const RESULT: Anything = {
 let result: Anything;
 let calls: string[];
 let itemFails: number | null;
+let evidenceOptions: Anything | null;
+let saved: string[];
+
+const EVIDENCE_OPTIONS = {
+  org: "KETI", items_supported: true, comparisons: { within: false, baseline: null },
+  scopes: [{ scope: "internal", allowed: true, reason: null, baseline: true }, { scope: "org", allowed: false, reason: "승인자만", baseline: true },
+    { scope: "public", allowed: false, reason: "세트 허용 없음", baseline: false }],
+};
 
 beforeEach(() => {
   setToken("test-token");
   result = RESULT;
   calls = [];
   itemFails = null;
+  evidenceOptions = null;
+  saved = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     calls.push(path);
     const url = new URL(path, "http://console");
+    if (url.pathname.endsWith("/evidence/options")) return evidenceOptions ? Response.json(evidenceOptions) : Response.json({ error: { code: "forbidden", message: "권한 없음" } }, { status: 403 });
+    if (url.pathname.endsWith("/evidence")) return new Response(new Blob(["zip"]), { headers: { "content-disposition": 'attachment; filename="evidence-ev-b-internal.zip"' } });
     if (url.pathname === "/api/benchmarks") return Response.json([{ id: "keti-koevd-compact", name: "KoEVD-Compact" }]);
     if (url.pathname === "/api/compare") return Response.json(result);
     if (url.pathname === "/api/compare/item") {
@@ -343,6 +355,7 @@ describe("RunComparisonPage", () => {
       const url = new URL(path, "http://console");
       if (url.pathname === "/api/benchmarks") return Response.json([]);
       if (url.pathname === "/api/compare") return Response.json(RESULT);
+      if (url.pathname.endsWith("/evidence/options")) return Response.json({ error: { code: "forbidden", message: "권한 없음" } }, { status: 403 });
       return Response.json({ key: "task1/item-0", task: "task1",
         base: { text: "\n  앞뒤 공백  \n", parsed: "A", parse_status: "ok", finish_reason: "stop" },
         cand: { text: "x", parsed: null, parse_status: "invalid", finish_reason: "length" } });
@@ -386,6 +399,59 @@ describe("RunComparisonPage", () => {
     expect(screen.queryByRole("button", { name: "기준·비교 바꾸기" })).toBeNull();
     expect(screen.getByText("개선 출력")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Evaluation Runs" }).getAttribute("href")).toBe("/history/runs?run=ev-a");
+  });
+
+  describe("증빙 내보내기", () => {
+    beforeEach(() => {
+      URL.createObjectURL = vi.fn(() => "blob:evidence");
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click(this: HTMLAnchorElement) { saved.push(this.download); });
+      evidenceOptions = EVIDENCE_OPTIONS;
+    });
+
+    test("exports the compare-side run with the pair fixed and checked", async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      expect(calls).toContain("/api/evaluations/ev-b/evidence/options?compare_base=ev-a");
+      const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
+      const box = dialog.getByRole("checkbox", { name: "비교 결과 · ev-a 대비" }) as HTMLInputElement;
+      expect(box.checked).toBe(true);
+      expect(dialog.queryByRole("combobox")).toBeNull();
+      expect(dialog.getByText("comparison.json")).toBeTruthy();
+      expect((dialog.getByRole("radio", { name: /기관 전달/ }) as HTMLInputElement).disabled).toBe(true);
+      fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
+      await waitFor(() => expect(saved).toEqual(["evidence-ev-b-internal.zip"]));
+      expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal&compare_base=ev-a");
+    });
+
+    test("the pair can be left out of the zip", async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
+      fireEvent.click(dialog.getByRole("checkbox", { name: "비교 결과 · ev-a 대비" }));
+      expect(dialog.queryByText("comparison.json")).toBeNull();
+      fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal"));
+    });
+
+    test("in run mode the comparison is the run's 개선 전·후", async () => {
+      result = { ...RESULT, mode: "within", cand: run("ev-a", { role: "improved" }) };
+      renderPage("?run=ev-a");
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      expect(calls).toContain("/api/evaluations/ev-a/evidence/options");
+      const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
+      expect((dialog.getByRole("checkbox", { name: "비교 결과 · 개선 전·후" }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-a/evidence?scope=internal&compare_within=true"));
+    });
+
+    test("no button when the server allows no scope for this pair", async () => {
+      evidenceOptions = { ...EVIDENCE_OPTIONS, scopes: EVIDENCE_OPTIONS.scopes.map((scope) => ({ ...scope, allowed: false, reason: "비교 실행의 요청자·승인자만" })) };
+      renderPage();
+      await screen.findByText("확인 필요");
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence/options?compare_base=ev-a"));
+      expect(screen.queryByRole("button", { name: "증빙 내보내기" })).toBeNull();
+    });
   });
 
   test("a set without item comparison shows cards, verdict, conditions and links to both reports", async () => {

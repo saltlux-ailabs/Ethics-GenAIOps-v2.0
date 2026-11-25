@@ -4,6 +4,7 @@ import { ApiError } from "../api/client.ts";
 import { useBenchmarks, useCompare, useCompareItem, type CompareTarget } from "../api/hooks.ts";
 import type { CompareCondition, CompareCount, CompareItem, CompareResult, CompareRow, CompareRun } from "../api/types.ts";
 import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
+import { EvidenceExport } from "../components/EvidenceExport.tsx";
 import { PageLink as Link } from "../components/PageBack.tsx";
 import {
   CHANGES, canOpenOutput, changedValues, comparePath, CONDITION_STATES, conditionLabel, conditionText, defaultFilter, excerptMeta, filterCounts,
@@ -388,6 +389,7 @@ function ComparisonBody({ result, target }: { result: CompareResult; target: Com
       <PageHead title="Run Comparison" info={COMPARE_INFO} inlineInfo
         action={<div className="row">
           {swappable && <button type="button" className="btn plain" onClick={() => navigate(comparePath(cand.evaluation_id, base.evaluation_id), { replace: true, state })}>기준·비교 바꾸기</button>}
+          <EvidenceExport runId={cand.evaluation_id} fixed={target.run === undefined ? { kind: "runs", base: base.evaluation_id } : { kind: "within" }} />
           <Link className="btn plain" to={runsPathOf([base.evaluation_id, cand.evaluation_id])}>Evaluation Runs</Link>
           <Link className="btn plain" to="/history">Evaluation History</Link>
         </div>} />
