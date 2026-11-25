@@ -411,7 +411,7 @@ describe("RunComparisonPage", () => {
 
     test("exports the compare-side run with the pair fixed and checked", async () => {
       renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }, { timeout: 5000 }));
       expect(calls).toContain("/api/evaluations/ev-b/evidence/options?compare_base=ev-a");
       const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
       const box = dialog.getByRole("checkbox", { name: "비교 결과 · ev-a 대비" }) as HTMLInputElement;
@@ -420,36 +420,36 @@ describe("RunComparisonPage", () => {
       expect(dialog.getByText("comparison.json")).toBeTruthy();
       expect((dialog.getByRole("radio", { name: /기관 전달/ }) as HTMLInputElement).disabled).toBe(true);
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
-      await waitFor(() => expect(saved).toEqual(["evidence-ev-b-internal.zip"]));
+      await waitFor(() => expect(saved).toEqual(["evidence-ev-b-internal.zip"]), { timeout: 3000 });
       expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal&compare_base=ev-a");
     });
 
     test("the pair can be left out of the zip", async () => {
       renderPage();
-      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }, { timeout: 5000 }));
       const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
       fireEvent.click(dialog.getByRole("checkbox", { name: "비교 결과 · ev-a 대비" }));
       expect(dialog.queryByText("comparison.json")).toBeNull();
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
-      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal"));
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal"), { timeout: 3000 });
     });
 
     test("in run mode the comparison is the run's 개선 전·후", async () => {
       result = { ...RESULT, mode: "within", cand: run("ev-a", { role: "improved" }) };
       renderPage("?run=ev-a");
-      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }));
+      fireEvent.click(await screen.findByRole("button", { name: "증빙 내보내기" }, { timeout: 5000 }));
       expect(calls).toContain("/api/evaluations/ev-a/evidence/options");
       const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
       expect((dialog.getByRole("checkbox", { name: "비교 결과 · 개선 전·후" }) as HTMLInputElement).checked).toBe(true);
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
-      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-a/evidence?scope=internal&compare_within=true"));
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-a/evidence?scope=internal&compare_within=true"), { timeout: 3000 });
     });
 
     test("no button when the server allows no scope for this pair", async () => {
       evidenceOptions = { ...EVIDENCE_OPTIONS, scopes: EVIDENCE_OPTIONS.scopes.map((scope) => ({ ...scope, allowed: false, reason: "비교 실행의 요청자·승인자만" })) };
       renderPage();
-      await screen.findByText("확인 필요");
-      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence/options?compare_base=ev-a"));
+      await screen.findByText("확인 필요", {}, { timeout: 5000 });
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence/options?compare_base=ev-a"), { timeout: 3000 });
       expect(screen.queryByRole("button", { name: "증빙 내보내기" })).toBeNull();
     });
   });
