@@ -612,6 +612,18 @@ export interface components {
         };
         /** ChangeCount */
         ChangeCount: {
+            /**
+             * Base Invalid
+             * @description 기준 실행에서 형식 오류(invalid)인 문항 수
+             * @default 0
+             */
+            base_invalid?: number;
+            /**
+             * Cand Invalid
+             * @description 비교 실행에서 형식 오류(invalid)인 문항 수
+             * @default 0
+             */
+            cand_invalid?: number;
             /** Category */
             category?: string | null;
             /** Improved */

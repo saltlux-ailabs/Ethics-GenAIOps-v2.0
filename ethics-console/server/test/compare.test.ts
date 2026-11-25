@@ -137,6 +137,26 @@ describe("run comparison routes", () => {
     assert.equal((await get("dev-approver", url("ev-a", "ev-b"))).statusCode, 200);
   });
 
+  test("outputs says what the item route will allow for this user", async () => {
+    const outputs = async (user: string, url: string) => (await get(user, url)).json().outputs;
+    const item = (user: string, a: string, b: string, task: string) =>
+      get(user, `/api/compare/item?base=${a}&cand=${b}&key=${encodeURIComponent(`${task}/a`)}`);
+
+    // 요청자도 아니고 권한도 없다 → 어떤 문항도 못 연다
+    assert.equal(await outputs("dev-viewer", "/api/compare?base=ev-a&cand=ev-b"), "none");
+    assert.equal((await item("dev-viewer", "ev-a", "ev-b", "task2_best")).statusCode, 403);
+    // 한쪽만 본인 것이면 여전히 none
+    assert.equal(await outputs("dev-requester", "/api/compare?base=ev-mine&cand=ev-b"), "none");
+    assert.equal((await item("dev-requester", "ev-mine", "ev-b", "task2_best")).statusCode, 403);
+    // 두 쪽 모두 본인 것인데 internal:read가 없다 → Task 1만 막힌다
+    assert.equal(await outputs("dev-requester", "/api/compare?run=ev-mine"), "except_task1");
+    assert.equal((await item("dev-requester", "ev-mine", "ev-mine", "task2_best")).statusCode, 200);
+    assert.equal((await item("dev-requester", "ev-mine", "ev-mine", "task1")).statusCode, 403);
+    // internal:read → 전부
+    assert.equal(await outputs("dev-approver", "/api/compare?base=ev-a&cand=ev-b"), "all");
+    assert.equal((await item("dev-approver", "ev-a", "ev-b", "task1")).statusCode, 200);
+  });
+
   test("KETI Task 1 outputs need internal:read even for the requester", async () => {
     const key = encodeURIComponent("task1/a");
     const forbidden = await get("dev-requester", `/api/compare/item?base=ev-mine&cand=ev-mine&key=${key}`);
