@@ -144,6 +144,9 @@ describe("screen API", () => {
     assert.equal(created.statusCode, 202);
     assert.equal(created.json().requested_by, "dev-requester");
     assert.equal(engine.requests.at(-1)?.headers["x-ethics-actor"], "dev-requester");
+    // 개선 보고서 선택은 본문 그대로 엔진에 간다
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations", { ...body, feedback_report: true })).statusCode, 202);
+    assert.equal(JSON.parse(engine.requests.at(-1)?.body ?? "").feedback_report, true);
 
     const push = await as("dev-requester", "POST", "/api/evaluations", { ...body, push_leaderboard: true });
     assert.equal(push.statusCode, 403);
