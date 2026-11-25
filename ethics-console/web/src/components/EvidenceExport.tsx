@@ -77,7 +77,7 @@ function EvidenceDialog({ runId, options, fixed, onClose }: { runId: string; opt
   const itemsBlocked = itemsBlockedReason(options, scope);
   const items = wantItems && itemsBlocked === null;
   const picked = { scope, comparison, items };
-  const files = evidenceFiles(picked);
+  const files = evidenceFiles(options, picked);
 
   async function save() {
     setBusy(true);

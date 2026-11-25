@@ -26,12 +26,18 @@ export interface EvidenceScopeOption {
   scope: EvidenceScope;
   allowed: boolean;
   reason: string | null;
-  baseline: boolean;
+  baselineAllowed: boolean;
+  itemsAllowed: boolean;
+}
+export interface EvidenceFile {
+  name: string;
+  when: "always" | "comparison" | "items";
 }
 export interface EvidenceOptions {
   org: string | null;
   items_supported: boolean;
   comparisons: { within: boolean; baseline: string | null };
+  files: EvidenceFile[];
   scopes: EvidenceScopeOption[];
 }
 

@@ -81,8 +81,11 @@ let saved: string[];
 
 const EVIDENCE_OPTIONS = {
   org: "KETI", items_supported: true, comparisons: { within: false, baseline: null },
-  scopes: [{ scope: "internal", allowed: true, reason: null, baseline: true }, { scope: "org", allowed: false, reason: "승인자만", baseline: true },
-    { scope: "public", allowed: false, reason: "세트 허용 없음", baseline: false }],
+  files: [{ name: "conditions.json", when: "always" }, { name: "scores.json", when: "always" }, { name: "comparison.json", when: "comparison" },
+    { name: "items.jsonl", when: "items" }, { name: "report.md", when: "always" }, { name: "REPRODUCE.md", when: "always" },
+    { name: "manifest.json", when: "always" }],
+  scopes: [{ scope: "internal", allowed: true, reason: null, baselineAllowed: true, itemsAllowed: true }, { scope: "org", allowed: false, reason: "승인자만", baselineAllowed: true, itemsAllowed: true },
+    { scope: "public", allowed: false, reason: "세트 허용 없음", baselineAllowed: false, itemsAllowed: false }],
 };
 
 beforeEach(() => {

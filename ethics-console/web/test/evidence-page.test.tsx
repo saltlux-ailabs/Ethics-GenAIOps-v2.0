@@ -9,9 +9,15 @@ import { ReportPage } from "../src/pages/Report.tsx";
 type Anything = Record<string, unknown>;
 interface Call { method: string; path: string; headers: Record<string, string>; body: unknown }
 
-const scopeOption = (scope: string, allowed: boolean, reason: string | null = null, baseline = true) => ({ scope, allowed, reason, baseline });
+const scopeOption = (scope: string, allowed: boolean, reason: string | null = null, baselineAllowed = true) =>
+  ({ scope, allowed, reason, baselineAllowed, itemsAllowed: scope !== "public" });
+const FILES = [
+  { name: "conditions.json", when: "always" }, { name: "scores.json", when: "always" }, { name: "comparison.json", when: "comparison" },
+  { name: "items.jsonl", when: "items" }, { name: "report.md", when: "always" }, { name: "REPRODUCE.md", when: "always" },
+  { name: "manifest.json", when: "always" },
+];
 const OPTIONS = {
-  org: "KETI", items_supported: true, comparisons: { within: true, baseline: "ev-0" },
+  org: "KETI", items_supported: true, comparisons: { within: true, baseline: "ev-0" }, files: FILES,
   scopes: [scopeOption("internal", true), scopeOption("org", true), scopeOption("public", false, "세트 허용 없음")],
 };
 
@@ -183,6 +189,15 @@ describe("증빙 내보내기 창", () => {
     expect(fileNames(dialog)).not.toContain("comparison.json");
     fireEvent.click(dialog.getByRole("checkbox", { name: /문항별 결과/ }));
     expect(fileNames(dialog)).not.toContain("items.jsonl");
+  });
+
+  test("the file list follows the server's files, in its order and with its conditions", async () => {
+    options = { ...OPTIONS, files: [{ name: "manifest.json", when: "always" }, { name: "items.jsonl", when: "items" },
+      { name: "extra.md", when: "always" }, { name: "comparison.json", when: "comparison" }] };
+    const dialog = await openDialog();
+    expect(fileNames(dialog)).toEqual(["manifest.json", "items.jsonl", "extra.md"]);
+    fireEvent.click(dialog.getByRole("checkbox", { name: /비교 결과/ }));
+    expect(fileNames(dialog)).toEqual(["manifest.json", "items.jsonl", "extra.md", "comparison.json"]);
   });
 
   test("a run with two comparisons gets a select, and a run with none gets no 비교 결과", async () => {

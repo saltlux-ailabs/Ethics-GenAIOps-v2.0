@@ -162,10 +162,10 @@ export const useCompareItem = (target: CompareTarget, key: string | null) =>
     staleTime: LEADERBOARD_STALE_MS,
   });
 
-export const useEvidenceOptions = (id: string, compareBase?: string) =>
+export const useEvidenceOptions = (id: string, fixedBase?: string) =>
   useQuery({
-    queryKey: ["evidence-options", id, compareBase ?? null],
-    queryFn: () => api<EvidenceOptions>(`/api/evaluations/${encodeURIComponent(id)}/evidence/options${compareBase ? `?${new URLSearchParams({ compare_base: compareBase })}` : ""}`),
+    queryKey: ["evidence-options", id, fixedBase ?? null],
+    queryFn: () => api<EvidenceOptions>(`/api/evaluations/${encodeURIComponent(id)}/evidence/options${fixedBase ? `?${new URLSearchParams({ compare_base: fixedBase })}` : ""}`),
     retry: false,
     staleTime: LEADERBOARD_STALE_MS,
   });
