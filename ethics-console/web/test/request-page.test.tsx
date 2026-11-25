@@ -151,6 +151,32 @@ describe("EvaluationRequestPage", () => {
     expect(screen.getByRole("region", { name: "KoEVD-Compact 설정" })).toBeTruthy();
   });
 
+  test("the model revision field reaches the request and the summary, and an empty one is not sent", async () => {
+    const submit = async (revision: string) => {
+      posted = [];
+      renderPage();
+      fireEvent.change(await screen.findByRole("textbox", { name: "모델 이름" }), { target: { value: "model" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Chat Completions URL" }), { target: { value: "mock://model" } });
+      const field = screen.getByRole("textbox", { name: "모델 버전 (선택)" });
+      expect(field.getAttribute("placeholder")).toBe("예: 체크포인트, 배포 태그");
+      // API 키 바로 아래에 있다
+      expect(screen.getByLabelText("API 키 (선택)").compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.change(field, { target: { value: revision } });
+      const summary = within(screen.getByRole("complementary", { name: "실행 요약" }));
+      expect(summary.getByText("모델 버전").nextElementSibling?.textContent).toBe(revision.trim() || "입력 안 함");
+      next();
+      fireEvent.click(await screen.findByRole("checkbox", { name: /KoEVD-Compact/ }));
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      return posted[0]!.model as Record<string, unknown>;
+    };
+    expect(await submit(" step80-fp8 ")).toEqual({ name: "model", url: "mock://model", revision: "step80-fp8" });
+    cleanup();
+    expect(await submit("")).toEqual({ name: "model", url: "mock://model" });
+  });
+
   test("sets that can be requested come first", async () => {
     renderPage();
     await connectModel("model", "mock://model");

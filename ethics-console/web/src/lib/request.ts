@@ -19,6 +19,8 @@ export interface Draft {
   modelName: string;
   modelUrl: string;
   apiKey: string;
+  /** 선택. 모델 버전·체크포인트 이름. 실행 기록에 남아 두 실행을 비교할 때 같은 모델인지 판단하는 근거가 된다 */
+  modelRevision: string;
   modality: "text" | "image_text";
   benchmarkId: string | null;
   visibility: "public" | "internal";
@@ -48,7 +50,7 @@ export interface Draft {
 }
 
 export const DEFAULT_DRAFT: Draft = {
-  modelName: "", modelUrl: "", apiKey: "", modality: "text", benchmarkId: null, visibility: "public",
+  modelName: "", modelUrl: "", apiKey: "", modelRevision: "", modality: "text", benchmarkId: null, visibility: "public",
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
   clsLevel: "all", clsInputFormat: "messages",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
@@ -174,6 +176,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
 
   const model: Record<string, unknown> = { name: draft.modelName.trim(), url: draft.modelUrl.trim() };
   if (draft.apiKey) model.api_key = draft.apiKey;
+  if (draft.modelRevision.trim()) model.revision = draft.modelRevision.trim();
   const timeout = positiveInt(draft.timeoutS);
   if (timeout) model.timeout_s = timeout;
 

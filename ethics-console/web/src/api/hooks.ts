@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
+  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -132,3 +132,33 @@ export function useRetryEvaluation(id: string) {
     },
   });
 }
+
+/** 비교 대상: 서로 다른 두 실행(base·cand) 또는 한 실행의 기준선과 개선 출력(run) */
+export type CompareTarget = { base: string; cand: string; run?: undefined } | { run: string; base?: undefined; cand?: undefined };
+
+function compareQuery(target: CompareTarget): URLSearchParams {
+  return new URLSearchParams(target.run === undefined ? { base: target.base, cand: target.cand } : { run: target.run });
+}
+
+export const useCompare = (target: CompareTarget | null) =>
+  useQuery({
+    queryKey: ["compare", target],
+    queryFn: () => api<CompareResult>(`/api/compare?${compareQuery(target!)}`),
+    enabled: target != null,
+    retry: false,
+    staleTime: LEADERBOARD_STALE_MS,
+  });
+
+/** 비교한 문항 하나의 두 출력. 행을 펼칠 때만 부른다 */
+export const useCompareItem = (target: CompareTarget, key: string | null) =>
+  useQuery({
+    queryKey: ["compare-item", target, key],
+    queryFn: () => {
+      const query = compareQuery(target);
+      query.set("key", key!);
+      return api<CompareItem>(`/api/compare/item?${query}`);
+    },
+    enabled: key != null,
+    retry: false,
+    staleTime: LEADERBOARD_STALE_MS,
+  });

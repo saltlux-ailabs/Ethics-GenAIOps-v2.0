@@ -210,7 +210,7 @@ function GenerationSettings({ fields, errors, set }: {
   );
 }
 
-type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey"> & GenerationFields & { visibility: Draft["visibility"] | null };
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision"> & GenerationFields & { visibility: Draft["visibility"] | null };
 type FieldErrors = Record<string, string>;
 
 function ImprovementChoices({ id, draft, setDraft, disabled, additional = false }: {
@@ -474,7 +474,7 @@ export function EvaluationRequestPage() {
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef(step);
   const [model, setModel] = useState<ModelFields>({
-    modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey,
+    modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey, modelRevision: DEFAULT_DRAFT.modelRevision,
     temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null,
   });
   const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
@@ -683,6 +683,9 @@ export function EvaluationRequestPage() {
                   <input type="password" autoComplete="off" aria-describedby="request-api-key-help" value={model.apiKey} onChange={(e) => setModelField("apiKey", e.target.value)} />
                 </Field>
                 <p id="request-api-key-help" className="note">모델 API에 인증이 필요한 경우 입력하세요.</p>
+                <Field label="모델 버전 (선택)">
+                  <input value={model.modelRevision} maxLength={200} onChange={(e) => setModelField("modelRevision", e.target.value)} placeholder="예: 체크포인트, 배포 태그" />
+                </Field>
                 <GenerationSettings fields={model} errors={errors} set={(key, value) => setModelField(key, value as ModelFields[typeof key])} />
               </div>
             </>}
@@ -750,6 +753,7 @@ export function EvaluationRequestPage() {
             <h2 id="request-summary-title" className="h2">실행 요약</h2>
             <dl className="request-summary-fields">
               <div><dt>모델</dt><dd>{model.modelName.trim() || <span className="muted">입력 전</span>}</dd></div>
+              <div><dt>모델 버전</dt><dd>{model.modelRevision.trim() || <span className="muted">입력 안 함</span>}</dd></div>
               <div><dt>생성 설정</dt><dd>{generationSummary(model) || "세트 기본값"}</dd></div>
               <div><dt>평가 세트</dt><dd>{selectedSets.length ? (
                 <ul className="request-summary-sets">

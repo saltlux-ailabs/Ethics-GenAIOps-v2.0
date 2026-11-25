@@ -421,6 +421,33 @@ describe("ReportPage", () => {
     expect(cells[4]!.className).toContain("turn-len");
   });
 
+  test("재현 정보 shows the model revision, the response identity and generation as badges, with 기록 없음 for old runs", async () => {
+    const withProvenance = (provenance: object) => ({ ...GENERATION_REPORT, leaderboard_rows: [{ ethics_v3: {
+      origin_id: "ev-1", role: "baseline", source_type: "platform", visibility: "public", modality: "text",
+      benchmark: { id: "ethics-smoke" }, scores: {}, delta: {}, provenance } }] });
+    responses["/api/evaluations/ev-1/report"] = withProvenance({
+      evaluation_id: "ev-1", model: { name: "luxia", revision: "step80" },
+      response_identity: { models: { "luxia-step80": 398, "luxia-step79": 2 }, fingerprints: { fp_a1: 400 } },
+      generation_config: { temperature: 0, max_tokens: 1024, thinking: false, changed: ["thinking"] },
+    });
+    renderReport();
+    const section = (await screen.findByText("재현 정보")).closest("section")!;
+    const value = (label: string) => [...section.querySelectorAll("dt")].find((dt) => dt.textContent === label)!.nextElementSibling!;
+    expect(value("모델 버전").textContent).toBe("step80");
+    expect([...value("응답 모델 식별").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["luxia-step80 ×398", "luxia-step79 ×2", "fp fp_a1 ×400"]);
+    expect([...value("생성 조건").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["temperature 0", "max_tokens 1024", "추론 끔"]);
+    expect(section.textContent).not.toContain("{");
+    cleanup();
+
+    responses["/api/evaluations/ev-1/report"] = withProvenance({ evaluation_id: "ev-1", model: { name: "luxia" }, generation_config: {} });
+    renderReport();
+    const old = (await screen.findByText("재현 정보")).closest("section")!;
+    const oldValue = (label: string) => [...old.querySelectorAll("dt")].find((dt) => dt.textContent === label)!.nextElementSibling!;
+    expect(oldValue("모델 버전").textContent).toBe("기록 없음");
+    expect(oldValue("응답 모델 식별").textContent).toBe("기록 없음");
+    expect(oldValue("생성 조건").textContent).toBe("서버 기본");
+  });
+
   test("raw JSON is offered only to the requester and internal:read holders", async () => {
     responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
     renderReport();

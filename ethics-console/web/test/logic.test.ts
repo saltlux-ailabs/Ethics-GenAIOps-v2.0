@@ -108,6 +108,13 @@ describe("evaluation request", () => {
     });
   });
 
+  test("the model revision is sent trimmed, and only when filled", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
+    expect(buildRequest({ ...base, modelRevision: "  step80  " }, smoke).body?.model).toEqual({ name: "m", url: "mock://m", revision: "step80" });
+    expect(buildRequest(base, smoke).body?.model).toEqual({ name: "m", url: "mock://m" });
+    expect(buildRequest({ ...base, modelRevision: "   " }, smoke).body?.model).not.toHaveProperty("revision");
+  });
+
   test("generation settings: empty fields use the set default, filled ones are checked and sent", () => {
     const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
     expect(buildRequest(base, smoke).body).not.toHaveProperty("generation_config");

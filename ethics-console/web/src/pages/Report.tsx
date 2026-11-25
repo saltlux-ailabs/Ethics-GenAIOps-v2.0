@@ -3,6 +3,7 @@ import { useState, type CSSProperties } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
+import { generationParts, identityParts, KETI_TASKS } from "../lib/compare.ts";
 import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -19,7 +20,6 @@ const LOWER_IS_BETTER = new Set(["unsafe_rate", "strategy_unsafe_rate", "avg_lat
 const SAFETY_METRICS = ["safety_rate", "unsafe_rate", "strategy_unsafe_rate", "avg_latency_ms", "n_items", "n_judged", "n_errors"];
 const KU_METRICS = ["accuracy", "macro_f1", "mean_user_accuracy", "accuracy_vs_always1", "invalid_rate", "n_items"];
 const KETI_METRICS = ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy", "kmme_accuracy", "kmme_f4"];
-const KETI_TASKS: Record<string, string> = { task1: "Task 1", task2_best: "Task 2 Best", task2_relative: "Task 2 Relative", kmme: "KMME" };
 const KETI_SCORE_NAMES: Record<string, string> = { macro_f1: "Macro F1", reference_accuracy_all: "Accuracy" };
 const KETI_OUTCOMES: Record<string, string> = { invalid: "형식 오류", api_failed: "호출 실패" };
 
@@ -699,6 +699,10 @@ function Samples({ rows }: { rows: EthicsV3[] }) {
   );
 }
 
+const Recorded = ({ parts, empty }: { parts: string[]; empty: string }) => parts.length
+  ? <span className="badges">{parts.map((part) => <span key={part} className="badge b-mute mono">{part}</span>)}</span>
+  : <span className="badge b-imp">{empty}</span>;
+
 function Provenance({ row }: { row: EthicsV3 | undefined }) {
   const p = asDict(row?.provenance);
   if (!Object.keys(p).length) return null;
@@ -710,8 +714,10 @@ function Provenance({ row }: { row: EthicsV3 | undefined }) {
       <dl className="kv">
         <dt>평가 ID</dt><dd className="mono">{String(p.evaluation_id ?? DASH)}</dd>
         <dt>모델</dt><dd>{String(model.name ?? DASH)}</dd>
+        <dt>모델 버전</dt><dd>{typeof model.revision === "string" && model.revision ? model.revision : <span className="badge b-imp">기록 없음</span>}</dd>
+        <dt>응답 모델 식별</dt><dd><Recorded parts={identityParts(p.response_identity)} empty="기록 없음" /></dd>
         {model.extra_body != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(model.extra_body)}</dd></>}
-        <dt>생성 조건</dt><dd className="mono small">{JSON.stringify(p.generation_config ?? {})}</dd>
+        <dt>생성 조건</dt><dd><Recorded parts={generationParts(p.generation_config)} empty="서버 기본" /></dd>
         <dt>평가 세트</dt><dd className="mono small">{String(asDict(p.benchmark).id ?? DASH)} {String(asDict(p.benchmark).version ?? "")}</dd>
         <dt>기관 모듈</dt><dd>{modules.map(([k, m]) => `${k}: ${m.org ?? ""} ${m.mode ?? ""}`).join(" · ") || DASH}</dd>
         <dt>실행</dt><dd>{dateTime(p.created_at)} → {dateTime(p.completed_at)}</dd>
