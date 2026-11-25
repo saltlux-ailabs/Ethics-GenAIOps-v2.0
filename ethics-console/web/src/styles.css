@@ -633,3 +633,4 @@ button.cmp-seg:hover { filter: brightness(0.9); }
 .ev-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .choice > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .btn.ev-danger { background: var(--bad); color: #fff; }
+.kv .badge { white-space: normal; overflow-wrap: anywhere; }
