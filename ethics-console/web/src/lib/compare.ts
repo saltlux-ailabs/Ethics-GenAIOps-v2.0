@@ -100,8 +100,7 @@ const GENERATION_KEYS = ["temperature", "top_p", "top_k", "max_tokens", "seed"] 
 /** 생성 조건을 짧은 조각으로. 비어 있으면 서버 기본값이다. 추론은 따로 보이고, changed 같은 기록용 표시는 쓰지 않는다 */
 export function generationParts(value: unknown): string[] {
   if (!isDict(value)) return [];
-  const parts: string[] = GENERATION_KEYS.filter((key) => value[key] != null).map((key) => `${key} ${scalar(value[key])}`);
-  return parts;
+  return GENERATION_KEYS.filter((key) => value[key] != null).map((key) => `${key} ${scalar(value[key])}`);
 }
 
 /** 요청에 실린 추론 켬·끔: 생성 조건의 thinking, 없으면 추가 요청 옵션의 enable_thinking, 둘 다 없으면 null(지정 안 함). 엔진의 조건표와 같은 순서 */

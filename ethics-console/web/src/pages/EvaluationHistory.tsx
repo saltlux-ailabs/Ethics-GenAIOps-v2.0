@@ -36,7 +36,6 @@ function deletionOrder(evaluations: EvaluationStatus[]) {
   return ordered;
 }
 
-
 const HISTORY_INFO = (
   <>
     <section>
