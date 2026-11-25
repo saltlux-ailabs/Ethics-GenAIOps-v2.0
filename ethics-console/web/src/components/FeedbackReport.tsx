@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useWriteFeedbackReport } from "../api/hooks.ts";
 import type { FeedbackReportData, ReportView } from "../api/types.ts";
+import { KETI_TASKS } from "../lib/compare.ts";
 import { DASH, count, dateTime, pct } from "../lib/format.ts";
 import { ErrorBox, InfoButton } from "./common.tsx";
 
@@ -12,7 +13,7 @@ type Example = FeedbackReportData["facts"]["examples"][number];
 const OUTCOME_LABELS: Record<string, string> = { bad: "틀림", invalid: "형식 오류" };
 
 const scopeOf = (s: { task?: string | null; level?: string | null; category?: string | null }) =>
-  [s.task, s.level, s.category].filter(Boolean).join(" · ") || "전체";
+  [s.task ? KETI_TASKS[s.task] ?? s.task : null, s.level, s.category].filter(Boolean).join(" · ") || "전체";
 
 function writerText(report: FeedbackReportData): string {
   const { mode, model } = report.writer;

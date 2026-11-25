@@ -580,11 +580,11 @@ describe("ReportPage", () => {
       await screen.findByText("어려운 문항에서 비율이 낮습니다.");
       expect(screen.getByText(/^작성 모델 reporter-x · .*평가가 끝날 때 자동 작성/)).toBeTruthy();
       const table = within(screen.getByRole("heading", { name: "개선이 필요한 점" }).nextElementSibling as HTMLElement);
-      const hard = table.getByText("task2_best · hard").closest("tr")!;
+      const hard = table.getByText("Task 2 Best · hard").closest("tr")!;
       expect(hard.textContent).toContain("탐색 신호");  // 문항이 적은 구간
       expect([...hard.querySelectorAll("td")].map((td) => td.textContent?.replace(" 탐색 신호", ""))).toEqual(
-        ["S1", "task2_best · hard", "10", "4", "4", "2", "40.0%", "16.8% ~ 68.7%"]);
-      expect(table.getByText("task2_best · easy").closest("tr")!.textContent).not.toContain("탐색 신호");
+        ["S1", "Task 2 Best · hard", "10", "4", "4", "2", "40.0%", "16.8% ~ 68.7%"]);
+      expect(table.getByText("Task 2 Best · easy").closest("tr")!.textContent).not.toContain("탐색 신호");
       expect(screen.getByText("형식 오류 2건 중 출력 길이 한도에 걸려 잘린 응답 1건")).toBeTruthy();
       expect(within(screen.getByText(/형식 지시를 놓쳤을 수 있다/)).getByText("가설")).toBeTruthy();  // 가설은 가설로 표시
       expect(screen.getByText("문항 발췌 하나")).toBeTruthy();
