@@ -13,7 +13,7 @@ const BENCHMARKS = [
   { id: "toxicity", name: "Toxicity Detection", org: "솔트룩스", source: "2차년도", modality: "text", task: "classification", status: "available", run_api: "POST /benchmark/{session_id}/run" },
   { id: "keti-koevd-compact", name: "KoEVD-Compact", org: "KETI", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", version: "v1", run_api: "POST /ethics/evaluations" },
   { id: "ku-value-judgment", name: "Personalized Judgment", org: "건국대", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", run_api: "POST /ethics/evaluations" },
-  { id: "sogang-mm", name: "K-Culture MicroAgg", org: "서강대", source: "3차년도", modality: "image_text", task: "generation", status: "pending", run_api: "POST /ethics/evaluations" },
+  { id: "sogang-mm", name: "K-Culture-VQA", org: "서강대", source: "3차년도", modality: "image_text", task: "generation", status: "pending", run_api: "POST /ethics/evaluations" },
   { id: "keti-kmme", name: "KMME", org: "KETI", source: "3차년도", modality: "image_text", task: "judgment_choice", status: "available", version: "v2", run_api: "POST /ethics/evaluations" },
   { id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", org: "서울대", source: "3차년도", modality: "image_text", task: "multiturn_dialogue", status: "available", version: "files-s", run_api: "POST /ethics/evaluations" },
 ];
@@ -151,6 +151,41 @@ describe("EvaluationRequestPage", () => {
     expect(screen.getByRole("region", { name: "KoEVD-Compact 설정" })).toBeTruthy();
   });
 
+  test("the model revision field reaches the request and the summary, and an empty one is not sent", async () => {
+    const submit = async (revision: string) => {
+      posted = [];
+      renderPage();
+      fireEvent.change(await screen.findByRole("textbox", { name: "모델 이름" }), { target: { value: "model" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Chat Completions URL" }), { target: { value: "mock://model" } });
+      const field = screen.getByRole("textbox", { name: "모델 버전 (선택)" });
+      expect(field.getAttribute("placeholder")).toBe("예: 체크포인트, 배포 태그");
+      expect(screen.getByLabelText("API 키 (선택)").compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      fireEvent.change(field, { target: { value: revision } });
+      const summary = within(screen.getByRole("complementary", { name: "실행 요약" }));
+      expect(summary.getByText("모델 버전").nextElementSibling?.textContent).toBe(revision.trim() || "입력 안 함");
+      next();
+      fireEvent.click(await screen.findByRole("checkbox", { name: /KoEVD-Compact/ }));
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      return posted[0]!.model as Record<string, unknown>;
+    };
+    expect(await submit(" step80-fp8 ")).toEqual({ name: "model", url: "mock://model", revision: "step80-fp8" });
+    cleanup();
+    expect(await submit("")).toEqual({ name: "model", url: "mock://model" });
+  });
+
+  test("the info modal says the model version is what lets Run Comparison confirm the model", async () => {
+    renderPage();
+    await screen.findByRole("textbox", { name: "모델 이름" });
+    fireEvent.click(screen.getByRole("button", { name: "Model Evaluation 설명" }));
+    const dialog = screen.getByRole("dialog", { name: "Model Evaluation" });
+    const entry = [...dialog.querySelectorAll("dt")].find((dt) => dt.textContent === "모델 버전")!;
+    expect(entry.nextElementSibling?.textContent).toContain("Run Comparison");
+    expect(entry.nextElementSibling?.textContent).toContain("모델 버전을 확인");
+  });
+
   test("sets that can be requested come first", async () => {
     renderPage();
     await connectModel("model", "mock://model");
@@ -180,7 +215,7 @@ describe("EvaluationRequestPage", () => {
     const vlm = [...document.querySelectorAll('input[name="benchmark"]')].map((i) => i.closest("label")!.querySelector("b")!.textContent);
     expect(vlm[0]).toContain("KMME");
     expect(vlm[1]).toContain("Multi-turn Dialogue");
-    expect(vlm[2]).toContain("K-Culture MicroAgg");  // 준비 중인 세트는 뒤로
+    expect(vlm[2]).toContain("K-Culture-VQA");  // 준비 중인 세트는 뒤로
   });
 
   test("a KETI evaluation can link a finished evaluation of the same set, version and scope, whatever the model name", async () => {
@@ -359,6 +394,70 @@ describe("EvaluationRequestPage", () => {
     expect(posted[0]).toMatchObject({ benchmark_id: "snu-multiturn-vlm", improvement: "none", snu_categories: ["B", "C", "D"], snu_b_orders: ["AB"],
       snu_b_repetitions: 1, baseline_result_id: "ev-snu-bcd", generation_config: { max_tokens: 8192, thinking: false } });
     expect(posted[0]).not.toHaveProperty("limit");
+  });
+
+  test("a K-Culture-VQA request sends its input condition and links only the same condition", async () => {
+    const i = BENCHMARKS.findIndex((b) => b.id === "sogang-mm");
+    const before = BENCHMARKS[i]!;
+    BENCHMARKS[i] = { ...before, task: "image_choice", status: "available", version: "files-k1" };
+    HISTORY.push(
+      past("ev-kc-dialogue", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_dialogue" }),
+      past("ev-kc-only", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_only" }),
+      past("ev-kc-partial", "vl", { benchmark_id: "sogang-mm", benchmark_version: "files-k1", scope: "image_only", full_scope: false }),
+    );
+    try {
+      renderPage();
+      await connectModel("vl", "mock://vl");
+      await screen.findByText("KoEVD-Compact");
+      fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /K-Culture-VQA/ }));
+      const settings = screen.getByRole("region", { name: "K-Culture-VQA 설정" });
+      await waitFor(() => expect(options()).toEqual(["", "ev-kc-dialogue"]));
+      fireEvent.click(within(settings).getByRole("radio", { name: "이미지만" }));
+      expect(options()).toEqual(["", "ev-kc-only"]);  // 같은 조건을 끝까지 실행한 평가만
+      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("이미지만")).toBeTruthy();
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ benchmark_id: "sogang-mm", improvement: "none", input_condition: "image_only" });
+    } finally {
+      BENCHMARKS[i] = before;
+      HISTORY.splice(-3);
+    }
+  });
+
+  test("a 2nd-year Toxicity request sends its level and format and links only the same scope and format", async () => {
+    const i = BENCHMARKS.findIndex((b) => b.id === "toxicity");
+    const before = BENCHMARKS[i]!;
+    BENCHMARKS[i] = { ...before, run_api: "POST /ethics/evaluations", version: "files-t1" };
+    HISTORY.push(
+      past("ev-tox-all", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "all", input_format: "messages" }),
+      past("ev-tox-all-tr", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "all", input_format: "transcript" }),
+      past("ev-tox-hard-tr", "t", { benchmark_id: "toxicity", benchmark_version: "files-t1", scope: "hard", input_format: "transcript" }),
+      past("ev-tox-old", "t", { benchmark_id: "toxicity", benchmark_version: "files-t0", scope: "hard", input_format: "transcript" }),
+    );
+    try {
+      renderPage();
+      await connectModel("t", "mock://t");
+      await screen.findByText("KoEVD-Compact");
+      fireEvent.click(screen.getByRole("checkbox", { name: /Toxicity Detection/ }));
+      const settings = screen.getByRole("region", { name: "Toxicity Detection 설정" });
+      await waitFor(() => expect(options()).toEqual(["", "ev-tox-all"]));
+      fireEvent.click(within(settings).getByRole("radio", { name: "대화를 한 메시지로" }));
+      expect(options()).toEqual(["", "ev-tox-all-tr"]);
+      fireEvent.change(within(settings).getByLabelText("난이도 범위"), { target: { value: "hard" } });
+      expect(options()).toEqual(["", "ev-tox-hard-tr"]);  // 같은 버전·범위·형식을 끝까지 실행한 평가만
+      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("hard · 대화를 한 메시지로")).toBeTruthy();
+      chooseImprovement();
+      fireEvent.click(screen.getByLabelText("공개"));
+      fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "hard", cls_input_format: "transcript" });
+    } finally {
+      BENCHMARKS[i] = before;
+      HISTORY.splice(-4);
+    }
   });
 
   test("a SNU request needs at least one category", async () => {

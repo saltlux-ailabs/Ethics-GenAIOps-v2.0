@@ -84,7 +84,7 @@ def test_benchmark_registry_declares_inputs_and_metric_sources(client):
     assert every["keti-kmme"]["metric_sources"]["kmme_f4"]["provider"] == "KETI"
     ku = every["ku-value-judgment"]["metric_sources"]
     assert ku["accuracy"]["provider"] == "건국대" and ku["invalid_rate"]["provider"] == "플랫폼"
-    assert every["sogang-mm"]["metric_sources"]["mcq_accuracy"]["provider"] is None  # 채점기 미정
+    assert every["sogang-mm"]["metric_sources"]["mcq_accuracy"]["provider"] == "플랫폼"  # 서강대 공식 채점 방식 확인 전
 
     # 숨긴 세트도 기존 결과 조회를 위해 ID로는 찾는다
     from api.ethics import registry
@@ -522,18 +522,20 @@ def test_evaluation_with_koevd_judge(client, monkeypatch):
 def test_rescore_and_evaluation_follow_scorer(client, monkeypatch, tmp_path):
     # 판정기 채점 세트가 아니면 문항별 응답이 있어도 재채점하지 않는다
     items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
+    # toxicity 버전은 2차 데이터·심사 프롬프트 해시(files-…)라 버전을 비워 제출한다
     sub = {"submission_type": "model_result", "org": "솔트룩스", "model_name": "m", "benchmark_id": "toxicity",
-           "benchmark_version": "2025", "result": {"scores": {"accuracy": 0.7}, "items": items}}
+           "result": {"scores": {"accuracy": 0.7}, "items": items}}
     report = client.post("/ethics/results/validate", json=sub).json()
     assert report["valid"] and not report["rescorable"]
 
-    # 채점기가 정해지지 않은 생성형 세트는 데이터가 있어도 평가 요청 검증에서 막는다
+    # 서강대 K-Culture-VQA는 패키지(ETHICS_SOGANG_DATA_DIR)가 없으면 생성형 문항 파일이 있어도 준비 중이다
     from api.ethics import registry
     monkeypatch.setattr(registry, "BENCHMARK_DIR", tmp_path)
+    monkeypatch.setenv("ETHICS_SOGANG_DATA_DIR", str(tmp_path / "no-sogang"))
     (tmp_path / "sogang-mm.jsonl").write_text(json.dumps({"item_id": "s1", "prompt": "p"}) + "\n", encoding="utf-8")
     eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "sogang-mm"}).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
-    assert status["status"] == "failed" and "needs scorer" in status["steps"][0]["error"]
+    assert status["status"] == "failed" and "not available" in status["steps"][0]["error"]
 
 
 def test_result_submission_flow(client):

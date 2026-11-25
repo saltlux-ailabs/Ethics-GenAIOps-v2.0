@@ -1,4 +1,5 @@
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
+import { scopeLabel } from "../lib/leaderboard.ts";
 import { useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageLink as Link } from "../components/PageBack.tsx";
@@ -10,7 +11,8 @@ import { HistoryTabs } from "../components/HistoryTabs.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
 import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
-import { dateTime } from "../lib/format.ts";
+import { comparePath, pairForComparison } from "../lib/compare.ts";
+import { dateTime, improvementLabel } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
 const SKIPPABLE = new Set(["diagnose", "improved"]);
@@ -33,11 +35,6 @@ function deletionOrder(evaluations: EvaluationStatus[]) {
   for (const ev of evaluations) visit(ev);
   return ordered;
 }
-
-const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
-const improvementLabel = (ev: EvaluationStatus) => (ev.improvement === "safety_guideline"
-  ? `성균관대 ${ev.guideline_mode === "expert" ? "Expert" : "Fast"}`
-  : IMPROVEMENT_LABELS[ev.improvement ?? ""] ?? ev.improvement);
 
 const HISTORY_INFO = (
   <>
@@ -70,7 +67,7 @@ function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: 
       <div>
         <h2>{ev.model_name ?? "(모델 이름 없음)"}</h2>
         <p className="small muted"><span>{benchmarkName ?? ev.benchmark_id}</span>
-          {ev.scope && <> · {ev.scope}</>} · {dateTime(ev.created_at)}
+          {ev.scope && <> · {scopeLabel(ev.scope)}</>}{ev.input_format && <> · {scopeLabel(ev.input_format)}</>} · {dateTime(ev.created_at)}
         </p>
       </div>
       <div className="run-card-status">
@@ -139,6 +136,7 @@ export function EvaluationHistoryPage() {
   const selected = visible.filter((ev) => selectedIds.has(ev.evaluation_id));
   const allSelected = visible.length > 0 && selected.length === visible.length;
   const canDeleteSelected = selected.length > 0 && selected.every((ev) => canDeleteEvaluation(me, ev));
+  const comparison = pairForComparison(selected);
 
   function changeSelection(ids: Set<string>) {
     setSelectedIds(ids);
@@ -210,7 +208,13 @@ export function EvaluationHistoryPage() {
       {!deleting && selected.length > 0 && (
         <div className="row history-selection-actions" role="group" aria-label="선택한 평가 작업">
           <span className="small muted">{selected.length}건 선택</span>
-          {!canDeleteSelected && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          {!canDeleteSelected && can("evaluation:request") && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          {comparison.ok
+            ? <Link className="btn sm" to={comparePath(comparison.base.evaluation_id, comparison.cand.evaluation_id)}>두 실행 비교</Link>
+            : <>
+              <button type="button" className="btn sm" disabled title={comparison.reason}>두 실행 비교</button>
+              {selected.length === 2 && <span className="small muted">{comparison.reason}</span>}
+            </>}
           <Link className="btn history-selection-view sm" to={evaluationRunsPath(selected.map((ev) => ev.evaluation_id))}>선택 상세 보기</Link>
           {confirmingDelete && canDeleteSelected ? <>
             <span className="small">선택한 평가와 연결된 Leaderboard 행을 삭제합니다.</span>
@@ -250,8 +254,8 @@ export function EvaluationHistoryPage() {
                         <span className={ev.status === "failed" ? "trunc err-text" : "muted"} title={ev.error ?? undefined}>{statusDetail}</span>
                       </div>}
                     </td>
-                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{ev.scope}</div>}</td>
-                    <td className="l">{improvementLabel(ev)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
+                    <td className="l">{setName(ev.benchmark_id)}{ev.scope && <div className="small muted">{[scopeLabel(ev.scope), ev.input_format && scopeLabel(ev.input_format)].filter(Boolean).join(" · ")}</div>}</td>
+                    <td className="l">{improvementLabel(ev.improvement, ev.guideline_mode)}{ev.baseline_result_id && <div className="small muted mono">{ev.baseline_result_id}</div>}</td>
                     <td><VisibilityBadge visibility={ev.visibility} /></td>
                     <td className="small">{ev.requested_by ?? "—"}</td>
                     <td className="small">{dateTime(ev.created_at)}</td>
@@ -300,7 +304,10 @@ export function EvaluationRunsPage() {
   return (
     <>
       <PageHead title="Evaluation Runs"
-        action={<Link className="btn plain" to="/history">Evaluation History</Link>} />
+        action={<div className="row">
+          {ids.length === 2 && <CompareRunsAction ids={ids as [string, string]} />}
+          <Link className="btn plain" to="/history">Evaluation History</Link>
+        </div>} />
       {ids.length ? (
         <div className="col">
           {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} runIds={ids} onDeleted={() => onDeleted(id)} />)}
@@ -308,6 +315,14 @@ export function EvaluationRunsPage() {
       ) : <ActiveEvaluationCards benchmarkNames={names} />}
     </>
   );
+}
+
+function CompareRunsAction({ ids }: { ids: [string, string] }) {
+  const first = useEvaluation(ids[0]);
+  const second = useEvaluation(ids[1]);
+  const pair = first.data && second.data ? pairForComparison([first.data, second.data]) : null;
+  if (!pair?.ok) return null;
+  return <Link className="btn ghost" to={comparePath(pair.base.evaluation_id, pair.cand.evaluation_id)}>두 실행 비교</Link>;
 }
 
 function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap<string, string> }) {
@@ -384,7 +399,7 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
       <details className="run-details">
         <summary>실행 정보</summary>
         <p className="small muted">
-          {improvementLabel(status)}{status.baseline_result_id && <> · 기준선 <span className="mono">{status.baseline_result_id}</span></>}
+          {improvementLabel(status.improvement, status.guideline_mode)}{status.baseline_result_id && <> · 기준선 <span className="mono">{status.baseline_result_id}</span></>}
           {" · "}요청자 {status.requested_by ?? "—"} · <span className="mono">{id}</span>
         </p>
         <ul className="run-step-notes">

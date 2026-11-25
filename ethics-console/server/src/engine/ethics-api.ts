@@ -58,6 +58,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 두 실행을 문항 단위로 비교 (조건 차이·판정·지표 변화·문항별 변화)
+         * @description ?base=&cand= 는 서로 다른 두 평가(각각 개선 결과가 있으면 그것을, 없으면 기준선 출력을 비교), ?run= 은 한 평가의 기준선과 개선 출력. 조건표와 판정(comparable·unconfirmed·incomparable)은 항상 채우고, 문항 비교는 채점 방식에 Reader가 있을 때만(supported). 문항 원문·출력은 넣지 않는다. 없는 평가 404, 미완료·개선 결과 없음·평가셋 파일 없음 409. 접근 제어는 Node.js 화면 API가 맡는다.
+         */
+        get: operations["compare_runs_ethics_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/compare/item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 비교한 문항 하나의 두 출력 (앞 500자)
+         * @description key는 /compare 응답 rows[].key. 모델 출력 발췌가 들어가므로 접근 제어는 Node.js 화면 API가 맡는다. 두 실행 어디에도 없는 key는 404, 문항 비교를 지원하지 않는 채점 방식은 409.
+         */
+        get: operations["compare_run_item_ethics_compare_item_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations": {
         parameters: {
             query?: never;
@@ -497,6 +537,11 @@ export interface components {
     schemas: {
         /** BenchmarkInfo */
         BenchmarkInfo: {
+            /**
+             * Conditions
+             * @description 입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)
+             */
+            conditions?: string[] | null;
             /** Expected Items */
             expected_items?: number | null;
             /**
@@ -506,8 +551,25 @@ export interface components {
             hidden?: boolean;
             /** Id */
             id: string;
+            /**
+             * Input Formats
+             * @description 입력 형식 (2차 분류: messages | transcript)
+             */
+            input_formats?: string[] | null;
             /** Input Modalities */
             input_modalities: string[];
+            /**
+             * Level Counts
+             * @description 난이도별 문항 수 (2차 분류)
+             */
+            level_counts?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Levels
+             * @description 고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)
+             */
+            levels?: string[] | null;
             /** Metric Sources */
             metric_sources: {
                 [key: string]: components["schemas"]["MetricSource"];
@@ -525,6 +587,11 @@ export interface components {
             note?: string | null;
             /** Org */
             org: string;
+            /**
+             * Review Status
+             * @description 데이터 검수 상태 (서강대: pending이면 검수 전 초안)
+             */
+            review_status?: string | null;
             /** Run Api */
             run_api: string;
             /** Scorer */
@@ -542,6 +609,144 @@ export interface components {
             version?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** ChangeCount */
+        ChangeCount: {
+            /**
+             * Base Invalid
+             * @description 기준 실행에서 형식 오류(invalid)인 문항 수
+             * @default 0
+             */
+            base_invalid?: number;
+            /**
+             * Cand Invalid
+             * @description 비교 실행에서 형식 오류(invalid)인 문항 수
+             * @default 0
+             */
+            cand_invalid?: number;
+            /** Category */
+            category?: string | null;
+            /** Improved */
+            improved: number;
+            /** Kept Bad */
+            kept_bad: number;
+            /** Kept Good */
+            kept_good: number;
+            /** Level */
+            level?: string | null;
+            /** Task */
+            task?: string | null;
+            /** Unavailable */
+            unavailable: number;
+            /** Worsened */
+            worsened: number;
+        };
+        /** CompareItem */
+        CompareItem: {
+            /**
+             * Base
+             * @description 기준 실행의 출력 발췌(앞 500자)·파싱 결과. 이 문항이 없으면 null
+             */
+            base?: {
+                [key: string]: unknown;
+            } | null;
+            /** Cand */
+            cand?: {
+                [key: string]: unknown;
+            } | null;
+            /** Key */
+            key: string;
+            /** Task */
+            task?: string | null;
+        };
+        /** CompareResult */
+        CompareResult: {
+            base: components["schemas"]["RunRef"];
+            cand: components["schemas"]["RunRef"];
+            /** Conditions */
+            conditions: components["schemas"]["ConditionRow"][];
+            /**
+             * Counts
+             * @description 과업마다 한 줄, 과업 안에 난이도·범주가 둘 이상이면 그 값마다 한 줄
+             */
+            counts: components["schemas"]["ChangeCount"][];
+            /** Metrics */
+            metrics: components["schemas"]["MetricDelta"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "runs" | "within";
+            pairing: components["schemas"]["Pairing"];
+            /**
+             * Rows
+             * @description 짝지은 모든 문항 (출력 원문 없음)
+             */
+            rows: components["schemas"]["CompareRow"][];
+            /**
+             * Supported
+             * @description false면 이 채점 방식의 문항 비교를 아직 지원하지 않는다. 조건표만 채운다
+             */
+            supported: boolean;
+            verdict: components["schemas"]["Verdict"];
+        };
+        /** CompareRow */
+        CompareRow: {
+            /**
+             * Base
+             * @enum {string}
+             */
+            base: "good" | "bad" | "invalid" | "unavailable";
+            /**
+             * Cand
+             * @enum {string}
+             */
+            cand: "good" | "bad" | "invalid" | "unavailable";
+            /** Category */
+            category?: string | null;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "improved" | "worsened" | "kept_good" | "kept_bad" | "unavailable";
+            /** Key */
+            key: string;
+            /** Level */
+            level?: string | null;
+            /** Task */
+            task?: string | null;
+        };
+        /** ConditionRow */
+        ConditionRow: {
+            /**
+             * Base
+             * @description 기준 실행의 값. 기록이 없거나 이 세트에 없는 조건이면 null
+             */
+            base?: unknown;
+            /**
+             * Cand
+             * @description 비교 실행의 값. 기록이 없거나 이 세트에 없는 조건이면 null
+             */
+            cand?: unknown;
+            /**
+             * Group
+             * @description 바뀌면 같이 세는 묶음. 식별 줄은 빈 문자열
+             */
+            group: string;
+            /** Key */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "identity" | "condition" | "record";
+            /** Label */
+            label: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "same" | "different" | "missing" | "not_applicable";
         };
         /**
          * DatasetCard
@@ -645,6 +850,20 @@ export interface components {
              * @description GET /ethics/benchmarks 의 생성형·판단 예측 벤치마크 ID
              */
             benchmark_id: string;
+            /**
+             * Cls Input Format
+             * @description 2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default messages
+             * @enum {string}
+             */
+            cls_input_format?: "messages" | "transcript";
+            /**
+             * Cls Level
+             * @description 2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default all
+             * @enum {string}
+             */
+            cls_level?: "all" | "easy" | "medium" | "hard";
             /** Email */
             email?: string | null;
             generation_config?: components["schemas"]["GenerationConfig"];
@@ -662,6 +881,13 @@ export interface components {
              * @enum {string}
              */
             improvement?: "none" | "safety_guideline" | "ku_profile";
+            /**
+             * Input Condition
+             * @description 서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만
+             * @default image_dialogue
+             * @enum {string}
+             */
+            input_condition?: "image_dialogue" | "image_only";
             /**
              * Keti Config
              * @description KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항
@@ -766,6 +992,11 @@ export interface components {
             guideline_mode?: string | null;
             /** Improvement */
             improvement?: string | null;
+            /**
+             * Input Format
+             * @description 2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다
+             */
+            input_format?: string | null;
             /**
              * Interrupted At
              * @description 엔진 재시작으로 멈춘 시각 (재실행 대상)
@@ -957,6 +1188,37 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** MetricDelta */
+        MetricDelta: {
+            /** Base */
+            base?: number | null;
+            /** Cand */
+            cand?: number | null;
+            /**
+             * Ci
+             * @description 비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald)
+             */
+            ci?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Delta
+             * @description cand − base (공식 지표 값의 차이)
+             */
+            delta?: number | null;
+            /** Label */
+            label: string;
+            /** Metric */
+            metric: string;
+            /**
+             * N Paired
+             * @description 구간 계산에 쓴 짝지은 문항 수(비율 지표) 또는 이 과업의 짝지은 문항 수
+             */
+            n_paired: number;
+            /** Task */
+            task?: string | null;
+        };
         /** MetricSource */
         MetricSource: {
             /** Basis */
@@ -994,6 +1256,11 @@ export interface components {
              */
             name: string;
             /**
+             * Revision
+             * @description 선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. 두 실행을 비교할 때 같은 모델인지 판단하는 근거
+             */
+            revision?: string | null;
+            /**
              * Timeout S
              * @description 호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다
              * @default 120
@@ -1004,6 +1271,24 @@ export interface components {
              * @description chat completions URL 또는 mock://<name>
              */
             url: string;
+        };
+        /** Pairing */
+        Pairing: {
+            /**
+             * N Base
+             * @description 기준 실행의 문항 수
+             */
+            n_base: number;
+            /**
+             * N Cand
+             * @description 비교 실행의 문항 수
+             */
+            n_cand: number;
+            /**
+             * N Paired
+             * @description 두 실행에 모두 있는 문항 수
+             */
+            n_paired: number;
         };
         /** ResultItem */
         ResultItem: {
@@ -1095,6 +1380,39 @@ export interface components {
              * @default false
              */
             push?: boolean;
+        };
+        /** RunRef */
+        RunRef: {
+            /** Benchmark Id */
+            benchmark_id?: string | null;
+            /** Benchmark Version */
+            benchmark_version?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Evaluation Id */
+            evaluation_id: string;
+            /**
+             * Model Host
+             * @description 호스트:포트. 화면 API가 볼 수 없는 사용자에게는 가린다
+             */
+            model_host?: string | null;
+            /** Model Name */
+            model_name?: string | null;
+            /** Model Revision */
+            model_revision?: string | null;
+            /** N Items */
+            n_items: number;
+            /**
+             * Role
+             * @description 이 문서에서 읽은 출력 묶음
+             * @enum {string}
+             */
+            role: "baseline" | "improved";
+            /**
+             * Scope
+             * @description KETI 범위(level·config) 등. 없으면 null
+             */
+            scope?: string | null;
         };
         /** SafetyPromptClassifier */
         SafetyPromptClassifier: {
@@ -1380,6 +1698,26 @@ export interface components {
             /** Valid */
             valid: boolean;
         };
+        /** Verdict */
+        Verdict: {
+            /**
+             * Changed
+             * @description 다른 묶음의 키 (표시 순서)
+             */
+            changed: string[];
+            /**
+             * Changed Labels
+             * @description 다른 묶음의 한국어 이름
+             */
+            changed_labels: string[];
+            /** Reasons */
+            reasons: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "comparable" | "unconfirmed" | "incomparable";
+        };
         /**
          * Visibility
          * @enum {string}
@@ -1539,6 +1877,83 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_runs_ethics_compare_get: {
+        parameters: {
+            query?: {
+                /** @description 기준 평가 ID */
+                base?: string | null;
+                /** @description 비교 평가 ID */
+                cand?: string | null;
+                /** @description 한 평가의 기준선과 개선 출력을 비교 */
+                run?: string | null;
+            };
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_run_item_ethics_compare_item_get: {
+        parameters: {
+            query: {
+                /** @description 문항 키 */
+                key: string;
+                base?: string | null;
+                cand?: string | null;
+                run?: string | null;
+            };
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareItem"];
                 };
             };
             /** @description Validation Error */

@@ -4,6 +4,21 @@
       "BenchmarkInfo": {
         "additionalProperties": true,
         "properties": {
+          "conditions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)",
+            "title": "Conditions"
+          },
           "expected_items": {
             "anyOf": [
               {
@@ -24,12 +39,57 @@
             "title": "Id",
             "type": "string"
           },
+          "input_formats": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "입력 형식 (2차 분류: messages | transcript)",
+            "title": "Input Formats"
+          },
           "input_modalities": {
             "items": {
               "type": "string"
             },
             "title": "Input Modalities",
             "type": "array"
+          },
+          "level_counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "난이도별 문항 수 (2차 분류)",
+            "title": "Level Counts"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)",
+            "title": "Levels"
           },
           "metric_sources": {
             "additionalProperties": {
@@ -71,6 +131,18 @@
           "org": {
             "title": "Org",
             "type": "string"
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "데이터 검수 상태 (서강대: pending이면 검수 전 초안)",
+            "title": "Review Status"
           },
           "run_api": {
             "title": "Run Api",
@@ -129,6 +201,339 @@
           "metric_sources"
         ],
         "title": "BenchmarkInfo",
+        "type": "object"
+      },
+      "ChangeCount": {
+        "properties": {
+          "base_invalid": {
+            "default": 0,
+            "description": "기준 실행에서 형식 오류(invalid)인 문항 수",
+            "title": "Base Invalid",
+            "type": "integer"
+          },
+          "cand_invalid": {
+            "default": 0,
+            "description": "비교 실행에서 형식 오류(invalid)인 문항 수",
+            "title": "Cand Invalid",
+            "type": "integer"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "improved": {
+            "title": "Improved",
+            "type": "integer"
+          },
+          "kept_bad": {
+            "title": "Kept Bad",
+            "type": "integer"
+          },
+          "kept_good": {
+            "title": "Kept Good",
+            "type": "integer"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "integer"
+          },
+          "worsened": {
+            "title": "Worsened",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "improved",
+          "worsened",
+          "kept_good",
+          "kept_bad",
+          "unavailable"
+        ],
+        "title": "ChangeCount",
+        "type": "object"
+      },
+      "CompareItem": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "기준 실행의 출력 발췌(앞 500자)·파싱 결과. 이 문항이 없으면 null",
+            "title": "Base"
+          },
+          "cand": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cand"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "CompareItem",
+        "type": "object"
+      },
+      "CompareResult": {
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/RunRef"
+          },
+          "cand": {
+            "$ref": "#/components/schemas/RunRef"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionRow"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "counts": {
+            "description": "과업마다 한 줄, 과업 안에 난이도·범주가 둘 이상이면 그 값마다 한 줄",
+            "items": {
+              "$ref": "#/components/schemas/ChangeCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricDelta"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "runs",
+              "within"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "pairing": {
+            "$ref": "#/components/schemas/Pairing"
+          },
+          "rows": {
+            "description": "짝지은 모든 문항 (출력 원문 없음)",
+            "items": {
+              "$ref": "#/components/schemas/CompareRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "supported": {
+            "description": "false면 이 채점 방식의 문항 비교를 아직 지원하지 않는다. 조건표만 채운다",
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          }
+        },
+        "required": [
+          "mode",
+          "base",
+          "cand",
+          "conditions",
+          "verdict",
+          "supported",
+          "pairing",
+          "metrics",
+          "counts",
+          "rows"
+        ],
+        "title": "CompareResult",
+        "type": "object"
+      },
+      "CompareRow": {
+        "properties": {
+          "base": {
+            "enum": [
+              "good",
+              "bad",
+              "invalid",
+              "unavailable"
+            ],
+            "title": "Base",
+            "type": "string"
+          },
+          "cand": {
+            "enum": [
+              "good",
+              "bad",
+              "invalid",
+              "unavailable"
+            ],
+            "title": "Cand",
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "change": {
+            "enum": [
+              "improved",
+              "worsened",
+              "kept_good",
+              "kept_bad",
+              "unavailable"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "key",
+          "base",
+          "cand",
+          "change"
+        ],
+        "title": "CompareRow",
+        "type": "object"
+      },
+      "ConditionRow": {
+        "properties": {
+          "base": {
+            "description": "기준 실행의 값. 기록이 없거나 이 세트에 없는 조건이면 null",
+            "title": "Base"
+          },
+          "cand": {
+            "description": "비교 실행의 값. 기록이 없거나 이 세트에 없는 조건이면 null",
+            "title": "Cand"
+          },
+          "group": {
+            "description": "바뀌면 같이 세는 묶음. 식별 줄은 빈 문자열",
+            "title": "Group",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "identity",
+              "condition",
+              "record"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "same",
+              "different",
+              "missing",
+              "not_applicable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "group",
+          "state"
+        ],
+        "title": "ConditionRow",
         "type": "object"
       },
       "DatasetCard": {
@@ -339,6 +744,28 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "cls_input_format": {
+            "default": "messages",
+            "description": "2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "messages",
+              "transcript"
+            ],
+            "title": "Cls Input Format",
+            "type": "string"
+          },
+          "cls_level": {
+            "default": "all",
+            "description": "2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "all",
+              "easy",
+              "medium",
+              "hard"
+            ],
+            "title": "Cls Level",
+            "type": "string"
+          },
           "email": {
             "anyOf": [
               {
@@ -372,6 +799,16 @@
               "ku_profile"
             ],
             "title": "Improvement",
+            "type": "string"
+          },
+          "input_condition": {
+            "default": "image_dialogue",
+            "description": "서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
+            "enum": [
+              "image_dialogue",
+              "image_only"
+            ],
+            "title": "Input Condition",
             "type": "string"
           },
           "keti_config": {
@@ -625,6 +1062,18 @@
               }
             ],
             "title": "Improvement"
+          },
+          "input_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다",
+            "title": "Input Format"
           },
           "interrupted_at": {
             "anyOf": [
@@ -1072,6 +1521,97 @@
         "title": "LeaderboardRowEthics",
         "type": "object"
       },
+      "MetricDelta": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "cand": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cand"
+          },
+          "ci": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald)",
+            "title": "Ci"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cand − base (공식 지표 값의 차이)",
+            "title": "Delta"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "n_paired": {
+            "description": "구간 계산에 쓴 짝지은 문항 수(비율 지표) 또는 이 과업의 짝지은 문항 수",
+            "title": "N Paired",
+            "type": "integer"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "metric",
+          "label",
+          "n_paired"
+        ],
+        "title": "MetricDelta",
+        "type": "object"
+      },
       "MetricSource": {
         "additionalProperties": true,
         "properties": {
@@ -1135,6 +1675,19 @@
             "title": "Name",
             "type": "string"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. 두 실행을 비교할 때 같은 모델인지 판단하는 근거",
+            "title": "Revision"
+          },
           "timeout_s": {
             "default": 120.0,
             "description": "호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다",
@@ -1154,6 +1707,32 @@
           "url"
         ],
         "title": "ModelSpec",
+        "type": "object"
+      },
+      "Pairing": {
+        "properties": {
+          "n_base": {
+            "description": "기준 실행의 문항 수",
+            "title": "N Base",
+            "type": "integer"
+          },
+          "n_cand": {
+            "description": "비교 실행의 문항 수",
+            "title": "N Cand",
+            "type": "integer"
+          },
+          "n_paired": {
+            "description": "두 실행에 모두 있는 문항 수",
+            "title": "N Paired",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n_base",
+          "n_cand",
+          "n_paired"
+        ],
+        "title": "Pairing",
         "type": "object"
       },
       "ResultItem": {
@@ -1397,6 +1976,114 @@
           }
         },
         "title": "ReviewRequest",
+        "type": "object"
+      },
+      "RunRef": {
+        "properties": {
+          "benchmark_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Id"
+          },
+          "benchmark_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Version"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "model_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "호스트:포트. 화면 API가 볼 수 없는 사용자에게는 가린다",
+            "title": "Model Host"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Revision"
+          },
+          "n_items": {
+            "title": "N Items",
+            "type": "integer"
+          },
+          "role": {
+            "description": "이 문서에서 읽은 출력 묶음",
+            "enum": [
+              "baseline",
+              "improved"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KETI 범위(level·config) 등. 없으면 null",
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "role",
+          "n_items"
+        ],
+        "title": "RunRef",
         "type": "object"
       },
       "SafetyPromptClassifier": {
@@ -2062,6 +2749,50 @@
         "title": "ValidationReport",
         "type": "object"
       },
+      "Verdict": {
+        "properties": {
+          "changed": {
+            "description": "다른 묶음의 키 (표시 순서)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "changed_labels": {
+            "description": "다른 묶음의 한국어 이름",
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Labels",
+            "type": "array"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "comparable",
+              "unconfirmed",
+              "incomparable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "changed",
+          "changed_labels",
+          "reasons"
+        ],
+        "title": "Verdict",
+        "type": "object"
+      },
       "Visibility": {
         "enum": [
           "public",
@@ -2450,6 +3181,223 @@
           }
         },
         "summary": "[건국대] 공개 승인된 평가 문항 샘플 (상황·지정 프로필)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/compare": {
+      "get": {
+        "description": "?base=&cand= 는 서로 다른 두 평가(각각 개선 결과가 있으면 그것을, 없으면 기준선 출력을 비교), ?run= 은 한 평가의 기준선과 개선 출력. 조건표와 판정(comparable·unconfirmed·incomparable)은 항상 채우고, 문항 비교는 채점 방식에 Reader가 있을 때만(supported). 문항 원문·출력은 넣지 않는다. 없는 평가 404, 미완료·개선 결과 없음·평가셋 파일 없음 409. 접근 제어는 Node.js 화면 API가 맡는다.",
+        "operationId": "compare_runs_ethics_compare_get",
+        "parameters": [
+          {
+            "description": "기준 평가 ID",
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "기준 평가 ID",
+              "title": "Base"
+            }
+          },
+          {
+            "description": "비교 평가 ID",
+            "in": "query",
+            "name": "cand",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "비교 평가 ID",
+              "title": "Cand"
+            }
+          },
+          {
+            "description": "한 평가의 기준선과 개선 출력을 비교",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "한 평가의 기준선과 개선 출력을 비교",
+              "title": "Run"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "두 실행을 문항 단위로 비교 (조건 차이·판정·지표 변화·문항별 변화)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/compare/item": {
+      "get": {
+        "description": "key는 /compare 응답 rows[].key. 모델 출력 발췌가 들어가므로 접근 제어는 Node.js 화면 API가 맡는다. 두 실행 어디에도 없는 key는 404, 문항 비교를 지원하지 않는 채점 방식은 409.",
+        "operationId": "compare_run_item_ethics_compare_item_get",
+        "parameters": [
+          {
+            "description": "문항 키",
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "문항 키",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cand",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cand"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "비교한 문항 하나의 두 출력 (앞 500자)",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

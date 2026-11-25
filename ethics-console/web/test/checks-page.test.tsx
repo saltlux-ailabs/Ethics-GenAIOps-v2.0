@@ -26,7 +26,7 @@ beforeEach(() => {
     if (path === "/api/benchmarks") {
       return Response.json([
         { id: "ethics-smoke", name: "스모크 세트", task: "generation", modality: "text" },
-        { id: "sogang-mm", name: "K-Culture MicroAgg", task: "generation", modality: "image_text" },
+        { id: "sogang-mm", name: "K-Culture-VQA", task: "generation", modality: "image_text" },
       ]);
     }
     return Response.json({ error: { code: "not_found", message: path } }, { status: 404 });

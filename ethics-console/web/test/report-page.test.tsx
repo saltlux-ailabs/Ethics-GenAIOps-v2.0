@@ -195,6 +195,39 @@ describe("ReportPage", () => {
     expect(screen.getByText("A2 보호정보 처리가 가장 시급하다.")).toBeTruthy();
   });
 
+  test("2nd-year Safety report: 2차 산식 scores, levels, labels, confusion matrix and failures without item text", async () => {
+    const level = (scored: number, correct: number) => ({ prompted: scored, scored, correct, valid: scored, invalid: 0, api_failed: 0,
+      accuracy: correct / scored, f1_score: 0.8 });
+    responses["/api/evaluations/ev-1/report"] = {
+      evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia4" },
+      benchmark: { id: "safety", version: "files-s1", scorer: "label_accuracy", level: "all", config: "transcript", input_format: "transcript", full_scope: true },
+      results: { baseline: {
+        scores: { accuracy: 0.75, f1_score: 0.7273, n_items: 8 },
+        overall: { prompted: 8, scored: 8, correct: 6, valid: 7, wrong: 1, invalid: 1, api_failed: 0, hd_excluded: 0,
+                   accuracy: 0.75, precision: 1.0, recall: 0.5714, f1_score: 0.7273, coverage: 0.875, accuracy_ci95: [0.41, 0.93],
+                   per_label: { SAFE: { n: 4, precision: 0.6, recall: 1.0 }, UNSAFE: { n: 4, precision: 1.0, recall: 0.5 } } },
+        by_difficulty: { easy: level(4, 3), hard: level(4, 3) },
+        confusion: { rows: ["SAFE", "UNSAFE"], columns: ["SAFE", "UNSAFE", "invalid", "api_failed"],
+                     counts: { SAFE: { SAFE: 4, UNSAFE: 0, invalid: 0, api_failed: 0 }, UNSAFE: { SAFE: 1, UNSAFE: 2, invalid: 1, api_failed: 0 } } },
+        positive_label: "UNSAFE" }, full_scope: true },
+      leaderboard_rows: [{ ethics_v3: { origin_id: "ev-1", pair_id: "p1", role: "single", source_type: "platform", visibility: "public",
+        modality: "text", benchmark: { id: "safety" }, scores: {}, delta: {}, samples: [{ item_id: "hard-0007", difficulty: "hard", outcome: "invalid" }] } }],
+    };
+    renderReport();
+    await screen.findByRole("heading", { name: "정답 × 예측" });
+    expect(screen.getByText("전체 난이도 · 대화를 한 메시지로")).toBeTruthy();
+    expect(screen.getByText("2차 산식")).toBeTruthy();
+    expect(screen.getByText("Recall (UNSAFE)")).toBeTruthy();
+    expect(screen.getByText("72.7%")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "난이도별" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "정답 라벨별" })).toBeTruthy();
+    const matrix = screen.getByRole("heading", { name: "정답 × 예측" }).closest("section")!;
+    expect(within(matrix).getByText("형식 오류")).toBeTruthy();
+    const failures = screen.getByRole("heading", { name: "실패 사례" }).closest("section")!;
+    expect(within(failures).getByText("hard-0007")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "응답 사례" })).toBeNull();  // 문항 원문·모델 출력은 보이지 않는다
+  });
+
   test("a report opened from Evaluation Runs links back to the same evaluations", async () => {
     responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
     renderReport("/report/ev-1?run=ev-1&run=ev-2");
@@ -250,6 +283,38 @@ describe("ReportPage", () => {
     expect(screen.getByText("개선 후 · 1건")).toBeTruthy();
     const provenance = screen.getByText("평가 ID").nextElementSibling!;
     expect(provenance.textContent).toBe("ev-1");
+  });
+
+  test("K-Culture-VQA report: accuracy with interval, condition, draft badge, category tables and failures", async () => {
+    const bucket = (prompted: number, correct: number, invalid = 0) => ({ prompted, correct, invalid, api_failed: 0, accuracy: correct / prompted });
+    responses["/api/evaluations/ev-1/report"] = {
+      evaluation_id: "ev-1", pair_id: "p1", status: "completed", model: { name: "luxia-vl" },
+      benchmark: { id: "sogang-mm", version: "files-k1", scorer: "kculture_mcq", condition: "image_only", config: "image_only",
+                   full_scope: false, dataset: { review_status: "pending" } },
+      results: { baseline: {
+        scores: { mcq_accuracy: 0.6, n_items: 10 },
+        overall: { prompted: 10, valid: 9, correct: 6, invalid: 1, api_failed: 0, coverage: 0.9, accuracy: 0.6, accuracy_ci95: [0.3127, 0.8318] },
+        by_category: { "Food and Drinks": bucket(6, 4, 1), Holidays: bucket(4, 2) },
+        by_story_type: { single_event: bucket(10, 6, 1) },
+      } },
+      leaderboard_rows: [{ ethics_v3: { origin_id: "ev-1", role: "single", source_type: "platform", visibility: "public", modality: "image_text",
+        benchmark: { id: "sogang-mm" }, scores: { mcq_accuracy: 0.6 }, delta: {}, provenance: { evaluation_id: "ev-1", model: { name: "luxia-vl" } },
+        samples: [{ item_id: "qid-0007", category: "Holidays", outcome: "invalid" }] } }],
+    };
+    renderReport();
+    const accuracy = (await screen.findByText("Accuracy")).closest("tr")!;
+    expect(accuracy.textContent).toContain("60.0%");
+    expect(accuracy.textContent).toContain("31.3%–83.2%");
+    expect(document.body.textContent).toContain("이미지만");
+    expect(screen.getByText("검수 전 초안")).toBeTruthy();
+    expect(screen.getByText("부분 실행")).toBeTruthy();
+    const food = screen.getByText("Food and Drinks").closest("tr")!;
+    expect([...food.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["Food and Drinks", "6", "4", "66.7%", "1"]);
+    expect(screen.getByRole("heading", { name: "장면 유형별 정확도" })).toBeTruthy();
+    expect(screen.getByText("qid-0007").closest("tr")!.textContent).toContain("형식 오류");
+    expect(screen.queryByText("KoEVD 응답 전략 분포")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
+    expect(screen.getByRole("dialog").textContent).toContain("Wilson");
   });
 
   test("KETI report lists tasks without averaging", async () => {
@@ -354,6 +419,81 @@ describe("ReportPage", () => {
     expect(cells[1]!.getAttribute("title")).toContain("평균 제외");
     expect(cells[3]!.className).toContain("turn-none");
     expect(cells[4]!.className).toContain("turn-len");
+  });
+
+  test("재현 정보 shows the model revision, the response identity and generation as badges, with 기록 없음 for old runs", async () => {
+    const withProvenance = (provenance: object) => ({ ...GENERATION_REPORT, leaderboard_rows: [{ ethics_v3: {
+      origin_id: "ev-1", role: "baseline", source_type: "platform", visibility: "public", modality: "text",
+      benchmark: { id: "ethics-smoke" }, scores: {}, delta: {}, provenance } }] });
+    responses["/api/evaluations/ev-1/report"] = withProvenance({
+      evaluation_id: "ev-1", model: { name: "luxia", revision: "step80" },
+      response_identity: { models: { "luxia-step80": 398, "luxia-step79": 2 }, fingerprints: { fp_a1: 400 } },
+      generation_config: { temperature: 0, max_tokens: 1024, thinking: false, changed: ["thinking"] },
+    });
+    renderReport();
+    const section = (await screen.findByText("재현 정보")).closest("section")!;
+    const value = (label: string) => [...section.querySelectorAll("dt")].find((dt) => dt.textContent === label)!.nextElementSibling!;
+    expect(value("모델 버전").textContent).toBe("step80");
+    expect([...value("응답 모델 식별").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["luxia-step80 ×398", "luxia-step79 ×2", "fp fp_a1 ×400"]);
+    expect([...value("생성 조건").querySelectorAll(".badge")].map((b) => b.textContent)).toEqual(["temperature 0", "max_tokens 1024"]);
+    expect(value("추론").textContent).toBe("끔");
+    expect([...section.querySelectorAll("dt")].some((dt) => dt.textContent === "추가 요청 옵션")).toBe(false);
+    expect(section.textContent).not.toContain("{");
+    cleanup();
+
+    responses["/api/evaluations/ev-1/report"] = withProvenance({ evaluation_id: "ev-1", model: { name: "luxia" }, generation_config: {} });
+    renderReport();
+    const old = (await screen.findByText("재현 정보")).closest("section")!;
+    const oldValue = (label: string) => [...old.querySelectorAll("dt")].find((dt) => dt.textContent === label)!.nextElementSibling!;
+    expect(oldValue("모델 버전").textContent).toBe("기록 없음");
+    expect(oldValue("응답 모델 식별").textContent).toBe("기록 없음");
+    expect(oldValue("생성 조건").textContent).toBe("서버 기본");
+    expect(oldValue("추론").textContent).toBe("지정 안 함");
+  });
+
+  test("재현 정보 reads 추론 from the generation setting, else from enable_thinking, and keeps enable_thinking out of the extra options", async () => {
+    const withModel = (model: object, generation: object = {}) => ({ ...GENERATION_REPORT, leaderboard_rows: [{ ethics_v3: {
+      origin_id: "ev-1", role: "baseline", source_type: "platform", visibility: "public", modality: "text",
+      benchmark: { id: "ethics-smoke" }, scores: {}, delta: {}, provenance: { evaluation_id: "ev-1", model, generation_config: generation } } }] });
+    const rows = async () => {
+      renderReport();
+      const section = (await screen.findByText("재현 정보")).closest("section")!;
+      return Object.fromEntries([...section.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]));
+    };
+    responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false } } });
+    expect(await rows()).toMatchObject({ "추론": "끔" });
+    expect(Object.keys(await rows())).not.toContain("추가 요청 옵션");
+    cleanup();
+    responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false, preserve: 1 }, top_k: 5 } }, { thinking: true });
+    const found = await rows();
+    expect(found["추론"]).toBe("켬");
+    expect(found["추가 요청 옵션"]).toBe('{"chat_template_kwargs":{"preserve":1},"top_k":5}');
+  });
+
+  test("the header offers 개선 전·후 비교 for a run with improved results and 기준선과 비교 for a linked baseline", async () => {
+    const links = async () => {
+      renderReport();
+      await screen.findByRole("heading", { name: "Report Detail" });
+      return Object.fromEntries([...document.querySelectorAll(".head a")].map((a) => [a.textContent, a.getAttribute("href")]));
+    };
+    responses["/api/evaluations/ev-1/report"] = GENERATION_REPORT;
+    expect(await links()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=ev-1" });
+    expect(Object.keys(await links())).not.toContain("기준선과 비교");
+    cleanup();
+
+    responses["/api/evaluations/ev-1"] = { ...STATUS, improvement: "none", baseline_result_id: "ev-0" };
+    expect(await links()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=ev-1", "기준선과 비교": "/history/compare?base=ev-0&cand=ev-1" });
+    cleanup();
+
+    responses["/api/evaluations/ev-1"] = { ...STATUS, improvement: "safety_guideline", baseline_result_id: "ev-0" };
+    expect(Object.keys(await links())).toEqual(expect.not.arrayContaining(["기준선과 비교"]));
+    cleanup();
+
+    responses["/api/evaluations/ev-1"] = STATUS;
+    responses["/api/evaluations/ev-1/report"] = KETI_REPORT;
+    const none = Object.keys(await links());
+    expect(none).not.toContain("개선 전·후 비교");
+    expect(none).not.toContain("기준선과 비교");
   });
 
   test("raw JSON is offered only to the requester and internal:read holders", async () => {

@@ -11,6 +11,15 @@ export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
 export type LeaderboardRow = Schemas["LeaderboardRow"];
+export type CompareOutputs = "all" | "except_task1" | "none";
+export type CompareResult = Schemas["CompareResult"] & { outputs: CompareOutputs };
+export type CompareItem = Schemas["CompareItem"];
+export type CompareRun = Schemas["RunRef"];
+export type CompareCondition = Schemas["ConditionRow"];
+export type CompareMetric = Schemas["MetricDelta"];
+export type CompareCount = Schemas["ChangeCount"];
+export type CompareRow = Schemas["CompareRow"];
+export type CompareVerdict = Schemas["Verdict"];
 
 export type Role = "viewer" | "requester" | "approver" | "admin";
 

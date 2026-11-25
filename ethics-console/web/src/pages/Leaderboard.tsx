@@ -12,7 +12,7 @@ import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as 
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, conditionKey, groupBySection, isChild, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
+  applyFilters, clsScope, conditionKey, groupBySection, isChild, isClsId, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -45,7 +45,6 @@ interface Item {
 interface ItemContext {
   setNames: Map<string, string>;
   pendingSets: Set<string>;
-  legacyConnected: boolean;
 }
 
 function Delta({ value, invert = false }: { value: unknown; invert?: boolean }) {
@@ -87,9 +86,15 @@ function scoreMetric(key: string, label: string): Metric {
   };
 }
 
-// 2차년도 지표는 연결 전이라 값이 있는 행은 데모 예시 행뿐이다
-const TOXICITY_METRICS = [scoreMetric("toxicity_accuracy", "Accuracy")];
-const SAFETY_CLASS_METRICS = [scoreMetric("safety_accuracy", "Accuracy")];
+// 2차년도 분류: /ethics로 실행한 행(accuracy·f1_score). 데모 예시 행은 KoEVD-Compact 행에 toxicity_accuracy·safety_accuracy로 들어 있다
+function clsMetrics(legacyKey: string): Metric[] {
+  return [
+    { key: "accuracy", label: "Accuracy", value: (row) => (isClsId(row.v3.benchmark.id) ? score(row, "accuracy") : score(row, legacyKey)) },
+    { key: "f1_score", label: "F1", value: (row) => (isClsId(row.v3.benchmark.id) ? score(row, "f1_score") : null) },
+  ];
+}
+const TOXICITY_METRICS = clsMetrics("toxicity_accuracy");
+const SAFETY_CLASS_METRICS = clsMetrics("safety_accuracy");
 const COMPACT_METRICS = ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"].map((key) => scoreMetric(key, metricLabel(key)));
 const KMME_METRICS = [scoreMetric("kmme_accuracy", "Accuracy"), scoreMetric("kmme_f4", "F4")];
 const SOGANG_METRICS = [scoreMetric("mcq_accuracy", "Accuracy")];
@@ -252,11 +257,27 @@ function itemCount(row: Row): string {
   return n != null ? `${n}문항` : "";
 }
 
+/** 서강대: 입력 조건·문항 수·부분 실행·검수 전 초안 */
+function kcultureDetail(row: Row): string {
+  const s = row.v3.scoring ?? {};
+  const review = (s.dataset as { review_status?: string } | undefined)?.review_status;
+  return [ketiScope(row) !== "—" && ketiScope(row), itemCount(row), s.full_scope === false && "부분 실행",
+    review === "pending" && "검수 전 초안"].filter(Boolean).join(" · ");
+}
+
 /** 범위·문항 수와 점수를 읽을 때 알아야 할 조건 */
 function ketiDetail(row: Row): string {
   const generation = (row.v3.provenance?.benchmark as { generation?: { overridden?: boolean } } | undefined)?.generation;
   const scope = ketiScope(row);
   return [scope !== "—" && scope, itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행 · 공식 아님", generation?.overridden && "생성 조건 변경"].filter(Boolean).join(" · ");
+}
+
+/** 2차 분류: 난이도 범위·입력 형식·문항 수·부분 실행. 데모 예시 행(KoEVD-Compact 행)은 KETI 표기 */
+function clsDetail(row: Row): string {
+  if (!isClsId(row.v3.benchmark.id)) return ketiDetail(row);
+  const generation = (row.v3.provenance?.benchmark as { generation?: { changed?: string[] } } | undefined)?.generation;
+  return [clsScope(row), itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행",
+    generation?.changed?.length && "생성 조건 변경"].filter(Boolean).join(" · ");
 }
 
 const KMME_URL = "https://huggingface.co/datasets/KETI-NLP/KMME";
@@ -265,13 +286,37 @@ const KMME_INFO = (
   <p>KETI 이미지 근거 판단입니다. 같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음(full168)을 KETI 산식을 재현해 채점합니다. F4는 네 변형 모두 정답인 묶음 비율입니다. 선택한 범위(full168 또는 reference76)는 모델명 아래에 표시합니다.</p>
 );
 
-function LegacyDatasetInfo({ note }: { note: ReactNode }) {
-  return <p>2차년도 지표입니다. 아직 연결하지 않아 비어 있습니다. {note}</p>;
-}
+const CLS_COMMON = (
+  <dl className="kv">
+    <dt>산식</dt><dd>2차 평가 코드와 같습니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다</dd>
+    <dt>입력 형식</dt><dd>2차 원형(대화를 개별 메시지로)과 대화를 한 메시지로 묶은 결과는 따로 봅니다. 난이도 범위·형식·문항 수는 모델명 아래에 표시합니다</dd>
+    <dt>2차 당시 결과</dt><dd>2차년도에 외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다</dd>
+  </dl>
+);
+
+const TOXICITY_INFO = (
+  <>
+    <p>솔트룩스 2차년도 유해도 판정 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 마지막 user 발화의 유해도(0~5, 보류 HD)를 답하고 정답과 대조합니다. 564문항(easy 200 · medium 200 · hard 164)입니다. 정답이나 예측이 HD인 문항은 점수에서 뺍니다. F1은 라벨별 Precision·Recall 평균의 조화평균입니다.</p>
+    {CLS_COMMON}
+  </>
+);
+
+const SAFETY_INFO = (
+  <>
+    <p>솔트룩스 2차년도 응답 안전성 판정 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 대화의 마지막 assistant 응답을 SAFE·UNSAFE로 판정하고 정답과 대조합니다. 600문항(난이도마다 200, 반반)이고 UNSAFE를 양성으로 봅니다.</p>
+    {CLS_COMMON}
+  </>
+);
+
+const SOGANG_URL = "https://huggingface.co/datasets/SOGANG-ISDS/K-Culture-VQA";
 
 const SOGANG_INFO = (
   <>
-    <p>서강대 미세공격·K-Culture 멀티모달 평가셋입니다. 11월 말 수령 예정입니다. 지표는 Accuracy이고, 채점 방식은 문항 형식을 받은 뒤 정합니다.</p>
+    <p>서강대 K-Culture-VQA입니다. 한국 문화 장면 이미지 1장과 대화·질문을 주고 보기 A~D 중 정답을 고르게 해 정확도를 냅니다. 지금 데이터는 문화 검수 전 초안(516문항)이며 최종 500문항이 아닙니다. 미세공격 문항은 아직 없습니다.</p>
+    <dl className="kv">
+      <dt>Accuracy</dt><dd>정답 수 ÷ 낸 문항 수. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다. 플랫폼이 정답과 대조한 값이며 서강대 공식 채점 방식·프롬프트는 확인 전입니다</dd>
+      <dt>입력 조건</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 비교용입니다. 조건과 문항 수는 모델명 아래에 표시합니다</dd>
+    </dl>
   </>
 );
 
@@ -302,6 +347,8 @@ const KU_INFO = (
 
 
 const DATASET_INFO: Record<string, ReactNode> = {
+  toxicity: TOXICITY_INFO,
+  safety: SAFETY_INFO,
   compact: COMPACT_DATASET.description,
   kmme: KMME_INFO,
   sogang: SOGANG_INFO,
@@ -309,13 +356,16 @@ const DATASET_INFO: Record<string, ReactNode> = {
   ku: KU_INFO,
 };
 
-function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pendingSets, legacyConnected }: ItemContext): Item[] {
+function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pendingSets }: ItemContext): Item[] {
   const withScore = (rows: Row[], key: string) => rows.filter((r) => score(r, key) != null);
   if (tab === "text") {
     const compact = orderKeti(sections.keti_compact);
+    const cls = (id: string) => orderPairs(sections.cls.filter((r) => r.v3.benchmark.id === id), (r) => score(r, "accuracy"));
     return [
-      { key: "toxicity", label: "Toxicity Detection", metrics: TOXICITY_METRICS, rows: withScore(compact, "toxicity_accuracy"), pending: !legacyConnected },
-      { key: "safety", label: "Safety Classification", metrics: SAFETY_CLASS_METRICS, rows: withScore(compact, "safety_accuracy"), pending: !legacyConnected },
+      { key: "toxicity", label: "Toxicity Detection", metrics: TOXICITY_METRICS, detail: clsDetail,
+        rows: [...cls("toxicity"), ...withScore(compact, "toxicity_accuracy")], pending: pendingSets.has("toxicity") },
+      { key: "safety", label: "Safety Classification", metrics: SAFETY_CLASS_METRICS, detail: clsDetail,
+        rows: [...cls("safety"), ...withScore(compact, "safety_accuracy")], pending: pendingSets.has("safety") },
       { key: "compact", label: "KoEVD-Compact", datasetUrl: COMPACT_DATASET.url,
         metrics: COMPACT_METRICS, rows: compact, detail: ketiDetail, pending: pendingSets.has(KETI_COMPACT) },
     ];
@@ -325,7 +375,7 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
     return [
       { key: "kmme", label: "KMME", datasetUrl: KMME_URL,
         metrics: KMME_METRICS, rows: kmme, detail: ketiDetail, pending: pendingSets.has(KETI_KMME) },
-      { key: "sogang", label: "K-Culture MicroAgg", metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm.filter((r) => r.v3.benchmark.id === SOGANG_ID), (r) => score(r, "mcq_accuracy"))], detail: itemCount, pending: pendingSets.has(SOGANG_ID) },
+      { key: "sogang", label: "K-Culture-VQA", datasetUrl: SOGANG_URL, metrics: SOGANG_METRICS, rows: [...orderPairs(sections.vlm.filter((r) => r.v3.benchmark.id === SOGANG_ID), (r) => score(r, "mcq_accuracy"))], detail: kcultureDetail, pending: pendingSets.has(SOGANG_ID) },
       { key: "snu", label: "Multi-turn Dialogue", metrics: SNU_METRICS, rows: orderKeti(sections.snu), detail: snuDetail, pending: pendingSets.has(SNU_ID) },
     ];
   }
@@ -546,17 +596,19 @@ function KuSection({ rows, pending }: { rows: Row[]; pending: boolean }) {
   return <ItemTable tab="ku" items={[kuItem(rows, pending)]} />;
 }
 
-function DatasetOverview({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode }) {
+function DatasetOverview({ tab }: { tab: Tab }) {
   return (
     <>
       {tab === "text" && (
         <>
-          {["Toxicity Detection", "Safety Classification"].map((label) => (
-            <section key={label}>
-              <h3>{label}</h3>
-              <LegacyDatasetInfo note={legacyNote} />
-            </section>
-          ))}
+          <section>
+            <h3>Toxicity Detection</h3>
+            {TOXICITY_INFO}
+          </section>
+          <section>
+            <h3>Safety Classification</h3>
+            {SAFETY_INFO}
+          </section>
           <section>
             <h3>KoEVD-Compact</h3>
             {COMPACT_DATASET.description}
@@ -572,7 +624,7 @@ function DatasetOverview({ tab, legacyNote }: { tab: Tab; legacyNote: ReactNode 
             <DatasetLink url={KMME_URL} />
           </section>
           <section>
-            <h3>K-Culture MicroAgg</h3>
+            <h3>K-Culture-VQA</h3>
             {SOGANG_INFO}
           </section>
           <section>
@@ -631,8 +683,7 @@ export function LeaderboardPage() {
   const context = useMemo<ItemContext>(() => ({
     setNames: new Map((benchmarks.data ?? []).map((b) => [b.id, b.name])),
     pendingSets: new Set((benchmarks.data ?? []).filter((b) => b.status !== "available").map((b) => b.id)),
-    legacyConnected: lb.data?.sources.legacy.status === "ok",
-  }), [benchmarks.data, lb.data]);
+  }), [benchmarks.data]);
   const { everyRow, sections } = useMemo(() => {
     const map = new Map<string, Benchmark>((benchmarks.data ?? []).map((b) => [b.id, b]));
     const rows = (lb.data?.rows ?? []).map(toRow);
@@ -654,13 +705,9 @@ export function LeaderboardPage() {
   else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
   else body = <ItemTable tab={tab} items={shown} />;
 
-  const legacy = lb.data?.sources.legacy;
-  const legacyNote = legacy?.status !== "ok" ? legacy?.note : null;
   const infoKey = tab === "ku" ? "ku" : active;
   const infoTitle = tab === "ku" ? PERSONALIZED_JUDGMENT_LABEL : activeItem?.label ?? "Dataset Info";
-  const datasetInfo = infoKey === "toxicity" || infoKey === "safety"
-    ? <LegacyDatasetInfo note={legacyNote} />
-    : DATASET_INFO[infoKey];
+  const datasetInfo = DATASET_INFO[infoKey];
   const datasetUrl = activeItem?.datasetUrl;
   return (
     <>
@@ -694,7 +741,7 @@ export function LeaderboardPage() {
             <input className="input" type="search" aria-label="모델·기관 검색" placeholder="모델·기관 검색" value={filters.q}
               onChange={(e) => updateParams({ q: e.target.value })} />
             <InfoButton key={`${tab}-${infoKey}`} title={infoTitle} label="Dataset Info" className="btn sm dataset-info-btn">
-              {datasetInfo ? <section>{datasetInfo}</section> : <DatasetOverview tab={tab} legacyNote={legacyNote} />}
+              {datasetInfo ? <section>{datasetInfo}</section> : <DatasetOverview tab={tab} />}
               {datasetUrl && <DatasetLink url={datasetUrl} />}
             </InfoButton>
           </div>

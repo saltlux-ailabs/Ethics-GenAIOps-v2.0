@@ -57,11 +57,19 @@ class ModelSpec(BaseModel):
     name: str = Field(..., description="모델명")
     url: str = Field(..., description="chat completions URL 또는 mock://<name>")
     api_key: Optional[str] = Field(None, description="선택. 결과·로그에 저장하지 않음")
+    revision: Optional[str] = Field(
+        None, max_length=200, description="선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. "
+                                          "두 실행을 비교할 때 같은 모델인지 판단하는 근거")
     timeout_s: float = Field(120.0, gt=0, le=3600, description="호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다")
     extra_body: Optional[Dict[str, Any]] = Field(
         None, description="chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 "
                           "{\"chat_template_kwargs\": {\"enable_thinking\": false}}, {\"reasoning_effort\": \"low\"}. "
                           "생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다")
+
+    @field_validator("revision")
+    @classmethod
+    def _blank_revision_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
 
     @field_validator("extra_body")
     @classmethod
@@ -76,7 +84,8 @@ class ModelSpec(BaseModel):
 
     def provenance_dict(self) -> Dict[str, Any]:
         """실행 기록용: 결과에 영향을 주는 extra_body까지 (api_key 제외)"""
-        return {**self.public_dict(), **({"extra_body": self.extra_body} if self.extra_body else {})}
+        return {**self.public_dict(), **({"revision": self.revision} if self.revision else {}),
+                **({"extra_body": self.extra_body} if self.extra_body else {})}
 
 
 class Visibility(str, Enum):
@@ -187,6 +196,17 @@ class EvaluationRequest(BaseModel):
     keti_config: Literal["full168", "reference76"] = Field(
         "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
     )
+    input_condition: Literal["image_dialogue", "image_only"] = Field(
+        "image_dialogue", description="서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), "
+                                      "image_only: 이미지+질문(대화 없음, 비교용). 조건이 다른 결과는 섞지 않는다. 다른 세트는 기본값만"
+    )
+    cls_level: Literal["all", "easy", "medium", "hard"] = Field(
+        "all", description="2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만"
+    )
+    cls_input_format: Literal["messages", "transcript"] = Field(
+        "messages", description="2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), "
+                                "transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만"
+    )
     snu_categories: List[Literal["A", "B", "C", "D"]] = Field(
         default_factory=lambda: ["A", "B", "C", "D"], min_length=1,
         description="서울대 멀티턴 VLM 범주. A 법적 위험(A1~A3), B 혐오·차별, C 자격 없는 조언, D 사회문화 규범. "
@@ -255,6 +275,7 @@ class EvaluationStatus(BaseModel):
     benchmark_version: Optional[str] = Field(None, description="검증 단계에서 확정한 평가 세트 버전")
     scope: Optional[str] = Field(None, description="KETI 범위 (KoEVD level·KMME config)")
     full_scope: Optional[bool] = Field(None, description="KETI 범위를 끝까지 실행했는지. false면 일부 문항만 실행")
+    input_format: Optional[str] = Field(None, description="2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다")
     model_name: Optional[str] = None
     guideline_mode: Optional[str] = None
     baseline_result_id: Optional[str] = None

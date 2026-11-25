@@ -58,8 +58,12 @@ export const METRIC_LABELS: Record<string, string> = {
   koevd_task2_relative_accuracy: "Task 2 Relative Accuracy",
   kmme_accuracy: "KMME Accuracy",
   kmme_f4: "KMME F4",
-  mcq_accuracy: "K-Culture MicroAgg Accuracy",
+  mcq_accuracy: "K-Culture-VQA Accuracy",
   accuracy: "정확도",
+  f1_score: "F1",
+  precision: "Precision",
+  recall: "Recall",
+  coverage: "유효 응답률",
   macro_f1: "Macro-F1",
   mean_user_accuracy: "사용자 평균 정확도",
   invalid_rate: "0/1 아닌 출력 비율",
@@ -88,3 +92,7 @@ export function formatMetric(key: string, value: unknown): string {
   if (key.startsWith("n_") || key.endsWith("_items") || key === "judge_disagreements") return count(value);
   return pct(value);
 }
+
+const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
+export const improvementLabel = (improvement: string | null | undefined, guidelineMode?: string | null): string | null | undefined =>
+  improvement === "safety_guideline" ? `성균관대 ${guidelineMode === "expert" ? "Expert" : "Fast"}` : IMPROVEMENT_LABELS[improvement ?? ""] ?? improvement;

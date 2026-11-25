@@ -1,6 +1,7 @@
 import { PageLink as Link } from "./PageBack.tsx";
 import { useReport } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
+import { compareEntries } from "../lib/compare.ts";
 import { count, formatMetric, metricLabel } from "../lib/format.ts";
 
 const METRICS: Record<string, string[]> = {
@@ -47,7 +48,10 @@ export function EvaluationRunResult({ status, reportPath }: { status: Evaluation
     <section className="run-result" aria-label="평가 결과">
       <div className="run-result-header">
         <h3>평가 결과</h3>
-        <Link className="btn" to={reportPath}>리포트 보기</Link>
+        <div className="row">
+          {compareEntries(status, hasComparison).map((entry) => <Link key={entry.to} className="btn plain" to={entry.to}>{entry.label}</Link>)}
+          <Link className="btn" to={reportPath}>리포트 보기</Link>
+        </div>
       </div>
       {isExample && <p className="run-result-note">화면 확인용 예시</p>}
       {partial && (

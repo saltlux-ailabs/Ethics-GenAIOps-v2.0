@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Benchmark, LeaderboardRow } from "../src/api/types.ts";
 import { deltaClass, formatMetric, pct, pp } from "../src/lib/format.ts";
-import { applyFilters, conditionKey, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
+import { applyFilters, clsScope, conditionKey, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
 import { buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
 import { MENU } from "../src/components/Shell.tsx";
 
@@ -79,6 +79,7 @@ describe("leaderboard rows", () => {
     expect(s.ku.map((r) => r.id)).toEqual(["ku"]);
     expect(s.vlm.map((r) => r.id)).toEqual(["vlm"]);
     expect(s.snu.map((r) => r.id)).toEqual(["snu"]);
+    expect(s.cls.map((r) => r.id)).toEqual(["tox"]);
     expect(isPartial(s.keti_compact[0]!)).toBe(true);
     expect(isPartial(s.ku[0]!)).toBe(false);
     expect(applyFilters(all, { q: "", type: "imported", visibility: "all" }).map((r) => r.id)).toEqual(["single-b"]);
@@ -105,6 +106,13 @@ describe("evaluation request", () => {
       benchmark_id: "ethics-smoke", visibility: "internal", improvement: "none",
       on_module_error: "skip", limit: 5, generation_config: { max_tokens: 32768, thinking: false },
     });
+  });
+
+  test("the model revision is sent trimmed, and only when filled", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
+    expect(buildRequest({ ...base, modelRevision: "  step80  " }, smoke).body?.model).toEqual({ name: "m", url: "mock://m", revision: "step80" });
+    expect(buildRequest(base, smoke).body?.model).toEqual({ name: "m", url: "mock://m" });
+    expect(buildRequest({ ...base, modelRevision: "   " }, smoke).body?.model).not.toHaveProperty("revision");
   });
 
   test("generation settings: empty fields use the set default, filled ones are checked and sent", () => {
@@ -147,6 +155,35 @@ describe("evaluation request", () => {
 
     expect(buildRequest(base, smoke).body).not.toHaveProperty("guideline_mode");
     expect(buildRequest(selectBenchmark(fast, smoke), smoke).body).not.toHaveProperty("baseline_result_id");
+  });
+
+  test("K-Culture-VQA sends its input condition and never an improvement", () => {
+    const kculture = { id: "sogang-mm", name: "K-Culture-VQA", org: "서강대", source: "3차년도", modality: "image_text", task: "image_choice",
+                       status: "available", run_api: "POST /ethics/evaluations", metrics: ["mcq_accuracy"] } as unknown as Parameters<typeof buildRequest>[1];
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, kculture!), modelName: "m", modelUrl: "mock://m", improvement: "safety_guideline" as const };
+    expect(buildRequest(base, kculture).body).toMatchObject({ benchmark_id: "sogang-mm", improvement: "none", input_condition: "image_dialogue" });
+    expect(buildRequest({ ...base, inputCondition: "image_only" }, kculture).body).toMatchObject({ input_condition: "image_only" });
+    expect(buildRequest({ ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" }, smoke).body).not.toHaveProperty("input_condition");
+  });
+
+  test("2nd-year classification sends its level and input format and never an improvement", () => {
+    const tox = bench("toxicity", { task: "classification" }) as unknown as Parameters<typeof buildRequest>[1];
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, tox!), modelName: "m", modelUrl: "mock://m", improvement: "safety_guideline" as const };
+    expect(buildRequest(base, tox).body).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "all", cls_input_format: "messages" });
+    expect(buildRequest({ ...base, clsLevel: "hard", clsInputFormat: "transcript", limit: "20" }, tox).body)
+      .toMatchObject({ cls_level: "hard", cls_input_format: "transcript", limit: 20 });
+    expect(buildRequest({ ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" }, smoke).body).not.toHaveProperty("cls_level");
+  });
+
+  test("a classification row's condition keeps level and input format apart", () => {
+    const cls = (id: string, config: string) => toRow(row(id, { benchmark: { id: "toxicity", version: "files-a" },
+      scoring: { level: "all", config, full_scope: true }, provenance: { generation_config: { temperature: 0, max_tokens: 1024 } } }));
+    const a = conditionKey(cls("a", "messages"));
+    const b = conditionKey(cls("b", "transcript"));
+    expect(a.key).not.toBe(b.key);
+    expect(a.label).toContain("2차 원형(개별 메시지)");
+    expect(b.label).toContain("대화를 한 메시지로");
+    expect(clsScope(cls("c", "transcript"))).toBe("전체 난이도 · 대화를 한 메시지로");
   });
 
   test("KETI sets never send improvement, and take the same generation settings", () => {
