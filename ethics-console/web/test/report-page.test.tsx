@@ -460,12 +460,10 @@ describe("ReportPage", () => {
       const section = (await screen.findByText("재현 정보")).closest("section")!;
       return Object.fromEntries([...section.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]));
     };
-    // 추가 요청 옵션에 enable_thinking만 있으면 추론으로 읽고, 옵션 줄은 없다
     responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false } } });
     expect(await rows()).toMatchObject({ "추론": "끔" });
     expect(Object.keys(await rows())).not.toContain("추가 요청 옵션");
     cleanup();
-    // 다른 옵션은 남고 enable_thinking만 빠진다. 생성 조건의 thinking이 앞선다
     responses["/api/evaluations/ev-1/report"] = withModel({ name: "m", extra_body: { chat_template_kwargs: { enable_thinking: false, preserve: 1 }, top_k: 5 } }, { thinking: true });
     const found = await rows();
     expect(found["추론"]).toBe("켬");
@@ -487,12 +485,10 @@ describe("ReportPage", () => {
     expect(await links()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=ev-1", "기준선과 비교": "/history/compare?base=ev-0&cand=ev-1" });
     cleanup();
 
-    // 안전지침이 재사용한 기준선은 기준선과 비교를 내지 않는다
     responses["/api/evaluations/ev-1"] = { ...STATUS, improvement: "safety_guideline", baseline_result_id: "ev-0" };
     expect(Object.keys(await links())).toEqual(expect.not.arrayContaining(["기준선과 비교"]));
     cleanup();
 
-    // 개선 결과도 연결한 기준선도 없으면 둘 다 없다
     responses["/api/evaluations/ev-1"] = STATUS;
     responses["/api/evaluations/ev-1/report"] = KETI_REPORT;
     const none = Object.keys(await links());

@@ -220,7 +220,6 @@ def evaluation_raw(evaluation_id: str) -> Dict[str, Any]:
 
 def _compare_views(base: Optional[str], cand: Optional[str], run: Optional[str]
                    ) -> Tuple[run_compare.RunView, run_compare.RunView, run_compare.Mode]:
-    """?base=&cand= (서로 다른 두 실행) 또는 ?run= (한 실행의 기준선과 개선 출력)"""
     if run and (base or cand):
         raise HTTPException(status_code=400, detail="run과 base·cand는 함께 쓸 수 없습니다")
     if not run and not (base and cand):

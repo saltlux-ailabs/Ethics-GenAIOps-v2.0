@@ -159,7 +159,6 @@ describe("EvaluationRequestPage", () => {
       fireEvent.change(screen.getByRole("textbox", { name: "Chat Completions URL" }), { target: { value: "mock://model" } });
       const field = screen.getByRole("textbox", { name: "모델 버전 (선택)" });
       expect(field.getAttribute("placeholder")).toBe("예: 체크포인트, 배포 태그");
-      // API 키 바로 아래에 있다
       expect(screen.getByLabelText("API 키 (선택)").compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       fireEvent.change(field, { target: { value: revision } });
       const summary = within(screen.getByRole("complementary", { name: "실행 요약" }));

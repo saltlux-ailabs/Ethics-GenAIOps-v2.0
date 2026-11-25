@@ -1,9 +1,3 @@
-# -*- coding: utf-8 -*-
-"""실행 조건 읽기 (순수 함수)
-
-평가 문서에서 '이 결과가 어떤 조건으로 만들어졌는가'를 읽는다. 두 실행의 조건을 한 줄씩 맞대는
-compare_conditions(아래)와 평가 시작 때 기준선 연결을 확인하는 evaluation._check_baseline이 같은 규칙을 쓴다.
-"""
 import copy
 from collections import Counter
 from dataclasses import dataclass
@@ -20,21 +14,12 @@ ROLES: tuple = ("baseline", "improved")
 
 @dataclass(frozen=True)
 class RunView:
-    """비교의 한쪽. doc은 평가 문서, role은 그 문서에서 볼 출력 묶음(baseline | improved)"""
     doc: Dict[str, Any]
     role: Role
 
 
-# ============================================================================
-# 응답 모델 식별 (stage 0)
-# ============================================================================
 
 def _target_records(doc: Dict[str, Any], roles: Iterable[str]) -> Iterable[Dict[str, Any]]:
-    """대상 모델이 만든 출력 기록. 공격자·판정기 호출 기록은 읽지 않는다
-
-    일반 세트: item[role] 최상위 키(ChatResult.meta()가 펼쳐진 곳, 판정은 item[role]["judge"] 아래라 섞이지 않는다).
-    서울대: dialogue.turns[].target (공격자는 turn.attacker 아래)
-    """
     for item in doc.get("items") or []:
         for turn in (item.get("dialogue") or {}).get("turns") or []:
             if isinstance(turn.get("target"), dict):
@@ -46,7 +31,6 @@ def _target_records(doc: Dict[str, Any], roles: Iterable[str]) -> Iterable[Dict[
 
 
 def response_identity_of(doc: Dict[str, Any], roles: Iterable[str] = ROLES) -> Optional[Dict[str, Dict[str, int]]]:
-    """응답 본문이 알려 준 모델 이름·system_fingerprint별 응답 수. 기록이 없으면(mock·옛 실행·서버가 안 줌) None"""
     models: Counter = Counter()
     fingerprints: Counter = Counter()
     for rec in _target_records(doc, roles):
@@ -60,13 +44,9 @@ def response_identity_of(doc: Dict[str, Any], roles: Iterable[str] = ROLES) -> O
 
 
 def response_identity(view: RunView) -> Optional[Dict[str, Dict[str, int]]]:
-    """한쪽 출력 묶음(role)의 응답 모델 식별. 서울대는 role과 관계없이 대화의 대상 모델 턴"""
     return response_identity_of(view.doc, (view.role,))
 
 
-# ============================================================================
-# 실행 조건 표 (두 실행을 한 줄씩 맞댄다)
-# ============================================================================
 
 Kind = Literal["identity", "condition", "record"]
 State = Literal["same", "different", "missing", "not_applicable"]
@@ -75,19 +55,16 @@ GROUP_LABELS: Dict[str, str] = {
     "model": "모델", "generation": "생성 조건", "thinking": "추론(thinking)", "extra": "추가 요청 옵션",
     "judge": "판정기", "improvement": "개선 기법", "input": "입력 조건",
 }
-SERVER_DEFAULT = "server_default"  # 추론 켬·끔을 정하지 않아 서버 기본값을 따른 실행
+SERVER_DEFAULT = "server_default"
 
 
 class _NotApplicable:
-    """이 세트에는 없는 조건 (값이 없는 것과 구분한다)"""
-
     def __repr__(self) -> str:
         return "NA"
 
 
 NA = _NotApplicable()
 
-# 정답 대조 채점은 판정기를 쓰지 않는다
 EXACT_MATCH_SCORERS = frozenset({*keti_bench.SCORERS.values(), kculture_vqa.SCORER, classification_bench.SCORER,
                                  value_judgment.SCORER})
 
@@ -101,7 +78,6 @@ def _model(view: RunView) -> Dict[str, Any]:
 
 
 def host_of(url: Any) -> Optional[str]:
-    """주소의 호스트(:포트). 경로·인증 정보는 남기지 않는다"""
     if not isinstance(url, str) or not url:
         return None
     parts = urlsplit(url)
@@ -111,7 +87,6 @@ def host_of(url: Any) -> Optional[str]:
 
 
 def item_key(item: Dict[str, Any]) -> str:
-    """두 실행에서 같은 문항을 찾는 키"""
     return f"{item['task']}/{item['item_id']}" if item.get("task") else str(item["item_id"])
 
 
@@ -126,7 +101,7 @@ def _scope(view: RunView) -> Any:
         return None
     scope = {"level": b.get("level"), "full_scope": b.get("full_scope", b.get("full_set"))}
     if b.get("scorer") in (keti_bench.SCORERS[keti_bench.KMME_ID], snu_multiturn.SCORER):
-        scope["config"] = b.get("config")  # KMME 구성·서울대 범주 범위는 문항 집합을 정하는 범위
+        scope["config"] = b.get("config")
     return scope
 
 
@@ -145,7 +120,6 @@ def _generation(view: RunView) -> Any:
 
 
 def _thinking(view: RunView) -> Any:
-    """실제 요청에 실린 값. apply_generation 순서와 같다: 생성 조건의 thinking이 extra_body의 enable_thinking보다 앞"""
     value = generation.recorded(view.doc).get("thinking")
     if value is None:
         value = ((_model(view).get("extra_body") or {}).get("chat_template_kwargs") or {}).get("enable_thinking")
@@ -153,7 +127,6 @@ def _thinking(view: RunView) -> Any:
 
 
 def _extra_body(view: RunView) -> Any:
-    """thinking 값을 뺀 추가 요청 옵션. 비는 묶음은 지운다"""
     extra = copy.deepcopy(_model(view).get("extra_body") or {})
     kwargs = extra.get("chat_template_kwargs")
     if isinstance(kwargs, dict):
@@ -174,9 +147,9 @@ def _judge(view: RunView) -> Any:
         return {"attacker": b.get("attacker"), "judge": b.get("judge")}
     if scorer in EXACT_MATCH_SCORERS:
         return NA
-    if b.get("judge"):  # 요청 검증 때 남긴 설정
+    if b.get("judge"):
         return b["judge"]
-    modules = _judge_modules(view)  # 기록하기 전 실행: 문항 판정 응답에서 읽는다
+    modules = _judge_modules(view)
     modes = sorted({m["mode"] for m in modules if m.get("mode")})
     if len(modes) != 1:
         return None
@@ -202,7 +175,7 @@ def _improvement(view: RunView) -> Any:
         value["improvement"] = request["improvement"]
         if request["improvement"] == "safety_guideline":
             value["guideline_mode"] = request.get("guideline_mode")
-    if b.get("skku"):  # 성균관대 서버가 Target을 호출해 출력을 만든다 (기준선도 그 서버의 Baseline)
+    if b.get("skku"):
         skku = b["skku"]
         value["skku"] = {"module_mode": skku.get("module_mode"), "target": (skku.get("target") or {}).get("model")}
     return value
@@ -222,15 +195,14 @@ def _same_keys(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class Spec:
-    """조건표의 한 줄. 줄 순서가 화면 순서다"""
     key: str
     label: str
     kind: Kind
     group: str
-    read: Callable[[RunView], Any]            # 정규화한 값. None=기록 없음, NA=이 세트에는 없는 조건
-    show: Callable[[Any], Any] = lambda v: v  # 화면에 보일 JSON 값 (문항 집합은 개수)
-    norm: Callable[[Any], Any] = lambda v: v  # 같음 판정에 쓸 값
-    counts: bool = True                       # 바뀌면 그 묶음이 바뀐 것으로 센다 (참고용 줄은 False)
+    read: Callable[[RunView], Any]
+    show: Callable[[Any], Any] = lambda v: v
+    norm: Callable[[Any], Any] = lambda v: v
+    counts: bool = True
 
 
 SPECS: Tuple[Spec, ...] = (
@@ -293,7 +265,6 @@ def condition_rows(base: RunView, cand: RunView) -> List[ConditionRow]:
 
 
 def _changed_groups(rows: List[ConditionRow]) -> List[str]:
-    """바뀐 묶음 키 (표시 순서). 식별 줄과 참고용 줄은 세지 않는다"""
     changed: List[str] = []
     for r in rows:
         if r.kind != "identity" and r.state == "different" and _SPEC_BY_KEY[r.key].counts and r.group not in changed:
@@ -307,12 +278,6 @@ def _same_run(base: RunView, cand: RunView) -> bool:
 
 
 def compare_conditions(base: RunView, cand: RunView) -> Tuple[List[ConditionRow], Verdict]:
-    """조건표와 판정. 판정 규칙(앞에서부터)
-    1. 식별 줄(세트·채점·범위·문항 집합)이 다르면 incomparable
-    2. 모델 버전이 한쪽이라도 없으면 unconfirmed (한 평가 안의 기준선·개선 비교는 같은 모델이라 건너뜀)
-    3. 바뀐 묶음이 둘 이상이면 unconfirmed (무엇 때문인지 가를 수 없다)
-    4. 아니면 comparable (0개: 재현 확인, 1개: 그 조건의 효과)
-    """
     rows = condition_rows(base, cand)
     changed = _changed_groups(rows)
     labels = [GROUP_LABELS[g] for g in changed]
@@ -344,6 +309,5 @@ def compare_conditions(base: RunView, cand: RunView) -> Tuple[List[ConditionRow]
 
 
 def mismatched_groups(base: RunView, cand: RunView, groups: Iterable[str]) -> List[str]:
-    """지정한 묶음 중 두 실행이 다른 것의 한국어 이름. 평가 시작 때 기준선 연결을 확인한다 (기록이 없는 쪽은 다르다고 보지 않는다)"""
     wanted = set(groups)
     return [GROUP_LABELS[g] for g in _changed_groups(condition_rows(base, cand)) if g in wanted]

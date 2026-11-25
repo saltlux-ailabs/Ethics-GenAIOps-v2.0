@@ -1,5 +1,3 @@
-// Run Comparison: 같은 평가 세트의 두 실행(또는 한 실행의 기준선과 개선 출력)이 무엇이 달라졌는지, 문항이 어떻게 움직였는지, 그 차이를 믿어도 되는지.
-// 값은 엔진이 계산한 것을 그대로 쓴다. 설명은 i 버튼 모달에 둔다(본문에는 짧은 이름만)
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError } from "../api/client.ts";
@@ -275,7 +273,6 @@ const OUTCOME_BADGE: Record<string, string> = { good: "b-ok", bad: "b-bad", inva
 function ItemList({ result, target, view, setView, listRef }: {
   result: CompareResult; target: CompareTarget; view: ListFilter; setView: (view: ListFilter) => void; listRef: RefObject<HTMLElement>;
 }) {
-  // 보기(필터)가 바뀌면 쪽과 펼친 행은 처음으로 돌아간다. 막대에서 바꾼 경우도 같다
   const [pos, setPos] = useState<{ view: ListFilter; page: number; open: string | null }>({ view, page: 0, open: null });
   const { page, open } = pos.view === view ? pos : { page: 0, open: null };
   const go = (next: { page?: number; open?: string | null }) => setPos({ view, page, open, ...next });
@@ -349,7 +346,6 @@ function ItemList({ result, target, view, setView, listRef }: {
   );
 }
 
-/** 문항 변화 막대와 목록. 막대·숫자를 누르면 목록 필터가 바뀐다 */
 function ItemChanges({ result, target }: { result: CompareResult; target: CompareTarget }) {
   const [view, setView] = useState<ListFilter>(() => ({ filter: defaultFilter(result.rows), task: "", level: "" }));
   const listRef = useRef<HTMLElement>(null);

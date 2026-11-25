@@ -11,7 +11,6 @@ export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
 export type LeaderboardRow = Schemas["LeaderboardRow"];
-/** 이 사용자가 문항 출력을 열 수 있는 범위. 서버가 /api/compare에 더해 준다 */
 export type CompareOutputs = "all" | "except_task1" | "none";
 export type CompareResult = Schemas["CompareResult"] & { outputs: CompareOutputs };
 export type CompareItem = Schemas["CompareItem"];

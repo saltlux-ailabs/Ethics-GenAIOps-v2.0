@@ -19,7 +19,6 @@ export interface Draft {
   modelName: string;
   modelUrl: string;
   apiKey: string;
-  /** 선택. 모델 버전·체크포인트 이름. 실행 기록에 남아 두 실행을 비교할 때 같은 모델인지 판단하는 근거가 된다 */
   modelRevision: string;
   modality: "text" | "image_text";
   benchmarkId: string | null;

@@ -94,6 +94,5 @@ export function formatMetric(key: string, value: unknown): string {
 }
 
 const IMPROVEMENT_LABELS: Record<string, string> = { none: "개선 없음", ku_profile: "건국대 프로필(C2)" };
-/** 개선 기법 값의 화면 이름. 실행 이력 방식 열과 Run Comparison이 같이 쓴다 */
 export const improvementLabel = (improvement: string | null | undefined, guidelineMode?: string | null): string | null | undefined =>
   improvement === "safety_guideline" ? `성균관대 ${guidelineMode === "expert" ? "Expert" : "Fast"}` : IMPROVEMENT_LABELS[improvement ?? ""] ?? improvement;

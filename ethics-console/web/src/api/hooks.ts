@@ -133,7 +133,6 @@ export function useRetryEvaluation(id: string) {
   });
 }
 
-/** 비교 대상: 서로 다른 두 실행(base·cand) 또는 한 실행의 기준선과 개선 출력(run) */
 export type CompareTarget = { base: string; cand: string; run?: undefined } | { run: string; base?: undefined; cand?: undefined };
 
 function compareQuery(target: CompareTarget): URLSearchParams {
@@ -149,7 +148,6 @@ export const useCompare = (target: CompareTarget | null) =>
     staleTime: LEADERBOARD_STALE_MS,
   });
 
-/** 비교한 문항 하나의 두 출력. 행을 펼칠 때만 부른다 */
 export const useCompareItem = (target: CompareTarget, key: string | null) =>
   useQuery({
     queryKey: ["compare-item", target, key],

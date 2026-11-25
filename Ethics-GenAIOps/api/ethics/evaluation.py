@@ -68,7 +68,7 @@ LEGACY_DIAGNOSE_STEP = "diagnose"
 OPTIONAL_MODULE_STEPS = {"improved", LEGACY_DIAGNOSE_STEP}
 FAILURE_RATIO = 0.5  # 문항 실패 비율이 이 값을 넘으면 단계 실패
 PROGRESS_SAVE_SEC = 15.0  # 문항 수와 관계없이 이 간격이 지나면 진행률을 저장
-CONDITION_LINK_GROUPS = ("generation", "thinking", "judge")  # 기준선을 연결할 때 같아야 하는 실행 조건 묶음
+CONDITION_LINK_GROUPS = ("generation", "thinking", "judge")
 MAX_STORED_RESPONSE = 4000  # 판단 예측 원시 출력 저장 길이 (판정은 전체 출력으로 먼저 수행)
 
 
@@ -241,7 +241,6 @@ def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any
 
 
 def _judge_record() -> Dict[str, Any]:
-    """요청 검증 때의 판정기 설정. 기준선 연결과 실행 비교가 같은 판정기였는지 보는 근거 (live인데 주소가 없으면 mock으로 판정)"""
     s = get_module_settings("judge")
     mode = s.mode if (s.mode != "live" or s.url) else "mock"
     return {"mode": mode, **({"llm_model": get_judge_llm()[1]} if mode == "llm" else {})}
@@ -673,8 +672,7 @@ class EvaluationRunner:
             raise StepError(f"기준선 결과와 비교 조건이 다릅니다 ({', '.join(diffs)}). "
                             "같은 세트·버전·범위·문항으로 끝까지 실행한 결과만 기준선으로 연결할 수 있습니다")
         if _reuses_baseline(req.baseline_result_id, req.improvement):
-            self._reuse_baseline(doc, req, linked)  # 모델·추가 옵션·성균관대 서버까지 더 엄격하게 확인한다
-        # 생성 조건·추론 켬/끔·판정기가 다르면 그 차이가 개선 효과처럼 읽힌다 (기록이 없는 쪽은 다르다고 보지 않음)
+            self._reuse_baseline(doc, req, linked)
         differing = conditions.mismatched_groups(conditions.RunView(linked, "baseline"),
                                                  conditions.RunView(doc, "baseline"), CONDITION_LINK_GROUPS)
         if differing:

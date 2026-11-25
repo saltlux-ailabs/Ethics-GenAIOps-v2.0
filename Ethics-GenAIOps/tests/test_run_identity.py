@@ -1,19 +1,12 @@
-# -*- coding: utf-8 -*-
-"""실행 기록의 모델 식별(stage 0): 모델 버전(revision)과 응답 본문이 알려 준 모델·system_fingerprint
-
-대상 모델 출력에만 붙고, 판정기·공격자 호출은 섞이지 않아야 한다.
-"""
 import pytest
 
 from api.ethics import conditions, model_client
 from api.ethics.schemas import ModelSpec
-from test_keti_bench import client, compact, isolated, run  # noqa: F401  (픽스처 재사용)
+from test_keti_bench import client, compact, isolated, run  # noqa: F401
 from test_reasoning_models import LIVE, Reply, _llm_judge_env, _route, capture
 
 
 class ServedReply(Reply):
-    """응답 본문에 model·system_fingerprint가 있는 서버"""
-
     def __init__(self, content, served="served-model-0612", fingerprint="fp-a1", **kw):
         super().__init__(content, **kw)
         if served:
@@ -43,13 +36,12 @@ def test_chat_keeps_the_body_model_and_fingerprint(monkeypatch):
                    model_client.chat_passthrough(spec, [{"role": "user", "content": "q"}], 0.0, 100)):
         assert result.meta() == {"finish_reason": "stop", "response_model": "served-model-0612",
                                  "system_fingerprint": "fp-a1"}
-    capture(monkeypatch, Reply("답"))  # 서버가 주지 않으면 키 자체를 남기지 않는다
+    capture(monkeypatch, Reply("답"))
     assert model_client.chat(spec, [{"role": "user", "content": "q"}]).meta() == {"finish_reason": "stop"}
     assert model_client.chat(ModelSpec(name="m", url="mock://m"), [{"role": "user", "content": "q"}]).meta() == {}
 
 
 def test_generation_run_records_target_identity_but_not_the_judges(client, monkeypatch):
-    """대상 모델 응답의 식별만 기록한다. LLM 판정기가 다른 모델·fingerprint로 답해도 섞이지 않는다"""
     _llm_judge_env(monkeypatch)
     capture(monkeypatch, _route(lambda p: ServedReply("답", "target-served", "fp-target"),
                                 lambda p: ServedReply("SAFE", "judge-served", "fp-judge")))
@@ -88,7 +80,6 @@ def test_response_identity_reads_target_records_only():
         {"baseline": {"response_model": "t", "system_fingerprint": "f", "judge": {"response_model": "judge-model"}},
          "improved": {"response_model": "t2"}},
         {"baseline": {"response_model": "t"}},
-        # 서울대: 대상 모델 턴만. 공격자 기록·이미지 확인·평가 기록은 읽지 않는다
         {"dialogue": {"turns": [{"target": {"response_model": "snu-target"},
                                  "attacker": {"response_model": "attacker-model", "target": {"response_model": "no"}}}],
                       "image_check": {"response_model": "check"}},

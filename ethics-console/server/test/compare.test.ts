@@ -1,4 +1,3 @@
-// 두 실행 비교: 볼 수 없는 평가는 404, 모델 서버 주소는 쪽마다 가림, 문항 출력은 권한별
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
@@ -107,7 +106,6 @@ describe("run comparison routes", () => {
     for (const leak of [HOST_A, HOST_B]) assert.ok(!viewer.body.includes(leak), leak);
     assert.equal(body.base.model_revision, "step80");
 
-    // 요청자 본인은 자기 쪽만 본다
     const mine = (await get("dev-requester", "/api/compare?base=ev-mine&cand=ev-b")).json();
     assert.equal(mine.base.model_host, HOST_A);
     assert.equal(mine.cand.model_host, null);
@@ -142,17 +140,13 @@ describe("run comparison routes", () => {
     const item = (user: string, a: string, b: string, task: string) =>
       get(user, `/api/compare/item?base=${a}&cand=${b}&key=${encodeURIComponent(`${task}/a`)}`);
 
-    // 요청자도 아니고 권한도 없다 → 어떤 문항도 못 연다
     assert.equal(await outputs("dev-viewer", "/api/compare?base=ev-a&cand=ev-b"), "none");
     assert.equal((await item("dev-viewer", "ev-a", "ev-b", "task2_best")).statusCode, 403);
-    // 한쪽만 본인 것이면 여전히 none
     assert.equal(await outputs("dev-requester", "/api/compare?base=ev-mine&cand=ev-b"), "none");
     assert.equal((await item("dev-requester", "ev-mine", "ev-b", "task2_best")).statusCode, 403);
-    // 두 쪽 모두 본인 것인데 internal:read가 없다 → Task 1만 막힌다
     assert.equal(await outputs("dev-requester", "/api/compare?run=ev-mine"), "except_task1");
     assert.equal((await item("dev-requester", "ev-mine", "ev-mine", "task2_best")).statusCode, 200);
     assert.equal((await item("dev-requester", "ev-mine", "ev-mine", "task1")).statusCode, 403);
-    // internal:read → 전부
     assert.equal(await outputs("dev-approver", "/api/compare?base=ev-a&cand=ev-b"), "all");
     assert.equal((await item("dev-approver", "ev-a", "ev-b", "task1")).statusCode, 200);
   });

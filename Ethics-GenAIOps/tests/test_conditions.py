@@ -1,20 +1,14 @@
-# -*- coding: utf-8 -*-
-"""실행 조건 표·판정(conditions)과 기준선 연결의 조건 확인(A-04)
-
-문서는 이 파일에서 직접 만든다 (실행 기록 폴더를 읽지 않는다).
-"""
 import copy
 
 import pytest
 
 from api.ethics.conditions import RunView, compare_conditions, mismatched_groups
-from test_ethics_api import client, isolated, wait_for  # noqa: F401  (픽스처 재사용)
+from test_ethics_api import client, isolated, wait_for  # noqa: F401
 
 NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
 
 
 def keti_doc(eid="ev-a", *, extra_body=None, gen=None, revision=None, n=4, version="files-1", url="http://h1:8000/v1/chat"):
-    """KETI KoEVD-Compact 형식의 실행 문서 (문항 n개, 과업 task1)"""
     gen = {"temperature": 0.0, "max_tokens": 1024, **(gen or {})}
     model = {"name": "m", "url": url, "extra_body": extra_body, **({"revision": revision} if revision else {})}
     return {"evaluation_id": eid, "status": "completed",
@@ -47,7 +41,6 @@ def test_one_changed_group_is_comparable_when_the_revision_is_recorded():
 
 
 def test_missing_revision_makes_it_unconfirmed_even_for_one_change():
-    """둘 다 모델 버전을 적지 않았다면 같은 모델인지 확인할 수 없다"""
     rows, v = verdict(keti_doc("a"), keti_doc("b", extra_body=NO_THINKING))
     assert v.state == "unconfirmed" and v.changed == ["thinking"] and "모델 버전 기록 없음" in v.reasons
     assert states(rows)["revision"] == "missing"
@@ -78,7 +71,7 @@ def test_response_identity_is_shown_but_never_drives_the_verdict():
     rows, v = verdict(base, cand)
     row = next(r for r in rows if r.key == "response_identity")
     assert row.state == "different" and row.base["models"] == {"served-1": 4}
-    assert v.state == "comparable" and v.changed == []  # 응답 모델 이름이 달라도 판정에는 쓰지 않는다
+    assert v.state == "comparable" and v.changed == []
     assert states(verdict(keti_doc("a", revision="r"), cand)[0])["response_identity"] == "missing"
 
 
@@ -90,7 +83,6 @@ def test_different_item_sets_are_incomparable_and_say_how_much_overlaps():
 
 
 def test_thinking_value_follows_the_request_precedence():
-    """생성 조건의 thinking이 extra_body의 enable_thinking보다 앞 (model_client.apply_generation)"""
     rows, _ = verdict(keti_doc("a"), keti_doc("b", extra_body=NO_THINKING))
     thinking = next(r for r in rows if r.key == "thinking")
     assert (thinking.base, thinking.cand, thinking.state) == ("server_default", False, "different")
@@ -104,7 +96,7 @@ def test_thinking_value_follows_the_request_precedence():
 def test_extra_body_is_compared_without_the_thinking_switch():
     kwargs = {"chat_template_kwargs": {"enable_thinking": False, "x": 1}}
     rows, v = verdict(keti_doc("a", revision="r"), keti_doc("b", revision="r", extra_body=NO_THINKING))
-    assert states(rows)["extra_body"] == "same" and v.changed == ["thinking"]  # enable_thinking만 있으면 옵션 차이가 아니다
+    assert states(rows)["extra_body"] == "same" and v.changed == ["thinking"]
     rows, v = verdict(keti_doc("a", revision="r", extra_body=NO_THINKING), keti_doc("b", revision="r", extra_body=kwargs))
     assert states(rows)["extra_body"] == "different" and v.changed == ["extra"]
     rows, v = verdict(keti_doc("a", revision="r"), keti_doc("b", revision="r", extra_body={"reasoning_effort": "low"}))
@@ -134,14 +126,14 @@ def generation_doc(eid, judge=None, items_judge_mode=None):
 
 def test_judge_condition_reads_the_snapshot_then_falls_back_to_judgments():
     new = generation_doc("a", judge={"mode": "llm", "llm_model": "judge-model"})
-    old = generation_doc("b", items_judge_mode="llm")  # 판정기 설정을 기록하기 전 실행
+    old = generation_doc("b", items_judge_mode="llm")
     rows, _ = verdict(new, old)
     judge = next(r for r in rows if r.key == "judge")
     assert judge.state == "same" and old["benchmark"].get("judge") is None
     assert judge.cand == {"mode": "llm", "llm_model": "judge-model"}
     rows, v = verdict(generation_doc("a", judge={"mode": "mock"}), generation_doc("b", items_judge_mode="llm"))
     assert states(rows)["judge"] == "different" and "judge" in v.changed
-    assert states(verdict(generation_doc("a"), generation_doc("b"))[0])["judge"] == "missing"  # 아직 판정 전이고 기록도 없음
+    assert states(verdict(generation_doc("a"), generation_doc("b"))[0])["judge"] == "missing"
 
 
 def test_mismatched_groups_names_only_the_requested_differences():
@@ -152,9 +144,6 @@ def test_mismatched_groups_names_only_the_requested_differences():
     assert mismatched_groups(RunView(linked, "baseline"), RunView(copy.deepcopy(linked), "baseline"), ("generation",)) == []
 
 
-# ============================================================================
-# 기준선 연결 (A-04): 실제 평가 흐름
-# ============================================================================
 
 def _start(client, **body):
     body = {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke", "limit": 3, **body}
@@ -180,7 +169,6 @@ def test_baseline_link_needs_the_same_generation_and_thinking(client, model, gen
 
 def test_baseline_link_with_the_same_conditions_still_works(client):
     baseline_id, _ = _start(client, generation_config={"thinking": False, "max_tokens": 256})
-    # 같은 조건을 다른 방식으로 적어도(extra_body ↔ thinking) 실제 요청이 같으면 연결된다
     eid, status = _start(client, baseline_result_id=baseline_id,
                          model={"name": "m", "url": "mock://m", "extra_body": NO_THINKING},
                          generation_config={"max_tokens": 256})

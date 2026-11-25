@@ -317,7 +317,6 @@ export function EvaluationRunsPage() {
   );
 }
 
-/** 화면에 보이는 두 실행이 비교할 수 있는 쌍일 때만 나온다 */
 function CompareRunsAction({ ids }: { ids: [string, string] }) {
   const first = useEvaluation(ids[0]);
   const second = useEvaluation(ids[1]);

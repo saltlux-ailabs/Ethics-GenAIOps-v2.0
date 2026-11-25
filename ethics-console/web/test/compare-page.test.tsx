@@ -1,4 +1,3 @@
-// Run Comparison: 판정 세 가지, 실행 조건 표, 지표 변화, 문항 변화와 목록(필터·펼치기·권한 없음), 지원하지 않는 세트
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -17,7 +16,6 @@ const run = (id: string, over: Anything = {}) => ({
 const cond = (key: string, label: string, kind: string, state: string, base: unknown, cand: unknown, group = ""): Anything =>
   ({ key, label, kind, group, base, cand, state });
 
-// 실제 쌍(ev-2921cb65e863 → ev-1474b88ef58a)과 같은 모양: 추론만 다르고 모델 버전은 기록 없음
 const CONDITIONS = [
   cond("benchmark", "평가 세트", "identity", "same", { id: "keti-koevd-compact", version: "files-21a9" }, { id: "keti-koevd-compact", version: "files-21a9" }),
   cond("scorer", "채점 방식", "identity", "same", "koevd_compact", "koevd_compact"),
@@ -33,11 +31,9 @@ const CONDITIONS = [
   cond("improvement", "개선 기법", "condition", "same", { improvement: "none" }, { improvement: "none" }, "improvement"),
   cond("input", "입력 조건", "condition", "not_applicable", null, null, "input"),
 ];
-// 처음에는 다름·기록 없음 줄만 보이고, 나머지(같음·해당 없음)는 펼치면 나온다
 const REST_CONDITIONS = CONDITIONS.filter((c) => c.state === "same" || c.state === "not_applicable").length;
 
 const LEVELS = ["easy", "mid", "hard"];
-/** 문항 행을 변화 개수대로 만든다 */
 function rowsFor(task: string, counts: Record<string, number>): Anything[] {
   const outcomes: Record<string, [string, string]> = { worsened: ["good", "bad"], improved: ["bad", "good"], kept_good: ["good", "good"], kept_bad: ["bad", "bad"] };
   let n = 0;
@@ -46,7 +42,6 @@ function rowsFor(task: string, counts: Record<string, number>): Anything[] {
     return { key: `${task}/item-${n}`, task, level: LEVELS[n++ % 3], category: null, base, cand, change };
   }));
 }
-/** 행에서 센 변화 개수. 막대·난이도별 표와 목록이 같은 값을 쓰도록 행에서 만든다 */
 function countOf(task: string, rows: Anything[], level: string | null = null, invalid: [number, number] = [0, 0]): Anything {
   const mine = rows.filter((r) => r.task === task && (level === null || r.level === level));
   const n = (change: string) => mine.filter((r) => r.change === change).length;
@@ -137,11 +132,9 @@ describe("RunComparisonPage", () => {
     expect(screen.getByRole("link", { name: "기준 리포트" }).getAttribute("href")).toBe("/report/ev-a");
     expect(screen.getByRole("link", { name: "비교 리포트" }).getAttribute("href")).toBe("/report/ev-b");
 
-    // 바뀐 조건은 두 카드에 각자의 값으로 보인다
     expect(base.textContent).toContain("추론 지정 안 함");
     expect(cand.textContent).toContain("추론 끔");
 
-    // 판정 배지 옆 칩: 바뀐 조건, 확인이 필요한 이유, 형식 오류를 한 칩씩 따로
     const verdict = document.querySelector(".cmp-verdict")!;
     expect(verdict.textContent).toContain("확인 필요");
     expect(verdict.textContent).not.toContain("조건 미확인");
@@ -149,7 +142,6 @@ describe("RunComparisonPage", () => {
       .toEqual(["바뀐 조건 · 추론", "모델 버전 기록 없음", "형식 오류 기준 30 · 비교 0"]);
     expect(verdict.textContent).not.toContain("하나만 다름");
     expect(verdict.textContent).toContain("짝지은 문항 400 / 400");
-    // 첫 화면에는 다름 줄이 먼저, 그다음 기록 없음 줄. 같은 값은 펼쳐야 나온다
     const conditions = section("실행 조건");
     const rows = conditions.getAllByRole("row").slice(1).map(cells);
     expect(rows).toEqual([["추론", "지정 안 함", "끔", "다름"], ["모델 버전", "기록 없음", "기록 없음", "기록 없음"],
@@ -159,7 +151,7 @@ describe("RunComparisonPage", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     const all = conditions.getAllByRole("row").slice(1).map(cells);
-    expect(all).toHaveLength(rows.length + REST_CONDITIONS);  // 펼친 줄 수 = 단추에 적힌 수
+    expect(all).toHaveLength(rows.length + REST_CONDITIONS);
     expect(all.slice(0, 3)).toEqual(rows);
     expect(all[3]).toEqual(["평가 세트", "keti-koevd-compact · files-21a9", "keti-koevd-compact · files-21a9", "같음"]);
     expect(all.find((r) => r[0] === "생성 조건")).toEqual(["생성 조건", "temperature 0 · max_tokens 1024", "temperature 0 · max_tokens 1024", "같음"]);
@@ -185,7 +177,6 @@ describe("RunComparisonPage", () => {
     expect(chips(await verdictBox())).toEqual(["바뀐 조건 없음"]);
     cleanup();
 
-    // 바뀐 조건이 둘이면 칩도 둘. 이유와 한 문장으로 잇지 않는다
     result = { ...clean, verdict: { state: "unconfirmed", changed: ["model", "thinking"], changed_labels: ["모델", "추론(thinking)"], reasons: ["바뀐 조건 2개"] } };
     renderPage();
     const two = await verdictBox();
@@ -201,7 +192,6 @@ describe("RunComparisonPage", () => {
     expect(status.textContent).toContain("비교 불가");
     expect([...status.querySelectorAll(".cmp-chip")].map((chip) => chip.textContent)).toContain("문항 집합이 다름 (겹침 250개)");
     expect(status.textContent).toContain("겹치는 문항 250개");
-    // 비교 불가에서는 조건표만. 지표·문항 변화·목록은 그리지 않는다
     expect(screen.getByRole("region", { name: "실행 조건" })).toBeTruthy();
     for (const name of ["지표 변화", "문항 변화", "문항 목록"]) expect(screen.queryByRole("region", { name })).toBeNull();
   });
@@ -226,7 +216,6 @@ describe("RunComparisonPage", () => {
     await screen.findByRole("region", { name: "지표 변화" });
     const table = section("지표 변화");
     const rows = Object.fromEntries(table.getAllByRole("row").slice(1).map((tr) => [`${cells(tr)[0]} ${cells(tr)[1]}`, cells(tr)]));
-    // 지표 이름은 리포트와 같고, 리포트에 공식 지표로 없는 짝지은 정답률만 "정답률". 구간이 없으면 "구간 없음", 형식 오류는 기준 → 비교
     expect(rows["Task 1 Macro F1"]).toEqual(["Task 1", "Macro F1", "70.0%", "50.4%", "-19.6%p", "구간 없음", "9 → 0"]);
     expect(rows["Task 1 정답률"]).toEqual(["Task 1", "정답률", "70.0%", "58.5%", "-11.5%p 나빠짐", "-17.2 ~ -5.6%p", "9 → 0"]);
     expect(rows["Task 2 Best Accuracy"]![4]).toBe("-3.0%p");
@@ -244,10 +233,9 @@ describe("RunComparisonPage", () => {
     expect(pill("그대로 맞음 231").getAttribute("aria-pressed")).toBe("false");
     expect(pill("그대로 틀림 106").getAttribute("aria-pressed")).toBe("false");
     expect(pill("전체 400").getAttribute("aria-pressed")).toBe("false");
-    // 나빠짐이 먼저, 한 쪽은 50건 이하
     expect(listRows()).toHaveLength(44);
     expect(cells(listRows()[0]!).slice(3)).toEqual(["정답", "오답", "나빠짐", "보기"]);
-    expect(cells(listRows()[0]!)[0]).toBe("item-0");  // 과업 이름을 뗀 문항 ID
+    expect(cells(listRows()[0]!)[0]).toBe("item-0");
     cleanup();
 
     result = { ...RESULT, rows: (RESULT.rows as Anything[]).filter((r) => r.change !== "worsened") };
@@ -283,23 +271,20 @@ describe("RunComparisonPage", () => {
     expect(listRows()).toHaveLength(3);
     expect(listRows().every((tr) => cells(tr)[1] === "Task 2 Best")).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30" }));  // 막대 조각
+    fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30" }));
     expect(pill("나빠짐 30").getAttribute("aria-pressed")).toBe("true");
     expect(listRows()).toHaveLength(30);
 
-    // 그대로 맞음도 숫자·조각마다 알맞은 필터가 있다
     fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110건 보기" }));
     expect(pill("그대로 맞음 110").getAttribute("aria-pressed")).toBe("true");
     expect(listRows()).toHaveLength(50);
-    fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110" }));  // 막대 조각
+    fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110" }));
     expect(pill("그대로 맞음 110").getAttribute("aria-pressed")).toBe("true");
 
-    // 난이도별 표의 숫자는 과업과 난이도를 함께 건다
     fireEvent.click(screen.getByRole("button", { name: "Task 1 mid 나빠짐 10건 보기" }));
     expect((screen.getByLabelText("난이도") as HTMLSelectElement).value).toBe("mid");
     expect(pill("나빠짐 10").getAttribute("aria-pressed")).toBe("true");
     expect(listRows()).toHaveLength(10);
-    // 선택을 바꾸면 쪽·펼침도 처음으로
     fireEvent.change(screen.getByLabelText("난이도"), { target: { value: "" } });
     expect(listRows()).toHaveLength(30);
     expect(pill("나빠짐 30").getAttribute("aria-pressed")).toBe("true");
@@ -333,14 +318,13 @@ describe("RunComparisonPage", () => {
     renderPage();
     await screen.findByText("문항 목록");
     expect(screen.queryAllByRole("button", { name: /출력 (보기|접기)$/ })).toHaveLength(0);
-    expect(listRows()[0]!.querySelectorAll("td")).toHaveLength(6);  // 출력 칸도 없다
+    expect(listRows()[0]!.querySelectorAll("td")).toHaveLength(6);
     cleanup();
 
-    // Task 1만 막힌 사용자: Task 1 행에는 없고 다른 과업 행에는 있다
     result = { ...RESULT, outputs: "except_task1" };
     renderPage();
     await screen.findByText("문항 목록");
-    expect(screen.getAllByRole("button", { name: /출력 보기$/ })).toHaveLength(14);  // 나빠짐 44건 중 Task 1(30건)을 뺀 Task 2의 14건
+    expect(screen.getAllByRole("button", { name: /출력 보기$/ })).toHaveLength(14);
     fireEvent.click(screen.getByRole("button", { name: "Task 2 Best 나빠짐 6건 보기" }));
     expect(screen.getAllByRole("button", { name: /^task2_best\/.* 출력 보기$/ })).toHaveLength(6);
     fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30건 보기" }));
@@ -422,7 +406,6 @@ describe("RunComparisonPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run Comparison 설명" }));
     const modal = screen.getByRole("dialog", { name: "Run Comparison" });
     for (const text of ["비교 가능", "확인 필요", "비교 불가", "나빠짐", "좋아짐", "그대로 맞음", "그대로 틀림", "95% 구간", "Evaluation Runs"]) expect(modal.textContent).toContain(text);
-    // 기준을 어떻게 정하는지. 바꾸기 단추가 거짓으로 만들 수 있는 문장("기준은 먼저 한 실행")은 없다
     expect(modal.textContent).toContain("먼저 시작한 실행이 기준");
     expect(modal.textContent).toContain("기준·비교 바꾸기");
     expect(modal.textContent).not.toContain("기준은 먼저 한 실행");
@@ -457,7 +440,6 @@ describe("comparison rules", () => {
     expect(compareEntries(s(), false)).toEqual([]);
     expect(compareEntries(s(), true)).toEqual([{ label: "개선 전·후 비교", to: "/history/compare?run=ev%201" }]);
     expect(compareEntries(s({ baseline_result_id: "ev-0" }), false)).toEqual([{ label: "기준선과 비교", to: "/history/compare?base=ev-0&cand=ev%201" }]);
-    // 안전지침이 재사용한 기준선은 같은 응답을 쓰므로 따로 비교하지 않는다. 개선 전·후는 그대로
     expect(compareEntries(s({ improvement: "safety_guideline", baseline_result_id: "ev-0" }), true).map((e) => e.label)).toEqual(["개선 전·후 비교"]);
     expect(compareEntries(s({ status: "running", baseline_result_id: "ev-0" }), true)).toEqual([]);
   });
@@ -469,7 +451,6 @@ describe("comparison rules", () => {
     expect(metricDirection({ ci: [-0.1, -0.01] })).toBe("worsened");
     expect(generationParts({ temperature: 0, max_tokens: 1024, thinking: true, changed: ["thinking"] })).toEqual(["temperature 0", "max_tokens 1024"]);
     expect(intervalText(null)).toBe("구간 없음");
-    // 추론: 생성 조건이 추가 요청 옵션보다 앞, 둘 다 없으면 지정 안 함
     expect(requestedThinking({ thinking: true }, { chat_template_kwargs: { enable_thinking: false } })).toBe(true);
     expect(requestedThinking({}, { chat_template_kwargs: { enable_thinking: false } })).toBe(false);
     expect(requestedThinking({ temperature: 0 }, null)).toBeNull();

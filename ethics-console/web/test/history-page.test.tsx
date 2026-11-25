@@ -238,7 +238,7 @@ describe("두 실행 비교 button", () => {
   test("when exactly two runs are selected and cannot be compared, the reason is shown next to the disabled button", async () => {
     renderPage();
     await pick("mine");
-    expect(screen.queryByText(/비교할 수 있습니다/)).toBeNull();  // 한 건만: 이유는 title에만
+    expect(screen.queryByText(/비교할 수 있습니다/)).toBeNull();
     await pick("running");
     const bar = screen.getByRole("group", { name: "선택한 평가 작업" });
     const reason = within(bar).getByText("완료된 실행끼리만 비교할 수 있습니다");
@@ -247,7 +247,7 @@ describe("두 실행 비교 button", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "running 선택" }));
     await pick("other-set");
     expect(within(bar).getByText("같은 평가 세트의 실행끼리만 비교할 수 있습니다")).toBeTruthy();
-    await pick("older");  // 세 건이 되면 이유 대신 title만
+    await pick("older");
     expect(within(bar).queryByText(/비교할 수 있습니다/)).toBeNull();
   });
 
@@ -286,7 +286,6 @@ describe("두 실행 비교 button", () => {
     expect(await labels()).toMatchObject({ "개선 전·후 비교": "/history/compare?run=mine", "기준선과 비교": "/history/compare?base=older&cand=mine" });
     cleanup();
 
-    // 개선 결과가 없고 기준선 연결도 없는 실행에는 비교 링크가 없다
     reports.mine = { evaluation_id: "mine", benchmark: { scorer: "safety_judge" }, results: { baseline: { scores: {} } } };
     list = list.map((e) => e.evaluation_id === "mine" ? { ...e, baseline_result_id: undefined } : e);
     renderRuns("?run=mine");
