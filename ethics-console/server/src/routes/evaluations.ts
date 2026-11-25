@@ -17,7 +17,7 @@ import { AppError } from "../errors.ts";
 import { redactModel, redactRow } from "./leaderboard.ts";
 import { flag, pickQuery } from "./query.ts";
 
-type Status = EngineGetResult<"/ethics/evaluations/{evaluation_id}/status">;
+export type Status = EngineGetResult<"/ethics/evaluations/{evaluation_id}/status">;
 type Report = EngineGetResult<"/ethics/evaluations/{evaluation_id}/report">;
 type ReportRow = Report["leaderboard_rows"][number];
 
@@ -30,12 +30,12 @@ const KETI_ITEMS_QUERY = ["task", "outcome", "level", "offset", "limit"] as cons
 const SNU_DIALOGUES_QUERY = ["category", "rubric_id", "status", "dialogue_id", "offset", "limit"] as const satisfies
   readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/snu-dialogues">)[];
 
-function visible(user: AuthUser, status: Status): boolean {
+export function visible(user: AuthUser, status: Status): boolean {
   return canSee(user, { visibility: status.visibility, owner: status.requested_by });
 }
 
 /** 요청자·실행 정보까지 볼 수 있는지 (요청자 본인, internal:read) */
-function canSeeDetails(user: AuthUser, status: Status): boolean {
+export function canSeeDetails(user: AuthUser, status: Status): boolean {
   return status.requested_by === user.id || can(user, "internal:read");
 }
 
