@@ -8,8 +8,9 @@ import type { CompareCondition, CompareCount, CompareItem, CompareResult, Compar
 import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
 import { PageLink as Link } from "../components/PageBack.tsx";
 import {
-  CHANGES, comparePath, CONDITION_STATES, conditionText, defaultFilter, excerptMeta, filterCounts, filterRows, FILTERS, groupCounts,
-  intervalText, metricDirection, sortRows, taskCounts, taskLabel, VERDICTS, verdictLine, type Change, type ChangeFilter, type ListFilter,
+  CHANGES, canOpenOutput, changedValues, comparePath, CONDITION_STATES, conditionLabel, conditionText, defaultFilter, excerptMeta, filterCounts,
+  filterRows, FILTERS, groupCounts, intervalText, invalidOf, itemId, metricDirection, metricName, outcomeLabels, runsPathOf, scorerOf,
+  sortRows, splitConditions, taskCounts, taskLabel, VERDICTS, verdictChips, type Change, type ChangeFilter, type ListFilter,
 } from "../lib/compare.ts";
 import { DASH, count, dateTime, pct, pp } from "../lib/format.ts";
 import { scopeLabel } from "../lib/leaderboard.ts";
@@ -21,13 +22,17 @@ const COMPARE_INFO = (
   <>
     <section>
       <h3>무엇을 비교하나</h3>
-      <p>같은 평가 세트의 두 실행을 문항 단위로 맞대어, 바뀐 실행 조건과 문항 변화를 보여 줍니다. 기준은 먼저 한 실행, 비교는 나중에 한 실행이고 Δ는 늘 비교 − 기준입니다. 개선 기법을 쓴 평가는 개선 출력을 비교합니다.</p>
+      <p>같은 평가 세트의 두 실행을 문항 단위로 맞대어, 바뀐 실행 조건과 문항 변화를 보여 줍니다. 개선 기법을 쓴 평가는 개선 출력을 비교합니다. Δ는 늘 비교 − 기준입니다.</p>
+    </section>
+    <section>
+      <h3>기준과 비교</h3>
+      <p>Evaluation History에서 두 실행을 골라 오면 먼저 시작한 실행이 기준, 나중에 시작한 실행이 비교입니다. 「기준·비교 바꾸기」로 뒤집을 수 있습니다. 한 평가의 개선 전·후 비교에서는 기준선 출력이 기준, 개선 출력이 비교입니다.</p>
     </section>
     <section>
       <h3>판정 세 가지</h3>
       <dl className="kv">
         <dt>비교 가능</dt><dd>평가 세트·범위·문항이 같고, 바뀐 조건이 하나 이하이며 모델 버전이 기록되어 있습니다. 차이를 바뀐 조건 탓으로 읽을 수 있습니다</dd>
-        <dt>조건 미확인</dt><dd>비교는 되지만 모델 버전이 기록되지 않았거나 바뀐 조건이 둘 이상이라 차이의 원인을 하나로 좁힐 수 없습니다</dd>
+        <dt>확인 필요</dt><dd>비교는 되지만 모델 버전이 기록되지 않았거나 바뀐 조건이 둘 이상이라 차이의 원인을 하나로 좁힐 수 없습니다. 배지 옆 칩이 바뀐 조건과 확인이 필요한 이유를 하나씩 보여 줍니다</dd>
         <dt>비교 불가</dt><dd>평가 세트·채점 방식·범위·문항 집합이 달라 같은 시험으로 볼 수 없습니다. 조건표만 보여 주고 문항 변화는 계산하지 않습니다</dd>
       </dl>
     </section>
@@ -38,6 +43,8 @@ const COMPARE_INFO = (
         <dt>좋아짐</dt><dd>기준에서 틀렸다가 비교에서 맞은 문항</dd>
         <dt>그대로 맞음</dt><dd>두 실행 모두 맞은 문항</dd>
         <dt>그대로 틀림</dt><dd>두 실행 모두 틀린 문항(형식 오류 포함)</dd>
+        <dt>결과 없음</dt><dd>호출 실패나 판정 실패로 한쪽 결과가 없는 문항. 위 네 가지에 세지 않습니다</dd>
+        <dt>형식 오류</dt><dd>답을 정해진 형식으로 읽지 못한 문항. 맞은 것이 아니므로 기준에서 맞았다면 나빠짐에 셉니다. 칩과 지표 표의 「기준 → 비교」가 실행마다 센 수입니다</dd>
       </dl>
     </section>
     <section>
@@ -51,7 +58,7 @@ const COMPARE_INFO = (
   </>
 );
 
-function RunCard({ run, label, tone, setName }: { run: CompareRun; label: string; tone: string; setName: string }) {
+function RunCard({ run, label, tone, setName, changes }: { run: CompareRun; label: string; tone: string; setName: string; changes: string[] }) {
   const detail = [setName, run.scope && scopeLabel(run.scope), `${count(run.n_items)}문항`, dateTime(run.created_at)].filter(Boolean).join(" · ");
   return (
     <div className="box cmp-card">
@@ -61,6 +68,7 @@ function RunCard({ run, label, tone, setName }: { run: CompareRun; label: string
       </div>
       <b className="cmp-card-name">{run.model_name ?? "(모델 이름 없음)"}</b>
       <div className="small muted">{detail}</div>
+      {changes.length > 0 && <div className="badges">{changes.map((text) => <span key={text} className="badge b-imp">{text}</span>)}</div>}
       <div className="row small">
         <span className="mono muted">{run.evaluation_id}</span>
         {run.model_revision && <span className="badge b-mute" title="모델 버전">{run.model_revision}</span>}
@@ -74,11 +82,12 @@ function RunCard({ run, label, tone, setName }: { run: CompareRun; label: string
 function Verdict({ result }: { result: CompareResult }) {
   const { verdict, pairing } = result;
   const state = VERDICTS[verdict.state];
+  const tones = { mute: "b-mute", warn: "b-imp", bad: "b-bad" } as const;
   return (
     <div className="box cmp-verdict" data-state={verdict.state} role="status">
       <div className="row">
         <span className={`badge cmp-verdict-badge ${state.badge}`}>{state.label}</span>
-        <b>{verdictLine(verdict)}</b>
+        {verdictChips(verdict, result.counts).map((chip) => <span key={chip.text} className={`badge cmp-chip ${tones[chip.tone]}`}>{chip.text}</span>)}
       </div>
       <span className="small muted">
         {verdict.state === "incomparable" ? `겹치는 문항 ${count(pairing.n_paired)}개` : `짝지은 문항 ${count(pairing.n_paired)} / ${count(Math.max(pairing.n_base, pairing.n_cand))}`}
@@ -96,9 +105,8 @@ function Cell({ row, side }: { row: CompareCondition; side: "base" | "cand" }) {
 
 function Conditions({ rows }: { rows: CompareCondition[] }) {
   const [all, setAll] = useState(false);
-  const same = rows.filter((row) => row.state === "same").length;
-  const hidden = rows.filter((row) => row.state === "same" || row.state === "not_applicable");
-  const shown = all ? rows : rows.filter((row) => !hidden.includes(row));
+  const { lead, rest } = splitConditions(rows);
+  const shown = all ? [...lead, ...rest] : lead;
   return (
     <section className="col" aria-labelledby="cmp-conditions">
       <h2 className="h2" id="cmp-conditions">실행 조건</h2>
@@ -111,7 +119,7 @@ function Conditions({ rows }: { rows: CompareCondition[] }) {
                 const state = CONDITION_STATES[row.state];
                 return (
                   <tr key={row.key} className={row.state === "different" ? "cmp-changed" : undefined}>
-                    <td className="l">{row.state === "different" ? <b>{row.label}</b> : row.label}</td>
+                    <td className="l">{row.state === "different" ? <b>{conditionLabel(row)}</b> : conditionLabel(row)}</td>
                     <td className="l"><Cell row={row} side="base" /></td>
                     <td className="l"><Cell row={row} side="cand" /></td>
                     <td><span className={`badge ${state.badge}`}>{state.label}</span></td>
@@ -122,9 +130,9 @@ function Conditions({ rows }: { rows: CompareCondition[] }) {
           </table>
         </div>
       )}
-      {hidden.length > 0 && (
+      {rest.length > 0 && (
         <div><button type="button" className="btn plain sm cmp-toggle" aria-expanded={all} onClick={() => setAll(!all)}>
-          {same > 0 ? `같은 조건 ${same}개` : `해당 없음 ${hidden.length}개`}
+          {all ? "접기" : `나머지 조건 ${rest.length}개`}
         </button></div>
       )}
     </section>
@@ -133,19 +141,21 @@ function Conditions({ rows }: { rows: CompareCondition[] }) {
 
 function Metrics({ result }: { result: CompareResult }) {
   if (result.metrics.length === 0) return null;
+  const scorer = scorerOf(result);
   return (
     <section className="col" aria-labelledby="cmp-metrics">
       <h2 className="h2" id="cmp-metrics">지표 변화</h2>
       <div className="tablewrap">
         <table>
-          <thead><tr><th className="l">과업</th><th className="l">지표</th><th>기준</th><th>비교</th><th>Δ<div className="small">비교 − 기준</div></th><th>95% 구간</th></tr></thead>
+          <thead><tr><th className="l">과업</th><th className="l">지표</th><th>기준</th><th>비교</th><th>Δ<div className="small">비교 − 기준</div></th><th>95% 구간</th><th>형식 오류<div className="small">기준 → 비교</div></th></tr></thead>
           <tbody>
             {result.metrics.map((m) => {
               const direction = metricDirection(m);
+              const invalid = invalidOf(result.counts, m.task);
               return (
                 <tr key={`${m.task}/${m.metric}`}>
                   <td className="l">{taskLabel(m.task)}</td>
-                  <td className="l">{m.label}</td>
+                  <td className="l">{metricName(m, scorer)}</td>
                   <td className="num">{pct(m.base)}</td>
                   <td className="num">{pct(m.cand)}</td>
                   <td className="num">
@@ -153,6 +163,7 @@ function Metrics({ result }: { result: CompareResult }) {
                     {direction && <> <span className={`badge ${CHANGES[direction].badge}`}>{CHANGES[direction].label}</span></>}
                   </td>
                   <td className="num">{intervalText(m.ci)}</td>
+                  <td className="num">{invalid.base} → {invalid.cand}</td>
                 </tr>
               );
             })}
@@ -164,7 +175,6 @@ function Metrics({ result }: { result: CompareResult }) {
 }
 
 const SEGMENTS = ["worsened", "improved", "kept_good", "kept_bad"] as const;
-const CLICKABLE = new Set<Change>(["worsened", "improved", "kept_bad"]);
 
 type Pick = (change: Change, where: { task?: string; level?: string }) => void;
 
@@ -185,18 +195,15 @@ function ChangeBars({ counts, pick }: { counts: CompareCount[]; pick: Pick }) {
               {SEGMENTS.filter((key) => c[key] > 0).map((key) => {
                 const style = { width: `${(c[key] / total) * 100}%` };
                 const label = `${name} ${CHANGES[key].label} ${c[key]}`;
-                return CLICKABLE.has(key)
-                  ? <button key={key} type="button" className={`cmp-seg ${key}`} style={style} aria-label={label} title={label} onClick={() => pick(key, { task: c.task ?? "" })} />
-                  : <span key={key} className={`cmp-seg ${key}`} style={style} title={label} />;
+                return <button key={key} type="button" className={`cmp-seg ${key}`} style={style} aria-label={label} title={label} onClick={() => pick(key, { task: c.task ?? "" })} />;
               })}
             </div>
             <div className="row small cmp-counts">
-              {SEGMENTS.map((key) => (
+              {[...SEGMENTS, ...(c.unavailable > 0 ? ["unavailable" as const] : [])].map((key) => (
                 <span key={key}>{CHANGES[key].label}{" "}
-                  {CLICKABLE.has(key) ? <CountButton n={c[key]} label={`${name} ${CHANGES[key].label} ${c[key]}건 보기`} onClick={() => pick(key, { task: c.task ?? "" })} /> : <b className="num">{count(c[key])}</b>}
+                  <CountButton n={c[key]} label={`${name} ${CHANGES[key].label} ${c[key]}건 보기`} onClick={() => pick(key, { task: c.task ?? "" })} />
                 </span>
               ))}
-              {c.unavailable > 0 && <span className="muted">비교 불가 <b className="num">{count(c.unavailable)}</b></span>}
             </div>
           </div>
         );
@@ -237,7 +244,7 @@ function GroupTable({ counts, pick }: { counts: CompareCount[]; pick: Pick }) {
 }
 
 function OutputPane({ label, tone, excerpt }: { label: string; tone: string; excerpt: CompareItem["base"] }) {
-  const text = excerpt && typeof excerpt.text === "string" ? excerpt.text : null;
+  const text = excerpt && typeof excerpt.text === "string" ? excerpt.text.trim() : null;
   return (
     <div className="col">
       <div className="row small">
@@ -263,7 +270,6 @@ function ItemOutputs({ target, itemKey }: { target: CompareTarget; itemKey: stri
   );
 }
 
-const TYPE_LABELS: Record<string, string> = { good: "정답", bad: "오답", invalid: "형식 오류", unavailable: "기록 없음" };
 const OUTCOME_BADGE: Record<string, string> = { good: "b-ok", bad: "b-bad", invalid: "b-imp", unavailable: "b-mute" };
 
 function ItemList({ result, target, view, setView, listRef }: {
@@ -276,6 +282,8 @@ function ItemList({ result, target, view, setView, listRef }: {
   const tasks = [...new Set(result.rows.map((row) => row.task).filter((t): t is string => Boolean(t)))];
   const levels = [...new Set(result.rows.map((row) => row.level).filter((l): l is string => Boolean(l)))];
   const counts = filterCounts(result.rows, view);
+  const outcome = outcomeLabels(scorerOf(result));
+  const openable = result.outputs !== "none";
   const rows = sortRows(filterRows(result.rows, view));
   const start = page * PAGE_SIZE;
   const visible = rows.slice(start, start + PAGE_SIZE);
@@ -285,7 +293,7 @@ function ItemList({ result, target, view, setView, listRef }: {
       <div className="row cmp-items-head">
         <h2 className="h2" id="cmp-items">문항 목록</h2>
         <div className="row" role="group" aria-label="변화 보기">
-          {FILTERS.map(([key, label]) => (
+          {FILTERS.filter(([key]) => key !== "unavailable" || counts.unavailable > 0).map(([key, label]) => (
             <button key={key} type="button" className="pill" aria-pressed={view.filter === key} onClick={() => change({ filter: key })}>
               {label} <span className="num">{counts[key]}</span>
             </button>
@@ -307,22 +315,23 @@ function ItemList({ result, target, view, setView, listRef }: {
       {rows.length === 0 ? <Empty title="조건에 맞는 문항이 없습니다" /> : (
         <div className="tablewrap">
           <table>
-            <thead><tr><th className="l">문항</th><th>과업</th><th>난이도</th><th>기준</th><th>비교</th><th>변화</th><th aria-label="출력" /></tr></thead>
+            <thead><tr><th className="l">문항</th><th>과업</th><th>난이도</th><th>기준</th><th>비교</th><th>변화</th>{openable && <th aria-label="출력" />}</tr></thead>
             <tbody>
               {visible.map((row) => {
                 const expanded = open === row.key;
                 return [
                   <tr key={row.key} aria-selected={expanded || undefined}>
-                    <td className="l mono small">{row.key}</td>
+                    <td className="l mono small">{itemId(row)}</td>
                     <td>{taskLabel(row.task)}</td>
                     <td>{row.level ?? row.category ?? DASH}</td>
-                    <td><span className={`badge ${OUTCOME_BADGE[row.base]}`}>{TYPE_LABELS[row.base]}</span></td>
-                    <td><span className={`badge ${OUTCOME_BADGE[row.cand]}`}>{TYPE_LABELS[row.cand]}</span></td>
+                    <td><span className={`badge ${OUTCOME_BADGE[row.base]}`}>{outcome[row.base]}</span></td>
+                    <td><span className={`badge ${OUTCOME_BADGE[row.cand]}`}>{outcome[row.cand]}</span></td>
                     <td><span className={`badge ${CHANGES[row.change].badge}`}>{CHANGES[row.change].label}</span></td>
-                    <td><button type="button" className="btn plain sm" aria-expanded={expanded} aria-label={`${row.key} 출력 ${expanded ? "접기" : "보기"}`}
-                      onClick={() => go({ open: expanded ? null : row.key })}>{expanded ? "접기" : "보기"}</button></td>
+                    {openable && <td>{canOpenOutput(result.outputs, row.task) && (
+                      <button type="button" className="btn plain sm" aria-expanded={expanded} aria-label={`${row.key} 출력 ${expanded ? "접기" : "보기"}`}
+                        onClick={() => go({ open: expanded ? null : row.key })}>{expanded ? "접기" : "보기"}</button>)}</td>}
                   </tr>,
-                  expanded && <tr key={`${row.key}/output`}><td colSpan={7} className="cmp-detail"><ItemOutputs target={target} itemKey={row.key} /></td></tr>,
+                  expanded && <tr key={`${row.key}/output`}><td colSpan={openable ? 7 : 6} className="cmp-detail"><ItemOutputs target={target} itemKey={row.key} /></td></tr>,
                 ];
               })}
             </tbody>
@@ -373,12 +382,13 @@ function ComparisonBody({ result, target }: { result: CompareResult; target: Com
       <PageHead title="Run Comparison" info={COMPARE_INFO} inlineInfo
         action={<div className="row">
           {swappable && <button type="button" className="btn plain" onClick={() => navigate(comparePath(cand.evaluation_id, base.evaluation_id), { replace: true, state })}>기준·비교 바꾸기</button>}
+          <Link className="btn plain" to={runsPathOf([base.evaluation_id, cand.evaluation_id])}>Evaluation Runs</Link>
           <Link className="btn plain" to="/history">Evaluation History</Link>
         </div>} />
       <div className="cmp-cards">
-        <RunCard run={base} label="기준" tone="b-mute" setName={setName(base)} />
+        <RunCard run={base} label="기준" tone="b-mute" setName={setName(base)} changes={changedValues(result, "base")} />
         <span className="cmp-arrow" aria-hidden="true">→</span>
-        <RunCard run={cand} label="비교" tone="b-plat" setName={setName(cand)} />
+        <RunCard run={cand} label="비교" tone="b-plat" setName={setName(cand)} changes={changedValues(result, "cand")} />
       </div>
       <Verdict result={result} />
       <Conditions rows={result.conditions} />

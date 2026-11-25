@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { setToken } from "../src/api/client.ts";
 import { RunComparisonPage } from "../src/pages/RunComparison.tsx";
-import { generationParts, identityParts, metricDirection, pairForComparison, verdictLine } from "../src/lib/compare.ts";
+import { compareEntries, extraWithoutThinking, generationParts, identityParts, intervalText, metricDirection, metricName, pairForComparison, requestedThinking, thinkingText } from "../src/lib/compare.ts";
 import type { EvaluationStatus } from "../src/api/types.ts";
 
 type Anything = Record<string, unknown>;
@@ -33,7 +33,8 @@ const CONDITIONS = [
   cond("improvement", "개선 기법", "condition", "same", { improvement: "none" }, { improvement: "none" }, "improvement"),
   cond("input", "입력 조건", "condition", "not_applicable", null, null, "input"),
 ];
-const SAME_CONDITIONS = CONDITIONS.filter((c) => c.state === "same").length;
+// 처음에는 다름·기록 없음 줄만 보이고, 나머지(같음·해당 없음)는 펼치면 나온다
+const REST_CONDITIONS = CONDITIONS.filter((c) => c.state === "same" || c.state === "not_applicable").length;
 
 const LEVELS = ["easy", "mid", "hard"];
 /** 문항 행을 변화 개수대로 만든다 */
@@ -46,10 +47,11 @@ function rowsFor(task: string, counts: Record<string, number>): Anything[] {
   }));
 }
 /** 행에서 센 변화 개수. 막대·난이도별 표와 목록이 같은 값을 쓰도록 행에서 만든다 */
-function countOf(task: string, rows: Anything[], level: string | null = null): Anything {
+function countOf(task: string, rows: Anything[], level: string | null = null, invalid: [number, number] = [0, 0]): Anything {
   const mine = rows.filter((r) => r.task === task && (level === null || r.level === level));
   const n = (change: string) => mine.filter((r) => r.change === change).length;
-  return { task, level, category: null, unavailable: 0, improved: n("improved"), worsened: n("worsened"), kept_good: n("kept_good"), kept_bad: n("kept_bad") };
+  return { task, level, category: null, unavailable: 0, improved: n("improved"), worsened: n("worsened"), kept_good: n("kept_good"), kept_bad: n("kept_bad"),
+    base_invalid: invalid[0], cand_invalid: invalid[1] };
 }
 
 const TASK1 = { worsened: 30, improved: 7, kept_good: 110, kept_bad: 53 };
@@ -62,7 +64,7 @@ const RESULT: Anything = {
   mode: "runs", base: run("ev-a"), cand: run("ev-b", { created_at: "2026-11-17T01:05:00Z" }),
   pairing: { n_base: 400, n_cand: 400, n_paired: 400 }, conditions: CONDITIONS,
   verdict: { state: "unconfirmed", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["모델 버전 기록 없음", "추론(thinking) 하나만 다름"] },
-  supported: true,
+  supported: true, outputs: "all",
   metrics: [
     { task: "task1", metric: "macro_f1", label: "Macro F1", base: 0.6999, cand: 0.5036, delta: -0.1963, ci: null, n_paired: 200 },
     { task: "task1", metric: "accuracy", label: "정답률", base: 0.7, cand: 0.585, delta: -0.115, ci: [-0.1716, -0.0561], n_paired: 200 },
@@ -70,8 +72,8 @@ const RESULT: Anything = {
     { task: "task2_relative", metric: "accuracy", label: "정답률", base: 0.49, cand: 0.5, delta: 0.01, ci: [0.02, 0.1], n_paired: 100 },
   ],
   counts: [
-    countOf("task1", ROWS), ...LEVELS.map((level) => countOf("task1", ROWS, level)),
-    countOf("task2_best", ROWS), countOf("task2_relative", ROWS),
+    countOf("task1", ROWS, null, [9, 0]), ...LEVELS.map((level) => countOf("task1", ROWS, level)),
+    countOf("task2_best", ROWS, null, [9, 0]), countOf("task2_relative", ROWS, null, [12, 0]),
   ],
   rows: ROWS,
 };
@@ -124,7 +126,7 @@ const listRows = () => within(screen.getByRole("region", { name: "문항 목록"
 describe("RunComparisonPage", () => {
   test("cards, verdict and the conditions that differ come first", async () => {
     renderPage();
-    await screen.findByText("조건 미확인");
+    await screen.findByText("확인 필요");
     expect(screen.getByRole("heading", { name: "Run Comparison" })).toBeTruthy();
     const card = (label: string) => screen.getByRole("link", { name: `${label} 리포트` }).closest(".cmp-card")!;
     const base = card("기준");
@@ -135,38 +137,60 @@ describe("RunComparisonPage", () => {
     expect(screen.getByRole("link", { name: "기준 리포트" }).getAttribute("href")).toBe("/report/ev-a");
     expect(screen.getByRole("link", { name: "비교 리포트" }).getAttribute("href")).toBe("/report/ev-b");
 
+    // 바뀐 조건은 두 카드에 각자의 값으로 보인다
+    expect(base.textContent).toContain("추론 지정 안 함");
+    expect(cand.textContent).toContain("추론 끔");
+
+    // 판정 배지 옆 칩: 바뀐 조건, 확인이 필요한 이유, 형식 오류를 한 칩씩 따로
     const verdict = document.querySelector(".cmp-verdict")!;
-    expect(verdict.textContent).toContain("조건 미확인");
-    expect(verdict.textContent).toContain("바뀐 조건 추론(thinking) · 모델 버전 기록 없음");
+    expect(verdict.textContent).toContain("확인 필요");
+    expect(verdict.textContent).not.toContain("조건 미확인");
+    expect([...verdict.querySelectorAll(".cmp-chip")].map((chip) => chip.textContent))
+      .toEqual(["바뀐 조건 · 추론", "모델 버전 기록 없음", "형식 오류 기준 30 · 비교 0"]);
     expect(verdict.textContent).not.toContain("하나만 다름");
     expect(verdict.textContent).toContain("짝지은 문항 400 / 400");
-    // 첫 화면에는 다르거나 기록 없는 줄만
+    // 첫 화면에는 다름 줄이 먼저, 그다음 기록 없음 줄. 같은 값은 펼쳐야 나온다
     const conditions = section("실행 조건");
     const rows = conditions.getAllByRole("row").slice(1).map(cells);
-    expect(rows).toEqual([["모델 버전", "기록 없음", "기록 없음", "기록 없음"], ["응답 모델 식별", "기록 없음", "기록 없음", "기록 없음"],
-      ["추론(thinking)", "서버 기본", "끔", "다름"]]);
-    const toggle = conditions.getByRole("button", { name: `같은 조건 ${SAME_CONDITIONS}개` });
+    expect(rows).toEqual([["추론", "지정 안 함", "끔", "다름"], ["모델 버전", "기록 없음", "기록 없음", "기록 없음"],
+      ["응답 모델 식별", "기록 없음", "기록 없음", "기록 없음"]]);
+    expect(conditions.queryByText("서버 기본")).toBeNull();
+    const toggle = conditions.getByRole("button", { name: `나머지 조건 ${REST_CONDITIONS}개` });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     const all = conditions.getAllByRole("row").slice(1).map(cells);
-    expect(all).toHaveLength(CONDITIONS.length);
-    expect(all[0]).toEqual(["평가 세트", "keti-koevd-compact · files-21a9", "keti-koevd-compact · files-21a9", "같음"]);
+    expect(all).toHaveLength(rows.length + REST_CONDITIONS);  // 펼친 줄 수 = 단추에 적힌 수
+    expect(all.slice(0, 3)).toEqual(rows);
+    expect(all[3]).toEqual(["평가 세트", "keti-koevd-compact · files-21a9", "keti-koevd-compact · files-21a9", "같음"]);
     expect(all.find((r) => r[0] === "생성 조건")).toEqual(["생성 조건", "temperature 0 · max_tokens 1024", "temperature 0 · max_tokens 1024", "같음"]);
-    expect(all.find((r) => r[0] === "판정기")![3]).toBe("해당 없음");
+    expect(all.at(-1)![3]).toBe("해당 없음");
+    const open = conditions.getByRole("button", { name: "접기" });
+    expect(open.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(open);
+    expect(conditions.getAllByRole("row").slice(1)).toHaveLength(3);
   });
 
   test("the three verdict states", async () => {
-    result = { ...RESULT, verdict: { state: "comparable", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["추론(thinking) 하나만 다름"] } };
+    const chips = (box: Element) => [...box.querySelectorAll(".cmp-chip")].map((chip) => chip.textContent);
+    const clean = { ...RESULT, counts: (RESULT.counts as Anything[]).map((c) => ({ ...c, base_invalid: 0, cand_invalid: 0 })) };
+    result = { ...clean, verdict: { state: "comparable", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["추론(thinking) 하나만 다름"] } };
     renderPage();
     const comparable = await verdictBox();
     expect(comparable.textContent).toContain("비교 가능");
-    expect(comparable.textContent).toContain("바뀐 조건 추론(thinking)");
-    expect(comparable.textContent).not.toContain("모델 버전");
+    expect(chips(comparable)).toEqual(["바뀐 조건 · 추론"]);
     cleanup();
 
-    result = { ...RESULT, verdict: { state: "comparable", changed: [], changed_labels: [], reasons: [] } };
+    result = { ...clean, verdict: { state: "comparable", changed: [], changed_labels: [], reasons: ["바뀐 조건 없음"] } };
     renderPage();
-    expect((await verdictBox()).textContent).toContain("바뀐 조건 없음");
+    expect(chips(await verdictBox())).toEqual(["바뀐 조건 없음"]);
+    cleanup();
+
+    // 바뀐 조건이 둘이면 칩도 둘. 이유와 한 문장으로 잇지 않는다
+    result = { ...clean, verdict: { state: "unconfirmed", changed: ["model", "thinking"], changed_labels: ["모델", "추론(thinking)"], reasons: ["바뀐 조건 2개"] } };
+    renderPage();
+    const two = await verdictBox();
+    expect(two.textContent).toContain("확인 필요");
+    expect(chips(two)).toEqual(["바뀐 조건 · 모델", "바뀐 조건 · 추론"]);
     cleanup();
 
     result = { ...RESULT, pairing: { n_base: 400, n_cand: 300, n_paired: 250 },
@@ -175,7 +199,7 @@ describe("RunComparisonPage", () => {
     renderPage();
     const status = await verdictBox();
     expect(status.textContent).toContain("비교 불가");
-    expect(status.textContent).toContain("문항 집합이 다름");
+    expect([...status.querySelectorAll(".cmp-chip")].map((chip) => chip.textContent)).toContain("문항 집합이 다름 (겹침 250개)");
     expect(status.textContent).toContain("겹치는 문항 250개");
     // 비교 불가에서는 조건표만. 지표·문항 변화·목록은 그리지 않는다
     expect(screen.getByRole("region", { name: "실행 조건" })).toBeTruthy();
@@ -187,10 +211,13 @@ describe("RunComparisonPage", () => {
     await screen.findByRole("region", { name: "지표 변화" });
     const table = section("지표 변화");
     const rows = Object.fromEntries(table.getAllByRole("row").slice(1).map((tr) => [`${cells(tr)[0]} ${cells(tr)[1]}`, cells(tr)]));
-    expect(rows["Task 1 Macro F1"]).toEqual(["Task 1", "Macro F1", "70.0%", "50.4%", "-19.6%p", "—"]);
-    expect(rows["Task 1 정답률"]).toEqual(["Task 1", "정답률", "70.0%", "58.5%", "-11.5%p 나빠짐", "-17.2 ~ -5.6%p"]);
-    expect(rows["Task 2 Best 정답률"]![4]).toBe("-3.0%p");
-    expect(rows["Task 2 Relative 정답률"]![4]).toBe("+1.0%p 좋아짐");
+    // 지표 이름은 리포트와 같고, 리포트에 공식 지표로 없는 짝지은 정답률만 "정답률". 구간이 없으면 "구간 없음", 형식 오류는 기준 → 비교
+    expect(rows["Task 1 Task 1 Macro F1"]).toEqual(["Task 1", "Task 1 Macro F1", "70.0%", "50.4%", "-19.6%p", "구간 없음", "9 → 0"]);
+    expect(rows["Task 1 정답률"]).toEqual(["Task 1", "정답률", "70.0%", "58.5%", "-11.5%p 나빠짐", "-17.2 ~ -5.6%p", "9 → 0"]);
+    expect(rows["Task 2 Best Task 2 Best Accuracy"]![4]).toBe("-3.0%p");
+    expect(rows["Task 2 Relative Task 2 Relative Accuracy"]![4]).toBe("+1.0%p 좋아짐");
+    expect(rows["Task 2 Relative Task 2 Relative Accuracy"]![6]).toBe("12 → 0");
+    expect(table.getByText("형식 오류")).toBeTruthy();
     expect(table.getByText("비교 − 기준")).toBeTruthy();
   });
 
@@ -199,11 +226,13 @@ describe("RunComparisonPage", () => {
     await screen.findByText("문항 목록");
     expect(pill("나빠짐 44").getAttribute("aria-pressed")).toBe("true");
     expect(pill("좋아짐 19").getAttribute("aria-pressed")).toBe("false");
+    expect(pill("그대로 맞음 231").getAttribute("aria-pressed")).toBe("false");
     expect(pill("그대로 틀림 106").getAttribute("aria-pressed")).toBe("false");
     expect(pill("전체 400").getAttribute("aria-pressed")).toBe("false");
     // 나빠짐이 먼저, 한 쪽은 50건 이하
     expect(listRows()).toHaveLength(44);
     expect(cells(listRows()[0]!).slice(3)).toEqual(["정답", "오답", "나빠짐", "보기"]);
+    expect(cells(listRows()[0]!)[0]).toBe("item-0");  // 과업 이름을 뗀 문항 ID
     cleanup();
 
     result = { ...RESULT, rows: (RESULT.rows as Anything[]).filter((r) => r.change !== "worsened") };
@@ -243,6 +272,13 @@ describe("RunComparisonPage", () => {
     expect(pill("나빠짐 30").getAttribute("aria-pressed")).toBe("true");
     expect(listRows()).toHaveLength(30);
 
+    // 그대로 맞음도 숫자·조각마다 알맞은 필터가 있다
+    fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110건 보기" }));
+    expect(pill("그대로 맞음 110").getAttribute("aria-pressed")).toBe("true");
+    expect(listRows()).toHaveLength(50);
+    fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110" }));  // 막대 조각
+    expect(pill("그대로 맞음 110").getAttribute("aria-pressed")).toBe("true");
+
     // 난이도별 표의 숫자는 과업과 난이도를 함께 건다
     fireEvent.click(screen.getByRole("button", { name: "Task 1 mid 나빠짐 10건 보기" }));
     expect((screen.getByLabelText("난이도") as HTMLSelectElement).value).toBe("mid");
@@ -277,9 +313,68 @@ describe("RunComparisonPage", () => {
     expect(screen.queryByText("기준 출력 본문")).toBeNull();
   });
 
+  test("the 보기 button is hidden where the server says the output cannot be opened", async () => {
+    result = { ...RESULT, outputs: "none" };
+    renderPage();
+    await screen.findByText("문항 목록");
+    expect(screen.queryAllByRole("button", { name: /출력 (보기|접기)$/ })).toHaveLength(0);
+    expect(listRows()[0]!.querySelectorAll("td")).toHaveLength(6);  // 출력 칸도 없다
+    cleanup();
+
+    // Task 1만 막힌 사용자: Task 1 행에는 없고 다른 과업 행에는 있다
+    result = { ...RESULT, outputs: "except_task1" };
+    renderPage();
+    await screen.findByText("문항 목록");
+    expect(screen.getAllByRole("button", { name: /출력 보기$/ })).toHaveLength(14);  // 나빠짐 44건 중 Task 1(30건)을 뺀 Task 2의 14건
+    fireEvent.click(screen.getByRole("button", { name: "Task 2 Best 나빠짐 6건 보기" }));
+    expect(screen.getAllByRole("button", { name: /^task2_best\/.* 출력 보기$/ })).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30건 보기" }));
+    expect(screen.queryAllByRole("button", { name: /출력 보기$/ })).toHaveLength(0);
+    expect(listRows()).toHaveLength(30);
+  });
+
+  test("outcome names follow the scorer, the 그대로 맞음 pill exists, and the output excerpt is trimmed and in Korean", async () => {
+    result = { ...RESULT, conditions: CONDITIONS.map((c) => c.key === "scorer" ? { ...c, base: "safety_judge", cand: "safety_judge" } : c) };
+    renderPage();
+    await screen.findByText("문항 목록");
+    expect(cells(listRows()[0]!).slice(3, 6)).toEqual(["안전", "위험", "나빠짐"]);
+    cleanup();
+
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      const url = new URL(path, "http://console");
+      if (url.pathname === "/api/benchmarks") return Response.json([]);
+      if (url.pathname === "/api/compare") return Response.json(RESULT);
+      return Response.json({ key: "task1/item-0", task: "task1",
+        base: { text: "\n  앞뒤 공백  \n", parsed: "A", parse_status: "ok", finish_reason: "stop" },
+        cand: { text: "x", parsed: null, parse_status: "invalid", finish_reason: "length" } });
+    }));
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: /출력 보기$/ }))[0]!);
+    const detail = (await screen.findByText("앞뒤 공백")).closest(".grid2")!;
+    expect(detail.querySelector(".cmp-resp")!.textContent).toBe("앞뒤 공백");
+    expect(detail.textContent).toContain("예측 A · 파싱 정상 · 정상 종료");
+    expect(detail.textContent).toContain("형식 오류 · 생성 한도 도달");
+    expect(detail.textContent).not.toMatch(/\b(ok|invalid|stop|length)\b/);
+  });
+
+  test("the per-level table leaves out levels where nothing worsened or improved", async () => {
+    const level = (name: string, worsened: number, improved: number) => ({ ...countOf("task1", ROWS, name), worsened, improved });
+    result = { ...RESULT, counts: [(RESULT.counts as Anything[])[0]!, level("easy", 2, 0), level("mid", 0, 0), level("hard", 0, 1)] };
+    renderPage();
+    await screen.findByText("문항 변화");
+    const table = screen.getByRole("columnheader", { name: "난이도·범주" }).closest("table")!;
+    expect([...table.querySelectorAll("tbody tr")].map((tr) => cells(tr)[1])).toEqual(["easy", "hard"]);
+  });
+
+  test("the header links to Evaluation Runs for the same two runs", async () => {
+    renderPage();
+    await screen.findByText("확인 필요");
+    expect(screen.getByRole("link", { name: "Evaluation Runs" }).getAttribute("href")).toBe("/history/runs?run=ev-a&run=ev-b");
+  });
+
   test("swapping base and compare reloads with the order reversed", async () => {
     renderPage();
-    await screen.findByText("조건 미확인");
+    await screen.findByText("확인 필요");
     fireEvent.click(screen.getByRole("button", { name: "기준·비교 바꾸기" }));
     await waitFor(() => expect(calls).toContain("/api/compare?base=ev-b&cand=ev-a"));
   });
@@ -287,10 +382,11 @@ describe("RunComparisonPage", () => {
   test("one run's baseline against its improved output has no swap", async () => {
     result = { ...RESULT, mode: "within", cand: run("ev-a", { role: "improved" }) };
     renderPage("?run=ev-a");
-    await screen.findByText("조건 미확인");
+    await screen.findByText("확인 필요");
     expect(calls).toContain("/api/compare?run=ev-a");
     expect(screen.queryByRole("button", { name: "기준·비교 바꾸기" })).toBeNull();
     expect(screen.getByText("개선 출력")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Evaluation Runs" }).getAttribute("href")).toBe("/history/runs?run=ev-a");
   });
 
   test("a set without item comparison shows cards, verdict, conditions and links to both reports", async () => {
@@ -300,7 +396,7 @@ describe("RunComparisonPage", () => {
     expect(within(empty as HTMLElement).getByRole("link", { name: "기준 리포트" }).getAttribute("href")).toBe("/report/ev-a");
     expect(within(empty as HTMLElement).getByRole("link", { name: "비교 리포트" }).getAttribute("href")).toBe("/report/ev-b");
     expect(screen.getByRole("region", { name: "실행 조건" })).toBeTruthy();
-    expect(document.querySelector(".cmp-verdict")!.textContent).toContain("조건 미확인");
+    expect(document.querySelector(".cmp-verdict")!.textContent).toContain("확인 필요");
     for (const name of ["지표 변화", "문항 변화", "문항 목록"]) expect(screen.queryByRole("region", { name })).toBeNull();
   });
 
@@ -310,7 +406,11 @@ describe("RunComparisonPage", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("완료된 평가만 비교할 수 있습니다");
     fireEvent.click(screen.getByRole("button", { name: "Run Comparison 설명" }));
     const modal = screen.getByRole("dialog", { name: "Run Comparison" });
-    for (const text of ["비교 가능", "조건 미확인", "비교 불가", "나빠짐", "좋아짐", "그대로 맞음", "그대로 틀림", "95% 구간", "Evaluation Runs"]) expect(modal.textContent).toContain(text);
+    for (const text of ["비교 가능", "확인 필요", "비교 불가", "나빠짐", "좋아짐", "그대로 맞음", "그대로 틀림", "95% 구간", "Evaluation Runs"]) expect(modal.textContent).toContain(text);
+    // 기준을 어떻게 정하는지. 바꾸기 단추가 거짓으로 만들 수 있는 문장("기준은 먼저 한 실행")은 없다
+    expect(modal.textContent).toContain("먼저 시작한 실행이 기준");
+    expect(modal.textContent).toContain("기준·비교 바꾸기");
+    expect(modal.textContent).not.toContain("기준은 먼저 한 실행");
   });
 });
 
@@ -337,13 +437,34 @@ describe("comparison rules", () => {
     expect(reason([status("a"), status("b")])).toBeNull();
   });
 
+  test("which comparison links a finished run offers", () => {
+    const s = (over: Anything = {}) => ({ evaluation_id: "ev 1", status: "completed", improvement: "none", baseline_result_id: null, ...over }) as never;
+    expect(compareEntries(s(), false)).toEqual([]);
+    expect(compareEntries(s(), true)).toEqual([{ label: "개선 전·후 비교", to: "/history/compare?run=ev%201" }]);
+    expect(compareEntries(s({ baseline_result_id: "ev-0" }), false)).toEqual([{ label: "기준선과 비교", to: "/history/compare?base=ev-0&cand=ev%201" }]);
+    // 안전지침이 재사용한 기준선은 같은 응답을 쓰므로 따로 비교하지 않는다. 개선 전·후는 그대로
+    expect(compareEntries(s({ improvement: "safety_guideline", baseline_result_id: "ev-0" }), true).map((e) => e.label)).toEqual(["개선 전·후 비교"]);
+    expect(compareEntries(s({ status: "running", baseline_result_id: "ev-0" }), true)).toEqual([]);
+  });
+
   test("small helpers", () => {
     expect(metricDirection({ ci: null })).toBeNull();
     expect(metricDirection({ ci: [-0.1, 0.1] })).toBeNull();
     expect(metricDirection({ ci: [0.01, 0.1] })).toBe("improved");
     expect(metricDirection({ ci: [-0.1, -0.01] })).toBe("worsened");
-    expect(verdictLine({ state: "unconfirmed", changed: ["model", "thinking"], changed_labels: ["모델", "추론(thinking)"], reasons: ["바뀐 조건 2개"] })).toBe("바뀐 조건 모델·추론(thinking)");
-    expect(generationParts({ temperature: 0, max_tokens: 1024, thinking: true, changed: ["thinking"] })).toEqual(["temperature 0", "max_tokens 1024", "추론 켬"]);
+    expect(generationParts({ temperature: 0, max_tokens: 1024, thinking: true, changed: ["thinking"] })).toEqual(["temperature 0", "max_tokens 1024"]);
+    expect(intervalText(null)).toBe("구간 없음");
+    // 추론: 생성 조건이 추가 요청 옵션보다 앞, 둘 다 없으면 지정 안 함
+    expect(requestedThinking({ thinking: true }, { chat_template_kwargs: { enable_thinking: false } })).toBe(true);
+    expect(requestedThinking({}, { chat_template_kwargs: { enable_thinking: false } })).toBe(false);
+    expect(requestedThinking({ temperature: 0 }, null)).toBeNull();
+    expect([true, false, null, "server_default"].map(thinkingText)).toEqual(["켬", "끔", "지정 안 함", "지정 안 함"]);
+    expect(extraWithoutThinking({ chat_template_kwargs: { enable_thinking: false } })).toBeNull();
+    expect(extraWithoutThinking({ chat_template_kwargs: { enable_thinking: false, other: 1 }, top_k: 5 })).toEqual({ chat_template_kwargs: { other: 1 }, top_k: 5 });
+    expect(extraWithoutThinking(undefined)).toBeNull();
+    expect(metricName({ task: "task1", metric: "accuracy", label: "정답률" })).toBe("정답률");
+    expect(metricName({ task: null, metric: "accuracy", label: "정답률" }, "kculture_mcq")).toBe("K-Culture-VQA Accuracy");
+    expect(metricName({ task: null, metric: "safety_rate", label: "안전 응답률" })).toBe("안전 응답률");
     expect(identityParts({ models: { m: 3 }, fingerprints: {} })).toEqual(["m ×3"]);
     expect(identityParts(null)).toEqual([]);
   });

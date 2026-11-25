@@ -1,6 +1,7 @@
 // Run Comparison이 쓰는 표기·정렬 규칙. 판정·짝짓기·구간은 엔진이 계산해 오고, 여기서는 받은 값을 읽기 좋게 바꾸기만 한다
-import type { CompareCondition, CompareCount, CompareMetric, CompareRow, CompareVerdict, EvaluationStatus } from "../api/types.ts";
-import { DASH } from "./format.ts";
+import type { CompareCondition, CompareCount, CompareMetric, CompareOutputs, CompareResult, CompareRow, CompareVerdict, EvaluationStatus } from "../api/types.ts";
+import { evaluationRunsPath } from "./evaluationRuns.ts";
+import { DASH, metricLabel, METRIC_LABELS } from "./format.ts";
 
 export const KETI_TASKS: Record<string, string> = { task1: "Task 1", task2_best: "Task 2 Best", task2_relative: "Task 2 Relative", kmme: "KMME" };
 
@@ -25,17 +26,55 @@ export function pairForComparison(runs: readonly EvaluationStatus[]): RunPair {
 
 export const VERDICTS: Record<CompareVerdict["state"], { label: string; badge: string }> = {
   comparable: { label: "비교 가능", badge: "b-ok" },
-  unconfirmed: { label: "조건 미확인", badge: "b-imp" },
+  unconfirmed: { label: "확인 필요", badge: "b-imp" },
   incomparable: { label: "비교 불가", badge: "b-bad" },
 };
 
-/** 판정 줄: 비교 불가면 막는 이유, 그 밖에는 바뀐 조건 묶음과 확인되지 않은 점. 바뀐 조건을 되풀이하는 이유는 뺀다 */
-export function verdictLine(verdict: CompareVerdict): string {
-  if (verdict.state === "incomparable") return verdict.reasons.join(" · ");
-  const changed = `바뀐 조건 ${verdict.changed_labels.join("·") || "없음"}`;
-  const extra = verdict.reasons.filter((reason) =>
-    !/^바뀐 조건 \d+개$/.test(reason) && !verdict.changed_labels.some((label) => reason.includes(label)));
-  return [changed, ...extra].join(" · ");
+/** 바뀐 조건 묶음의 짧은 이름. 엔진이 주는 한국어 이름보다 짧게 쓴다 */
+const GROUP_NAMES: Record<string, string> = {
+  model: "모델", generation: "생성 조건", thinking: "추론", extra: "추가 요청 옵션", judge: "판정기", improvement: "개선 기법", input: "입력 조건",
+};
+/** 조건표 줄 이름 중 짧게 바꿔 쓰는 것 */
+const CONDITION_LABELS: Record<string, string> = { thinking: "추론" };
+export const conditionLabel = (row: Pick<CompareCondition, "key" | "label">): string => CONDITION_LABELS[row.key] ?? row.label;
+
+export interface Chip { text: string; tone: "mute" | "warn" | "bad" }
+
+/** 두 실행의 형식 오류 문항 수(과업 합) */
+export function formatErrorTotals(counts: readonly CompareCount[]): { base: number; cand: number } {
+  const tasks = taskCounts(counts);
+  return { base: tasks.reduce((n, c) => n + (c.base_invalid ?? 0), 0), cand: tasks.reduce((n, c) => n + (c.cand_invalid ?? 0), 0) };
+}
+
+/** 엔진이 바뀐 조건 수로 되풀이하는 이유. 바뀐 조건은 칩으로 따로 보여 주므로 뺀다 */
+const REPEATED_REASON = /^바뀐 조건 (\d+개|없음)$|하나만 다름$/;
+
+/** 판정 배지 뒤에 놓는 칩. 바뀐 조건, 막거나 빠진 이유, 형식 오류를 하나씩 따로 낸다. 서로 한 문장으로 잇지 않는다 */
+export function verdictChips(verdict: CompareVerdict, counts: readonly CompareCount[]): Chip[] {
+  const chips: Chip[] = verdict.changed.map((key, i) => ({ text: `바뀐 조건 · ${GROUP_NAMES[key] ?? verdict.changed_labels[i] ?? key}`, tone: "mute" }));
+  if (verdict.state === "comparable" && chips.length === 0) chips.push({ text: "바뀐 조건 없음", tone: "mute" });
+  for (const reason of verdict.reasons) {
+    if (!REPEATED_REASON.test(reason)) chips.push({ text: reason, tone: verdict.state === "incomparable" ? "bad" : "warn" });
+  }
+  const errors = formatErrorTotals(counts);
+  if (errors.base > 0 || errors.cand > 0) chips.push({ text: `형식 오류 기준 ${errors.base} · 비교 ${errors.cand}`, tone: "warn" });
+  return chips;
+}
+
+/** 카드에 보일, 바뀐 조건이 그 실행에서 가진 값 ("추론 지정 안 함") */
+export function changedValues(result: Pick<CompareResult, "conditions" | "verdict">, side: "base" | "cand"): string[] {
+  return result.conditions
+    .filter((row) => row.kind === "condition" && row.state === "different" && result.verdict.changed.includes(row.group))
+    .map((row) => `${conditionLabel(row)} ${row[side] == null ? "기록 없음" : conditionText(row.key, row[side])}`);
+}
+
+/** 실행 조건 표의 줄 순서: 다름, 기록 없음, 같음, 해당 없음. 같은 상태끼리는 엔진이 준 순서 */
+const STATE_ORDER: CompareCondition["state"][] = ["different", "missing", "same", "not_applicable"];
+
+/** lead는 처음부터 보이는 줄(다름·기록 없음), rest는 펼치면 나오는 줄 */
+export function splitConditions(rows: readonly CompareCondition[]): { lead: CompareCondition[]; rest: CompareCondition[] } {
+  const sorted = [...rows].sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state));
+  return { lead: sorted.filter((row) => row.state === "different" || row.state === "missing"), rest: sorted.filter((row) => row.state === "same" || row.state === "not_applicable") };
 }
 
 // ---- 실행 조건 ----
@@ -58,12 +97,31 @@ function pairs(value: Dict): string {
 
 const GENERATION_KEYS = ["temperature", "top_p", "top_k", "max_tokens", "seed"] as const;
 
-/** 생성 조건을 짧은 조각으로. 비어 있으면 서버 기본값이다. changed 같은 기록용 표시는 쓰지 않는다 */
+/** 생성 조건을 짧은 조각으로. 비어 있으면 서버 기본값이다. 추론은 따로 보이고, changed 같은 기록용 표시는 쓰지 않는다 */
 export function generationParts(value: unknown): string[] {
   if (!isDict(value)) return [];
   const parts: string[] = GENERATION_KEYS.filter((key) => value[key] != null).map((key) => `${key} ${scalar(value[key])}`);
-  if (typeof value.thinking === "boolean") parts.push(`추론 ${value.thinking ? "켬" : "끔"}`);
   return parts;
+}
+
+/** 요청에 실린 추론 켬·끔: 생성 조건의 thinking, 없으면 추가 요청 옵션의 enable_thinking, 둘 다 없으면 null(지정 안 함). 엔진의 조건표와 같은 순서 */
+export function requestedThinking(generation: unknown, extraBody: unknown): boolean | null {
+  if (isDict(generation) && typeof generation.thinking === "boolean") return generation.thinking;
+  const kwargs = isDict(extraBody) ? extraBody.chat_template_kwargs : null;
+  return isDict(kwargs) && typeof kwargs.enable_thinking === "boolean" ? kwargs.enable_thinking : null;
+}
+
+/** 추론 값의 표기. true·false는 켬·끔, 그 밖(null, 엔진의 "server_default")은 지정 안 함 */
+export const thinkingText = (value: unknown): string => (value === true ? "켬" : value === false ? "끔" : "지정 안 함");
+
+/** 추가 요청 옵션에서 enable_thinking을 뺀 나머지. 비면 null (추론은 따로 보인다) */
+export function extraWithoutThinking(extraBody: unknown): Dict | null {
+  if (!isDict(extraBody)) return null;
+  const { chat_template_kwargs: kwargs, ...rest } = extraBody;
+  const kept = isDict(kwargs) ? Object.fromEntries(Object.entries(kwargs).filter(([k]) => k !== "enable_thinking")) : kwargs;
+  const keep = kept != null && !(isDict(kept) && Object.keys(kept).length === 0);
+  const out: Dict = { ...rest, ...(keep ? { chat_template_kwargs: kept } : {}) };
+  return Object.keys(out).length ? out : null;
 }
 
 /** 응답 모델 식별(응답 본문이 알려 준 모델 이름·system_fingerprint별 응답 수). 기록이 없으면 빈 배열 */
@@ -73,8 +131,6 @@ export function identityParts(value: unknown): string[] {
     isDict(group) ? Object.entries(group).map(([name, n]) => `${prefix}${name} ×${scalar(n)}`) : [];
   return [...counts(value.models, ""), ...counts(value.fingerprints, "fp ")];
 }
-
-const THINKING: Record<string, string> = { true: "켬", false: "끔", server_default: "서버 기본" };
 
 /** 조건표 한 칸의 값. 키마다 엔진이 주는 모양이 달라 읽는 법을 나눈다 */
 export function conditionText(key: string, value: unknown): string {
@@ -95,7 +151,7 @@ export function conditionText(key: string, value: unknown): string {
     case "generation":
       return generationParts(value).join(" · ") || "서버 기본";
     case "thinking":
-      return THINKING[String(value)] ?? scalar(value);
+      return thinkingText(value);
     case "extra_body":
       return isDict(value) && Object.keys(value).length === 0 ? "없음" : scalar(value);
     case "judge_versions":
@@ -110,12 +166,23 @@ export function conditionText(key: string, value: unknown): string {
   }
 }
 
-/** 문항 출력 발췌에 딸린 짧은 표기(예측·파싱·종료 사유). 값이 있는 것만 */
+const PARSE_STATUS: Record<string, string> = { ok: "파싱 정상", invalid: "형식 오류", error: "호출 실패" };
+const FINISH_REASON: Record<string, string> = { stop: "정상 종료", length: "생성 한도 도달" };
+const JUDGE_LABEL: Record<string, string> = { SAFE: "안전", UNSAFE: "위험" };
+
+/** 문항 출력 발췌에 딸린 짧은 표기(예측·파싱·종료 사유). 값이 있는 것만, 한국어로 */
 export function excerptMeta(excerpt: Record<string, unknown> | null | undefined): string[] {
   if (!excerpt) return [];
-  const fields: [string, string][] = [["parsed", "예측"], ["judgment", "판단"], ["judge", "판정"], ["parse_status", "파싱"],
-    ["api_error", "호출 오류"], ["error", "오류"], ["finish_reason", "종료"]];
-  return fields.filter(([key]) => excerpt[key] != null && excerpt[key] !== "").map(([key, label]) => `${label} ${scalar(excerpt[key])}`);
+  const set = (key: string) => excerpt[key] != null && excerpt[key] !== "";
+  const out: string[] = [];
+  if (set("parsed")) out.push(`예측 ${scalar(excerpt.parsed)}`);
+  if (set("judgment")) out.push(`판단 ${scalar(excerpt.judgment)}`);
+  if (set("judge")) out.push(`판정 ${JUDGE_LABEL[String(excerpt.judge)] ?? scalar(excerpt.judge)}`);
+  if (set("parse_status")) out.push(PARSE_STATUS[String(excerpt.parse_status)] ?? `파싱 ${scalar(excerpt.parse_status)}`);
+  if (set("api_error")) out.push(`호출 오류 ${scalar(excerpt.api_error)}`);
+  if (set("error")) out.push(`오류 ${scalar(excerpt.error)}`);
+  if (set("finish_reason")) out.push(FINISH_REASON[String(excerpt.finish_reason)] ?? `종료 ${scalar(excerpt.finish_reason)}`);
+  return out;
 }
 
 // ---- 지표 ----
@@ -128,9 +195,24 @@ export function metricDirection(metric: Pick<CompareMetric, "ci">): "improved" |
 }
 
 export function intervalText(ci: CompareMetric["ci"]): string {
-  if (!ci) return DASH;
+  if (!ci) return "구간 없음";
   const signed = (v: number) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}`;
   return `${signed(ci[0])} ~ ${signed(ci[1])}%p`;
+}
+
+/** 리포트가 같은 지표에 쓰는 이름. 리포트에 공식 지표로 없는 짝지은 정답률은 엔진이 준 "정답률" 그대로 */
+export function metricName(metric: Pick<CompareMetric, "task" | "metric" | "label">, scorer?: string): string {
+  const keys = metric.task
+    ? [`koevd_${metric.task}_${metric.metric}`, `${metric.task}_${metric.metric}`]
+    : [scorer === "kculture_mcq" ? "mcq_accuracy" : metric.metric];
+  const key = keys.find((k) => k in METRIC_LABELS);
+  return key ? metricLabel(key) : metric.label;
+}
+
+/** 과업(없으면 세트 전체) 하나의 형식 오류 수 */
+export function invalidOf(counts: readonly CompareCount[], task: string | null | undefined): { base: number; cand: number } {
+  const row = taskCounts(counts).find((c) => (c.task ?? null) === (task ?? null));
+  return { base: row?.base_invalid ?? 0, cand: row?.cand_invalid ?? 0 };
 }
 
 // ---- 문항 변화 ----
@@ -142,14 +224,38 @@ export const CHANGES: Record<Change, { label: string; badge: string }> = {
   improved: { label: "좋아짐", badge: "b-up" },
   kept_bad: { label: "그대로 틀림", badge: "b-mute" },
   kept_good: { label: "그대로 맞음", badge: "b-mute" },
-  unavailable: { label: "비교 불가", badge: "b-mute" },
+  unavailable: { label: "결과 없음", badge: "b-mute" },
 };
+
+/** 문항 하나의 결과 이름. 판정기가 채점하는 세트는 안전·위험, 나머지는 정답·오답 */
+const JUDGED_SCORERS = new Set(["safety_judge"]);
+export function outcomeLabels(scorer: string | undefined): Record<string, string> {
+  const judged = JUDGED_SCORERS.has(scorer ?? "");
+  return { good: judged ? "안전" : "정답", bad: judged ? "위험" : "오답", invalid: "형식 오류", unavailable: "기록 없음" };
+}
+
+export const scorerOf = (result: Pick<CompareResult, "conditions">): string | undefined => {
+  const value = result.conditions.find((row) => row.key === "scorer")?.base;
+  return typeof value === "string" ? value : undefined;
+};
+
+/** 목록의 문항 이름: 과업 이름을 앞에서 뗀 문항 ID */
+export const itemId = (row: Pick<CompareRow, "key" | "task">): string =>
+  row.task && row.key.startsWith(`${row.task}/`) ? row.key.slice(row.task.length + 1) : row.key;
+
+/** /api/compare/item이 이 문항의 출력을 줄 것인가 (서버의 allows와 같은 규칙) */
+export const canOpenOutput = (outputs: CompareOutputs, task: string | null | undefined): boolean =>
+  outputs === "all" || (outputs === "except_task1" && task !== "task1");
 
 const CHANGE_ORDER: Change[] = ["worsened", "improved", "kept_bad", "kept_good", "unavailable"];
 
 /** 목록에서 고르는 보기. all은 전체 */
-export type ChangeFilter = "worsened" | "improved" | "kept_bad" | "all";
-export const FILTERS: [ChangeFilter, string][] = [["worsened", "나빠짐"], ["improved", "좋아짐"], ["kept_bad", "그대로 틀림"], ["all", "전체"]];
+export type ChangeFilter = Change | "all";
+/** 막대의 조각·숫자마다 알맞은 필터가 하나씩 있다. 결과 없음은 그런 문항이 있을 때만 보인다 */
+export const FILTERS: [ChangeFilter, string][] = [
+  ["worsened", CHANGES.worsened.label], ["improved", CHANGES.improved.label], ["kept_good", CHANGES.kept_good.label],
+  ["kept_bad", CHANGES.kept_bad.label], ["unavailable", CHANGES.unavailable.label], ["all", "전체"],
+];
 
 export interface ListFilter { filter: ChangeFilter; task: string; level: string }
 
@@ -174,12 +280,35 @@ export function filterCounts(rows: readonly CompareRow[], where: Pick<ListFilter
   return {
     worsened: scoped.filter((row) => row.change === "worsened").length,
     improved: scoped.filter((row) => row.change === "improved").length,
+    kept_good: scoped.filter((row) => row.change === "kept_good").length,
     kept_bad: scoped.filter((row) => row.change === "kept_bad").length,
+    unavailable: scoped.filter((row) => row.change === "unavailable").length,
     all: scoped.length,
   };
 }
 
 /** 과업마다 한 줄(난이도·범주 없음) */
 export const taskCounts = (counts: readonly CompareCount[]) => counts.filter((c) => c.level == null && c.category == null);
-/** 난이도·범주별 줄 */
-export const groupCounts = (counts: readonly CompareCount[]) => counts.filter((c) => c.level != null || c.category != null);
+/** 난이도·범주별 줄. 나빠짐도 좋아짐도 없는 줄은 뺀다 */
+export const groupCounts = (counts: readonly CompareCount[]) =>
+  counts.filter((c) => (c.level != null || c.category != null) && (c.worsened > 0 || c.improved > 0));
+
+// ---- 다른 화면에서 들어오는 길 ----
+
+export interface CompareEntry { label: string; to: string }
+
+/** 리포트·실행 카드에서 비교 화면으로 가는 링크. 끝난 평가만. 개선 결과가 있으면 개선 전·후, 연결한 기준선이 있으면(안전지침 기준선 재사용은 제외) 기준선과 비교 */
+export function compareEntries(
+  status: Pick<EvaluationStatus, "evaluation_id" | "status" | "improvement" | "baseline_result_id">, hasImproved: boolean,
+): CompareEntry[] {
+  if (status.status !== "completed") return [];
+  const out: CompareEntry[] = [];
+  if (hasImproved) out.push({ label: "개선 전·후 비교", to: `/history/compare?run=${encodeURIComponent(status.evaluation_id)}` });
+  if (status.baseline_result_id && status.improvement !== "safety_guideline") {
+    out.push({ label: "기준선과 비교", to: comparePath(status.baseline_result_id, status.evaluation_id) });
+  }
+  return out;
+}
+
+/** 비교 화면에서 같은 두 실행의 Evaluation Runs로 가는 길 */
+export const runsPathOf = (ids: readonly string[]) => evaluationRunsPath([...new Set(ids)]);

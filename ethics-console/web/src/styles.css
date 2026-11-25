@@ -598,6 +598,7 @@ th .small { white-space: normal; font-weight: 400; }
 .cmp-verdict[data-state="unconfirmed"] { border-left-color: var(--warn); }
 .cmp-verdict[data-state="incomparable"] { border-left-color: var(--bad); }
 .cmp-verdict-badge { font-size: 12.5px; font-weight: 700; }
+.cmp-chip { font-size: 12px; }
 .cmp-changed td { background: var(--new-soft); }
 .cmp-toggle::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
 .cmp-toggle[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
