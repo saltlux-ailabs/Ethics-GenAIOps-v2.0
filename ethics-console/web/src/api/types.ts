@@ -21,6 +21,22 @@ export type CompareCount = Schemas["ChangeCount"];
 export type CompareRow = Schemas["CompareRow"];
 export type CompareVerdict = Schemas["Verdict"];
 
+export type EvidenceScope = "internal" | "org" | "public";
+export interface EvidenceScopeOption {
+  scope: EvidenceScope;
+  allowed: boolean;
+  /** 받을 수 없을 때의 짧은 사유 */
+  reason: string | null;
+  /** 이 범위에 기준선 비교를 담을 수 있다 */
+  baseline: boolean;
+}
+export interface EvidenceOptions {
+  org: string | null;
+  items_supported: boolean;
+  comparisons: { within: boolean; baseline: string | null };
+  scopes: EvidenceScopeOption[];
+}
+
 export type Role = "viewer" | "requester" | "approver" | "admin";
 
 export interface UserView {

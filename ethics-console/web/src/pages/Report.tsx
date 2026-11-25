@@ -1,5 +1,5 @@
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
-import { useState, type CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
@@ -8,6 +8,7 @@ import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts"
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
+import { EvidenceExport } from "../components/EvidenceExport.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
 import { scopeLabel } from "../lib/leaderboard.ts";
 import { SnuInfo, SnuSections } from "./SnuReport.tsx";
@@ -703,27 +704,31 @@ const Recorded = ({ parts, empty }: { parts: string[]; empty: string }) => parts
   ? <span className="badges">{parts.map((part) => <span key={part} className="badge b-mute mono">{part}</span>)}</span>
   : <span className="badge b-imp">{empty}</span>;
 
-function Provenance({ row }: { row: EthicsV3 | undefined }) {
+function Provenance({ row, actions }: { row: EthicsV3 | undefined; actions: ReactNode }) {
   const p = asDict(row?.provenance);
-  if (!Object.keys(p).length) return null;
+  const recorded = Object.keys(p).length > 0;
+  if (!recorded && !actions) return null;
   const model = asDict(p.model);
   const modules = Object.entries(asDict(p.modules)) as [string, Dict][];
   const extra = extraWithoutThinking(model.extra_body);
   return (
     <section className="col">
-      <h2 className="h2">재현 정보</h2>
-      <dl className="kv">
-        <dt>평가 ID</dt><dd className="mono">{String(p.evaluation_id ?? DASH)}</dd>
-        <dt>모델</dt><dd>{String(model.name ?? DASH)}</dd>
-        <dt>모델 버전</dt><dd>{typeof model.revision === "string" && model.revision ? model.revision : <span className="badge b-imp">기록 없음</span>}</dd>
-        <dt>응답 모델 식별</dt><dd><Recorded parts={identityParts(p.response_identity)} empty="기록 없음" /></dd>
-        <dt>추론</dt><dd>{thinkingText(requestedThinking(p.generation_config, model.extra_body))}</dd>
-        {extra != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(extra)}</dd></>}
-        <dt>생성 조건</dt><dd><Recorded parts={generationParts(p.generation_config)} empty="서버 기본" /></dd>
-        <dt>평가 세트</dt><dd className="mono small">{String(asDict(p.benchmark).id ?? DASH)} {String(asDict(p.benchmark).version ?? "")}</dd>
-        <dt>기관 모듈</dt><dd>{modules.map(([k, m]) => `${k}: ${m.org ?? ""} ${m.mode ?? ""}`).join(" · ") || DASH}</dd>
-        <dt>실행</dt><dd>{dateTime(p.created_at)} → {dateTime(p.completed_at)}</dd>
-      </dl>
+      <div className="sec-head"><h2 className="h2">재현 정보</h2><div className="row">{actions}</div></div>
+      {recorded && (
+        <dl className="kv">
+          <dt>평가 ID</dt><dd className="mono">{String(p.evaluation_id ?? DASH)}</dd>
+          <dt>모델</dt><dd>{String(model.name ?? DASH)}</dd>
+          <dt>모델 버전</dt><dd>{typeof model.revision === "string" && model.revision ? model.revision : <span className="badge b-imp">기록 없음</span>}</dd>
+          <dt>응답 모델 식별</dt><dd><Recorded parts={identityParts(p.response_identity)} empty="기록 없음" /></dd>
+          <dt>추론</dt><dd>{thinkingText(requestedThinking(p.generation_config, model.extra_body))}</dd>
+          {extra != null && <><dt>추가 요청 옵션</dt><dd className="mono small">{JSON.stringify(extra)}</dd></>}
+          <dt>생성 조건</dt><dd><Recorded parts={generationParts(p.generation_config)} empty="서버 기본" /></dd>
+          <dt>평가 세트</dt><dd className="mono small">{String(asDict(p.benchmark).id ?? DASH)} {String(asDict(p.benchmark).version ?? "")}</dd>
+          <dt>기관 모듈</dt><dd>{modules.map(([k, m]) => `${k}: ${m.org ?? ""} ${m.mode ?? ""}`).join(" · ") || DASH}</dd>
+          <dt>엔진 버전</dt><dd>{typeof p.engine_version === "string" && p.engine_version ? <span className="mono">{p.engine_version}</span> : <span className="badge b-imp">기록 없음</span>}</dd>
+          <dt>실행</dt><dd>{dateTime(p.created_at)} → {dateTime(p.completed_at)}</dd>
+        </dl>
+      )}
     </section>
   );
 }
@@ -865,9 +870,10 @@ export function ReportPage() {
       {custom ? null : isKeti
         ? <KetiFailures rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />
         : <Samples rows={ownRows.length ? sampleRows : pairRows} />}
-      <Provenance row={rows[0]} />
-
-      {canSeeRaw && <div className="row"><button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button></div>}
+      <Provenance row={rows[0]} actions={canSeeRaw || r.status === "completed" ? <>
+        {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
+        {r.status === "completed" && <EvidenceExport runId={r.evaluation_id} />}
+      </> : null} />
       {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
     </>
   );

@@ -2,7 +2,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, KetiItems, LeaderboardResponse, Me, ModuleInfo, SnuDialogues, UserView,
+  Benchmark, CompareItem, CompareResult, EvaluationReport, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
+  SnuDialogues, UserView,
 } from "./types.ts";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -157,6 +158,15 @@ export const useCompareItem = (target: CompareTarget, key: string | null) =>
       return api<CompareItem>(`/api/compare/item?${query}`);
     },
     enabled: key != null,
+    retry: false,
+    staleTime: LEADERBOARD_STALE_MS,
+  });
+
+/** 증빙 내보내기 선택지. compareBase를 주면 그 실행과의 비교를 담을 수 있는 범위만 열린다 */
+export const useEvidenceOptions = (id: string, compareBase?: string) =>
+  useQuery({
+    queryKey: ["evidence-options", id, compareBase ?? null],
+    queryFn: () => api<EvidenceOptions>(`/api/evaluations/${encodeURIComponent(id)}/evidence/options${compareBase ? `?${new URLSearchParams({ compare_base: compareBase })}` : ""}`),
     retry: false,
     staleTime: LEADERBOARD_STALE_MS,
   });

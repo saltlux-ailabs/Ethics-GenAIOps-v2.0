@@ -622,3 +622,14 @@ button.cmp-seg:hover { filter: brightness(0.9); }
   .cmp-cards { grid-template-columns: minmax(0, 1fr); }
   .cmp-arrow { transform: rotate(90deg); }
 }
+
+/* 증빙 내보내기·재현 기록 */
+.sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.ev-group { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.ev-group legend { padding: 0; margin-bottom: 8px; }
+.ev-parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ev-parts li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.ev-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.ev-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.choice > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.btn.ev-danger { background: var(--bad); color: #fff; }
