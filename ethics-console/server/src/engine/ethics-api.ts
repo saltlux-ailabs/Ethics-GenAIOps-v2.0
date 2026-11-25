@@ -1134,9 +1134,25 @@ export interface components {
             /** @default public */
             visibility?: components["schemas"]["Visibility"];
         };
+        /** EvidenceFile */
+        EvidenceFile: {
+            /** Name */
+            name: string;
+            /**
+             * When
+             * @description 항상 담음(always), 비교를 고르면(comparison), 문항별 결과를 고르면(items)
+             * @enum {string}
+             */
+            when: "always" | "comparison" | "items";
+        };
         /** EvidenceInfo */
         EvidenceInfo: {
             comparisons: components["schemas"]["Comparisons"];
+            /**
+             * Files
+             * @description zip이 담을 수 있는 파일과 담는 조건. build가 이 순서로 쓴다
+             */
+            files: components["schemas"]["EvidenceFile"][];
             /**
              * Items Supported
              * @description 문항별 결과(items.jsonl)를 만들 수 있는 채점 방식
@@ -1152,6 +1168,13 @@ export interface components {
              * @description 세트가 공개용 증빙을 허용한다(registry public_evidence)
              */
             public_allowed: boolean;
+            /**
+             * Scope Items
+             * @description 범위마다 문항별 결과를 담을 수 있는지
+             */
+            scope_items: {
+                [key: string]: boolean;
+            };
         };
         /**
          * GenerationConfig

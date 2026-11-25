@@ -20,6 +20,10 @@ const EVALUATIONS = new Map([
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0xfe, 0x80]);
 const DISPOSITION = 'attachment; filename="evidence-ev-mine-org.zip"';
 
+const FILES = [{ name: "conditions.json", when: "always" }, { name: "comparison.json", when: "comparison" },
+               { name: "items.jsonl", when: "items" }, { name: "manifest.json", when: "always" }];
+const SCOPE_ITEMS = { internal: true, org: true, public: false };
+
 let publicAllowed = false;
 let baselineOf: string | null = null;
 let reproductions: Record<string, unknown>[] = [];
@@ -40,7 +44,7 @@ function handler(req: RecordedRequest, res: Parameters<Parameters<FakeEngine["ha
   if (part === "status") return json(res, 200, found);
   if (part === "evidence/info") {
     return json(res, 200, { org: "KETI", items_supported: true, public_allowed: publicAllowed,
-                            comparisons: { within: false, baseline: baselineOf } });
+                            comparisons: { within: false, baseline: baselineOf }, files: FILES, scope_items: SCOPE_ITEMS });
   }
   if (part === "evidence") {
     res.writeHead(200, { "content-type": "application/zip", "content-disposition": DISPOSITION });
@@ -127,10 +131,17 @@ describe("evidence routes", () => {
       baselineOf = "ev-other";
       const own = (await get("dev-requester", "/api/evaluations/ev-mine/evidence/options")).json();
       assert.equal(own.comparisons.baseline, "ev-other");
-      assert.deepEqual(own.scopes.map((s: { scope: string; baseline: boolean }) => [s.scope, s.baseline]),
+      assert.deepEqual(own.scopes.map((s: { scope: string; baselineAllowed: boolean }) => [s.scope, s.baselineAllowed]),
         [["internal", false], ["org", true], ["public", true]]);
       baselineOf = "ev-hidden";
       assert.equal((await get("dev-requester", "/api/evaluations/ev-mine/evidence/options")).json().comparisons.baseline, null);
+    });
+
+    test("the options pass the engine's file table and each scope's items permission through", async () => {
+      const options = (await get("dev-requester", "/api/evaluations/ev-mine/evidence/options")).json();
+      assert.deepEqual(options.files, FILES);
+      assert.deepEqual(options.scopes.map((s: { scope: string; itemsAllowed: boolean }) => [s.scope, s.itemsAllowed]),
+        [["internal", true], ["org", true], ["public", false]]);
     });
 
     test("a fixed compare_base blocks the scopes that cannot carry it", async () => {

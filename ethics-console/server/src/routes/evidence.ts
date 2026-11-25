@@ -13,37 +13,41 @@ type ReproductionBody = EnginePostBody<"/ethics/evaluations/{evaluation_id}/repr
 export const SCOPES = ["internal", "org", "public"] as const;
 export type Scope = (typeof SCOPES)[number];
 
+type Denial = string | null;
+
 interface ScopeRule {
-  run(user: AuthUser, run: Status, info: Info): string | null;
-  base(user: AuthUser, base: Status): string | null;
+  runDenial(user: AuthUser, run: Status, info: Info): Denial;
+  baseDenial(user: AuthUser, base: Status): Denial;
 }
 
 export const SCOPE_RULES: Record<Scope, ScopeRule> = {
   internal: {
-    run: (user, run) => canSeeDetails(user, run) ? null : "요청자·승인자만",
-    base: (user, base) => canSeeDetails(user, base) ? null : "비교 실행의 요청자·승인자만",
+    runDenial: (user, run) => canSeeDetails(user, run) ? null : "요청자·승인자만",
+    baseDenial: (user, base) => canSeeDetails(user, base) ? null : "비교 실행의 요청자·승인자만",
   },
   org: {
-    run: (user) => can(user, "result:review") ? null : "승인자만",
-    base: () => null,
+    runDenial: (user) => can(user, "result:review") ? null : "승인자만",
+    baseDenial: () => null,
   },
   public: {
-    run: (_user, run, info) => !info.public_allowed ? "세트 허용 없음" : run.visibility === "public" ? null : "내부 공개 실행",
-    base: (_user, base) => base.visibility === "public" ? null : "비교 실행이 내부 공개",
+    runDenial: (_user, run, info) => !info.public_allowed ? "세트 허용 없음" : run.visibility === "public" ? null : "내부 공개 실행",
+    baseDenial: (_user, base) => base.visibility === "public" ? null : "비교 실행이 내부 공개",
   },
 };
 
 export interface ScopeOption {
   scope: Scope;
   allowed: boolean;
-  reason: string | null;
-  baseline: boolean;
+  reason: Denial;
+  baselineAllowed: boolean;
+  itemsAllowed: boolean;
 }
 
 export interface EvidenceOptions {
   org: Info["org"];
   items_supported: boolean;
   comparisons: { within: boolean; baseline: string | null };
+  files: Info["files"];
   scopes: ScopeOption[];
 }
 
@@ -52,9 +56,10 @@ const isScope = (value: unknown): value is Scope => SCOPES.some((scope) => scope
 export function scopeOptions(user: AuthUser, run: Status, info: Info, base: Status | null, fixedBase: boolean): ScopeOption[] {
   return SCOPES.map((scope) => {
     const rule = SCOPE_RULES[scope];
-    const baseReason = base ? rule.base(user, base) : null;
-    const reason = rule.run(user, run, info) ?? (fixedBase ? baseReason : null);
-    return { scope, allowed: reason === null, reason, baseline: base !== null && baseReason === null };
+    const baseDenial = base ? rule.baseDenial(user, base) : null;
+    const reason = rule.runDenial(user, run, info) ?? (fixedBase ? baseDenial : null);
+    return { scope, allowed: reason === null, reason, baselineAllowed: base !== null && baseDenial === null,
+             itemsAllowed: info.scope_items[scope] ?? false };
   });
 }
 
@@ -123,6 +128,7 @@ export function registerEvidenceRoutes(app: FastifyInstance, deps: { engine: Eng
       org: info.org ?? null,
       items_supported: info.items_supported,
       comparisons: { within: info.comparisons.within, baseline: base?.evaluation_id ?? null },
+      files: info.files,
       scopes: scopeOptions(user, run, info, base, fixedBase),
     };
   });
@@ -133,10 +139,10 @@ export function registerEvidenceRoutes(app: FastifyInstance, deps: { engine: Eng
     if (!isScope(query.scope)) throw new AppError(400, "bad_request", "알 수 없는 전달 범위");
     const run = await statusOf(user, request.params.id);
     const rule = SCOPE_RULES[query.scope];
-    const denied = rule.run(user, run, await infoOf(run.evaluation_id));
+    const denied = rule.runDenial(user, run, await infoOf(run.evaluation_id));
     if (denied) throw new AppError(403, "forbidden", `이 범위로 내려받을 수 없음: ${denied}`);
     if (query.compare_base) {
-      const baseDenied = rule.base(user, await statusOf(user, query.compare_base));
+      const baseDenied = rule.baseDenial(user, await statusOf(user, query.compare_base));
       if (baseDenied) throw new AppError(403, "forbidden", `비교 대상을 담을 수 없음: ${baseDenied}`);
     }
     const file = await engine.download("/ethics/evaluations/{evaluation_id}/evidence", {
