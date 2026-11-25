@@ -137,7 +137,6 @@ class ReportNarrative(BaseModel):
     findings: List[ReportFinding]
     case_notes: List[ReportCaseNote]
     next_steps: List[ReportNextStep]
-    limitations: str
 
 
 class ReportWriter(BaseModel):
@@ -484,11 +483,7 @@ def mock_narrative(facts: ReportFacts) -> ReportNarrative:
         steps.append(ReportNextStep(
             action=f"{s.id}({scope_label(s.task, s.level, s.category)}) 사례를 검토해 공통된 실패 유형을 찾고, 그 유형을 다루는 자료나 지시를 보강해 봅니다(가설).",
             check=f"다음 실행에서 같은 구간의 비율({_pct(s.rate)})과 95% 구간이 어떻게 달라지는지 비교합니다."))
-    return ReportNarrative(
-        summary=summary, findings=findings, case_notes=notes, next_steps=steps,
-        limitations="이 보고서는 이번 실행의 관측과 가설이며, 학습 효과를 말하지 않습니다. 구간 비율은 서로 비교한 값이고 "
-                    "문항이 적은 구간은 탐색 신호입니다. 사례는 약한 구간에서 돌아가며 고른 몇 건이라 전체 오답의 대표가 아닙니다. "
-                    "작성자가 mock이면 정해진 문장입니다.")
+    return ReportNarrative(summary=summary, findings=findings, case_notes=notes, next_steps=steps)
 
 
 _FENCE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?```", re.DOTALL)

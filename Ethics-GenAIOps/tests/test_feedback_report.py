@@ -196,7 +196,7 @@ def live(monkeypatch):
 
 def narrative_json(**over):
     body = {"summary": "요약", "findings": [{"title": "t", "segment_ids": ["S1"], "evidence": "e", "hypothesis": "h"}],
-            "case_notes": [{"example_id": "E1", "note": "n"}], "next_steps": [{"action": "a", "check": "c"}], "limitations": "l"}
+            "case_notes": [{"example_id": "E1", "note": "n"}], "next_steps": [{"action": "a", "check": "c"}]}
     return json.dumps({**body, **over}, ensure_ascii=False)
 
 

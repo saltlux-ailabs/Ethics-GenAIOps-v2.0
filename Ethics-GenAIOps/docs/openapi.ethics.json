@@ -2389,10 +2389,6 @@
             "title": "Findings",
             "type": "array"
           },
-          "limitations": {
-            "title": "Limitations",
-            "type": "string"
-          },
           "next_steps": {
             "items": {
               "$ref": "#/components/schemas/ReportNextStep"
@@ -2409,8 +2405,7 @@
           "summary",
           "findings",
           "case_notes",
-          "next_steps",
-          "limitations"
+          "next_steps"
         ],
         "title": "ReportNarrative",
         "type": "object"

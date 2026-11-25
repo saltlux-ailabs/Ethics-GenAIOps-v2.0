@@ -1693,8 +1693,6 @@ export interface components {
             case_notes: components["schemas"]["ReportCaseNote"][];
             /** Findings */
             findings: components["schemas"]["ReportFinding"][];
-            /** Limitations */
-            limitations: string;
             /** Next Steps */
             next_steps: components["schemas"]["ReportNextStep"][];
             /** Summary */

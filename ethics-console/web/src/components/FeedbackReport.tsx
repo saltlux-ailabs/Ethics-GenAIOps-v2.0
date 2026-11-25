@@ -123,8 +123,6 @@ function Body({ report }: { report: FeedbackReportData }) {
         </ul>
       </>}
 
-      <h3 className="h3">한계</h3>
-      <p className="note">{narrative.limitations}</p>
       {(report.warnings ?? []).length > 0 && <ul className="small muted">{(report.warnings ?? []).map((w, i) => <li key={i}>{w}</li>)}</ul>}
     </>
   );

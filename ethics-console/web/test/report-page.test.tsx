@@ -517,7 +517,6 @@ describe("ReportPage", () => {
         findings: [{ title: "hard 구간이 약함", segment_ids: ["S1"], evidence: "10문항 중 4문항 맞음", hypothesis: "형식 지시를 놓쳤을 수 있다" }],
         case_notes: [{ example_id: "E1", note: "보기를 섞어 답함" }],
         next_steps: [{ action: "max_tokens 점검", check: "형식 오류 수가 줄었는지" }],
-        limitations: "사례는 몇 건만 고른 예시입니다.",
       },
       warnings: ["문항 발췌를 읽지 못한 사례가 1건 있습니다"],
     };
@@ -573,7 +572,7 @@ describe("ReportPage", () => {
       expect(screen.getByText("어려운 문항에서 비율이 낮습니다.")).toBeTruthy();
     });
 
-    test("done: segments, cases, next steps, limits and writer", async () => {
+    test("done: segments, cases, next steps and writer (no limitations section)", async () => {
       asRequester();
       responses["/api/evaluations/ev-1/report"] = { ...GENERATION_REPORT, feedback_report: FEEDBACK, feedback_report_history: [] };
       renderReport();
@@ -594,7 +593,7 @@ describe("ReportPage", () => {
       expect(screen.getByText(/모델 출력 · 생성 한도 도달/)).toBeTruthy();
       expect(screen.getByText(/max_tokens 점검/)).toBeTruthy();
       expect(screen.getByText(/형식 오류 수가 줄었는지/)).toBeTruthy();
-      expect(screen.getByText("사례는 몇 건만 고른 예시입니다.")).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "한계" })).toBeNull();
       expect(screen.getByRole("button", { name: "보고서 다시 작성" })).toBeTruthy();
       expect(screen.queryByText(/^이전 보고서/)).toBeNull();
     });
