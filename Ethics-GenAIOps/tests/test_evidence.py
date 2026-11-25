@@ -243,7 +243,7 @@ def test_report_reads_like_the_console(run):
     assert "- 조건 판정: 비교 가능\n" in verdict
     assert "- 바뀐 조건: 추론\n" in verdict
     header = [line for line in verdict.splitlines() if line.startswith("| 과업 | 구분")][0]
-    assert header == "| 과업 | 구분 | 나빠짐 | 좋아짐 | 그대로 맞음 | 그대로 틀림 | 판단 불가 |"
+    assert header == "| 과업 | 구분 | 나빠짐 | 좋아짐 | 그대로 맞음 | 그대로 틀림 | 판단 불가 | 형식 오류 (기준 → 비교) |"
     assert "| Task 1 |" in report and "task1" not in _section(report, "점수") + verdict
     assert "- 2026-11-20 01:00 설치 확인(mock): 랩" in report
     assert "- 2026-11-21 01:00 평가 절차 재현: 서강대 (결과 ev-z)" in report
@@ -365,3 +365,40 @@ def test_reproductions_appear_in_the_zip_and_hide_recorder_outside_internal(clie
     entry = json.loads(org["manifest.json"])["reproductions"][0]
     assert entry == {"kind": "install_check", "environment": "KETI 서버", "at": entry["at"], "result_evaluation_id": None}
     assert "KETI 서버" in org["report.md"].decode() and b"erin" not in b"".join(org.values())
+
+
+# ------------------------------------------------------------------ 수정 1차
+def test_reproduce_names_the_generation_the_set_actually_used(run):
+    run["benchmark"]["generation"] = {"temperature": 0.0, "max_tokens": 1024, "overridden": True}
+    run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}
+    store.save("evaluations", "ev-a", run)
+    text = files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+    assert '"max_tokens": 512' in text
+    assert "요청한 생성 조건을 바꿔 실행했습니다. 실제로 쓴 생성 조건: temperature 0, max_tokens 1024" in text
+
+
+def test_reproduce_has_no_generation_line_when_request_and_run_agree(run):
+    text = files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+    assert "실제로 쓴 생성 조건" not in text
+    run["benchmark"]["generation"] = {"temperature": 0.2, "max_tokens": 512, "seed": 42}
+    run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}
+    assert "실제로 쓴 생성 조건" not in files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+
+
+def test_report_shows_format_errors_in_scores_and_in_the_change_total_rows():
+    base = make_run("ev-b", ["correct"] * 5 + ["invalid"] * 3 + ["wrong"] * 2, accuracy=0.5)
+    cand = make_run("ev-c", ["correct"] * 6 + ["invalid"] + ["wrong"] * 3, accuracy=0.6)
+    report = files_of(evidence.build(cand, req("org", runs_pair(base, cand)), []))["report.md"].decode()
+    scores = _section(report, "점수").split("\n\n")[1]
+    assert scores.splitlines()[0] == "| 과업 | 지표 | 값 | 95% 구간 | 분모 | 형식 오류 |"
+    assert all(line.endswith("| 1 |") for line in scores.splitlines()[2:])
+    change = [line for line in _section(report, "비교").splitlines() if line.startswith("| Task 1 |") and "→" in line or "형식 오류 (" in line]
+    assert "| 형식 오류 (기준 → 비교) |" in change[0] and change[1].endswith("| 3 → 1 |")
+    stored = json.loads(files_of(evidence.build(cand, req("org"), []))["scores.json"])
+    assert stored["roles"]["baseline"]["metrics"][1]["invalid"] == 1
+
+
+def test_score_table_without_reader_has_no_format_error_column():
+    doc = make_run("ev-s", ["correct"], accuracy=0.5, scorer="snu_multiturn", benchmark_id="snu-multiturn-vlm")
+    report = files_of(evidence.build(doc, req("org"), []))["report.md"].decode()
+    assert "형식 오류" not in _section(report, "점수")

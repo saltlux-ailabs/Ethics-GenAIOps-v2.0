@@ -16,7 +16,7 @@ from typing import Any, Dict, FrozenSet, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from api.ethics import compare, keti_bench, registry, report_text
+from api.ethics import compare, generation, keti_bench, registry, report_text
 from api.ethics.compare import Mode, NotComparable, READERS
 from api.ethics.conditions import NA, SPECS, ROLES, RunView, _shown, response_identity_of
 from api.ethics.evaluation import find_evaluation
@@ -108,6 +108,7 @@ class _Parts:
     request_body: Dict[str, Any]
     reproductions: List[Dict[str, Any]]
     not_applicable: FrozenSet[Tuple[str, str]]  # (역할, 조건 키): 이 세트에 없는 조건
+    generation_used: Optional[Dict[str, Any]] = None  # 요청 본문과 다르게 실제로 쓴 생성 조건
 
 
 # ------------------------------------------------------------------ 입력 확인
@@ -183,19 +184,30 @@ def _interval(pool: List[compare.ItemOutcome], value: float) -> Tuple[Optional[L
     return None, None
 
 
+def _outcomes(reader: Optional[compare.Reader], view: RunView) -> Optional[Dict[str, compare.ItemOutcome]]:
+    """문항 결과. 읽을 수 없으면(평가셋 파일이 없는 환경) None"""
+    try:
+        return reader.outcomes(view) if reader else None
+    except NotComparable:
+        return None
+
+
 def _scores(doc: Dict[str, Any], views: List[RunView]) -> Dict[str, Any]:
     scorer = _bench(doc).get("scorer")
     reader = _reader(doc)
     roles: Dict[str, Any] = {}
     for view in views:
         metrics: List[Dict[str, Any]] = []
-        outcomes = reader.outcomes(view) if reader and any(s.matches_good_rate for s in reader.metrics(view)) else {}
+        every = _outcomes(reader, view)
+        outcomes = every or {} if reader and any(s.matches_good_rate for s in reader.metrics(view)) else {}
         for spec in reader.metrics(view) if reader else ():
             value = spec.read(view)
             if value is None and not any(spec.task in (None, i.get("task")) for i in doc.get("items") or []):  # 이 실행에 없는 과업
                 continue
             ci, n = _interval(_in_task(outcomes, spec.task), value) if spec.matches_good_rate and value is not None else (None, None)
-            metrics.append({"task": spec.task, "metric": spec.metric, "label": spec.label, "value": value, "ci95": ci, "n": n})
+            invalid = sum(o.outcome == "invalid" for o in _in_task(every, spec.task)) if every is not None else None
+            metrics.append({"task": spec.task, "metric": spec.metric, "label": spec.label, "value": value, "ci95": ci, "n": n,
+                            "invalid": invalid})
         roles[view.role] = {"metrics": metrics, "stored": (doc.get("results") or {}).get(view.role, {}).get("scores")}
     return {"scorer": scorer, "rules": {scorer: RULES.get(scorer)} if scorer in RULES else {}, "roles": roles}
 
@@ -232,6 +244,13 @@ def _request_body(doc: Dict[str, Any]) -> Dict[str, Any]:
     return body
 
 
+def _generation_used(doc: Dict[str, Any], body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """세트가 요청 값을 바꿔 실제로 쓴 생성 조건. 요청 본문과 같으면 None"""
+    used = {k: v for k, v in generation.recorded(doc).items() if k != "thinking"}
+    asked = {k: v for k, v in (body.get("generation_config") or {}).items() if k != "thinking"}
+    return used if any(k in used and used[k] != v for k, v in asked.items()) else None
+
+
 def _reproduction_row(r: Dict[str, Any]) -> Dict[str, Any]:
     return {"kind": r.get("kind"), "environment": r.get("environment"), "at": r.get("created_at"),
             "result_evaluation_id": r.get("result_evaluation_id"), "recorded_by": r.get("recorded_by")}
@@ -252,6 +271,7 @@ def _parts(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[s
     return _Parts(meta=meta, conditions=_conditions(doc, views), scores=_scores(doc, views), comparison=comparison,
                   items=_items(doc, views) if req.items else None, request_body=_request_body(doc),
                   reproductions=[_reproduction_row(r) for r in reproductions],
+                  generation_used=_generation_used(doc, _request_body(doc)),
                   not_applicable=frozenset((v.role, s.key) for v in views for s in SPECS if s.read(v) is NA))
 
 
@@ -272,7 +292,8 @@ def _scoped(parts: _Parts, rule: ScopeRule) -> _Parts:
     return _Parts(meta=_without(parts.meta, keys), conditions=_without(parts.conditions, keys),
                   scores=parts.scores, comparison=_without(comparison, keys),
                   items=parts.items if rule.items else None, request_body=_without(parts.request_body, keys),
-                  reproductions=_without(parts.reproductions, keys), not_applicable=parts.not_applicable)
+                  reproductions=_without(parts.reproductions, keys), not_applicable=parts.not_applicable,
+                  generation_used=parts.generation_used)
 
 
 # ------------------------------------------------------------------ 파일
@@ -308,9 +329,11 @@ def _comparison_lines(c: Dict[str, Any], scorer: Optional[str]) -> List[str]:
                            [[report_text.task_label(m["task"]), report_text.metric_label(m["task"], m["metric"], m["label"], scorer),
                              report_text.pct(m["base"]), report_text.pct(m["cand"]), report_text.pp(m["delta"]),
                              report_text.interval_pp(m["ci"]), m["n_paired"]] for m in c["metrics"]])
-    lines += [""] + _table(["과업", "구분"] + [label for _, label in report_text.CHANGES],
+    lines += [""] + _table(["과업", "구분"] + [label for _, label in report_text.CHANGES] + ["형식 오류 (기준 → 비교)"],
                            [[report_text.task_label(n["task"]), n["level"] or n["category"] or "전체"]
-                            + [n[k] for k, _ in report_text.CHANGES] for n in c["counts"]])
+                            + [n[k] for k, _ in report_text.CHANGES]
+                            + [f"{n['base_invalid']} → {n['cand_invalid']}" if not (n["level"] or n["category"]) else report_text.DASH]
+                            for n in c["counts"]])
     return lines
 
 
@@ -325,10 +348,11 @@ def _condition_table(parts: _Parts) -> List[str]:
 
 
 def _score_table(block: Dict[str, Any], scorer: Optional[str]) -> List[str]:
-    return _table(["과업", "지표", "값", "95% 구간", "분모"], [
+    with_invalid = any(m["invalid"] is not None for m in block["metrics"])
+    return _table(["과업", "지표", "값", "95% 구간", "분모"] + (["형식 오류"] if with_invalid else []), [
         [report_text.task_label(m["task"]), report_text.metric_label(m["task"], m["metric"], m["label"], scorer),
          report_text.pct(m["value"]), report_text.interval_pct(m["ci95"]), m["n"] if m["n"] is not None else report_text.RULE_REF]
-        for m in block["metrics"]]) if block["metrics"] else [
+        + ([m["invalid"]] if with_invalid else []) for m in block["metrics"]]) if block["metrics"] else [
         "이 채점 방식은 지표 표를 만들지 않았습니다. scores.json의 저장된 점수를 보세요."]
 
 
@@ -377,11 +401,13 @@ def _reproduce(parts: _Parts) -> bytes:
     lines = ["# 다시 실행하는 방법", "",
              "같은 조건으로 다시 돌리려면 평가 엔진에 아래 본문으로 `POST /ethics/evaluations`를 보냅니다. "
              "모델 서버 인증 키는 요청의 `model` 항목에 직접 넣어야 하며 이 묶음에는 없습니다.", "",
-             "```json", json.dumps(shown, ensure_ascii=False, indent=2), "```", "",
-             "같은 결과를 기대하려면 아래가 같아야 합니다.",
-             f"- 평가 세트 버전: {_cell(bench['version'])}", f"- 데이터 릴리스 커밋: {_cell(bench['release_commit'])}",
-             f"- 평가 코드 커밋: {_cell(bench['eval_code_commit'])}",
-             f"- 평가 엔진 버전: {_cell(parts.meta['engine_version_run'])}"]
+             "```json", json.dumps(shown, ensure_ascii=False, indent=2), "```", ""]
+    if parts.generation_used:
+        lines += [f"이 평가 세트는 요청한 생성 조건을 바꿔 실행했습니다. 실제로 쓴 생성 조건: {report_text.pairs(parts.generation_used)}", ""]
+    lines += ["같은 결과를 기대하려면 아래가 같아야 합니다.",
+              f"- 평가 세트 버전: {_cell(bench['version'])}", f"- 데이터 릴리스 커밋: {_cell(bench['release_commit'])}",
+              f"- 평가 코드 커밋: {_cell(bench['eval_code_commit'])}",
+              f"- 평가 엔진 버전: {_cell(parts.meta['engine_version_run'])}"]
     if "url" not in body["model"]:
         lines += ["", f"모델 서버 주소는 `{URL_PLACEHOLDER}` 자리에 직접 넣습니다."]
     return ("\n".join(lines) + "\n").encode("utf-8")
