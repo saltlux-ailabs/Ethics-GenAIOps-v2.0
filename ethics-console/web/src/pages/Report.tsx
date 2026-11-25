@@ -9,6 +9,7 @@ import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
 import { EvidenceExport } from "../components/EvidenceExport.tsx";
+import { Reproductions } from "../components/Reproductions.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
 import { scopeLabel } from "../lib/leaderboard.ts";
 import { SnuInfo, SnuSections } from "./SnuReport.tsx";
@@ -875,6 +876,7 @@ export function ReportPage() {
         {r.status === "completed" && <EvidenceExport runId={r.evaluation_id} />}
       </> : null} />
       {showRaw && (raw.isPending ? <Loading /> : raw.error ? <ErrorBox error={raw.error} /> : <pre className="json">{JSON.stringify(raw.data, null, 2)}</pre>)}
+      {r.status === "completed" && <Reproductions runId={r.evaluation_id} />}
     </>
   );
 }

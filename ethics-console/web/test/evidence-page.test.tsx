@@ -293,3 +293,78 @@ describe("증빙 내보내기 창", () => {
     }
   });
 });
+
+describe("재현 기록", () => {
+  test("shows the states of the 원 실행과 차이 column and the delete button only on rows the user may delete", async () => {
+    reproductions = [
+      repro("rp-1"),
+      repro("rp-2", { kind: "procedure_repro", environment: "서강대", result_evaluation_id: "ev-9", result_link: true, recorded_by: "dev-requester", can_delete: true }),
+      repro("rp-3", { kind: "procedure_repro", environment: "외부", result_evaluation_id: "ev-away", recorded_by: null }),
+    ];
+    renderReport();
+    const table = (await screen.findByRole("region", { name: "재현 기록" })).querySelector("table")!;
+    const rows = [...table.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent));
+    expect(rows[0]!.slice(0, 5)).toEqual(["KETI 서버", "설치 확인 (mock)", "—", "해당 없음", "dev-approver"]);
+    expect(rows[1]!.slice(0, 5)).toEqual(["서강대", "평가 절차 재현", "ev-9", "비교 보기", "dev-requester"]);
+    expect(rows[2]!.slice(0, 5)).toEqual(["외부", "평가 절차 재현", "ev-away", "—", "—"]);
+    expect(screen.getByRole("link", { name: "비교 보기" }).getAttribute("href")).toBe("/history/compare?base=ev-1&cand=ev-9");
+    expect(screen.getAllByRole("button", { name: "삭제" })).toHaveLength(1);
+    expect(within(table.querySelectorAll("tbody tr")[1] as HTMLElement).getByRole("button", { name: "삭제" })).toBeTruthy();
+  });
+
+  test("deleting asks for a confirmation first", async () => {
+    reproductions = [repro("rp-2", { can_delete: true })];
+    renderReport();
+    fireEvent.click(await screen.findByRole("button", { name: "삭제" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.getByRole("button", { name: "삭제" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "DELETE")?.path).toBe("/api/evaluations/ev-1/reproductions/rp-2"));
+  });
+
+  test("an empty list says so in one line", async () => {
+    renderReport();
+    expect(await screen.findByText("재현 기록이 없습니다")).toBeTruthy();
+  });
+
+  test("only users who may request see 기록 추가", async () => {
+    permissions = ["evaluation:read"];
+    roles = ["viewer"];
+    renderReport();
+    await screen.findByText("재현 기록이 없습니다");
+    expect(screen.queryByRole("button", { name: "기록 추가" })).toBeNull();
+  });
+
+  test("the add form cannot be sent incomplete, posts what was typed and refreshes the list", async () => {
+    renderReport();
+    fireEvent.click(await screen.findByRole("button", { name: "기록 추가" }));
+    const form = within(screen.getByRole("form", { name: "재현 기록 추가" }));
+    const send = form.getByRole("button", { name: "기록" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("환경"), { target: { value: "서강대 서버" } });
+    expect(send.disabled).toBe(false);
+    expect((form.getByLabelText("결과 실행 ID") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("종류"), { target: { value: "procedure_repro" } });
+    expect(send.disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("결과 실행 ID"), { target: { value: "ev-9" } });
+    fireEvent.change(form.getByLabelText("메모"), { target: { value: "기관 데이터" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      environment: "서강대 서버", kind: "procedure_repro", result_evaluation_id: "ev-9", note: "기관 데이터" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "재현 기록 추가" })).toBeNull());
+  });
+
+  test("the server's validation message appears inline and the form stays open", async () => {
+    reproductionReply = (c) => c.method === "POST"
+      ? new Response(JSON.stringify({ error: { code: "bad_request", message: "결과 평가가 원 실행과 같습니다" } }), { status: 400 }) : null;
+    renderReport();
+    fireEvent.click(await screen.findByRole("button", { name: "기록 추가" }));
+    const form = within(screen.getByRole("form", { name: "재현 기록 추가" }));
+    fireEvent.change(form.getByLabelText("환경"), { target: { value: "랩" } });
+    fireEvent.click(form.getByRole("button", { name: "기록" }));
+    expect((await form.findByRole("alert")).textContent).toBe("결과 평가가 원 실행과 같습니다");
+    expect(screen.getByRole("form", { name: "재현 기록 추가" })).toBeTruthy();
+  });
+});
