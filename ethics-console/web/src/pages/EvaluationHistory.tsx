@@ -11,6 +11,7 @@ import { HistoryTabs } from "../components/HistoryTabs.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
 import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
+import { comparePath, pairForComparison } from "../lib/compare.ts";
 import { dateTime } from "../lib/format.ts";
 
 // 엔진 OPTIONAL_MODULE_STEPS와 같다
@@ -140,6 +141,7 @@ export function EvaluationHistoryPage() {
   const selected = visible.filter((ev) => selectedIds.has(ev.evaluation_id));
   const allSelected = visible.length > 0 && selected.length === visible.length;
   const canDeleteSelected = selected.length > 0 && selected.every((ev) => canDeleteEvaluation(me, ev));
+  const comparison = pairForComparison(selected);
 
   function changeSelection(ids: Set<string>) {
     setSelectedIds(ids);
@@ -212,6 +214,9 @@ export function EvaluationHistoryPage() {
         <div className="row history-selection-actions" role="group" aria-label="선택한 평가 작업">
           <span className="small muted">{selected.length}건 선택</span>
           {!canDeleteSelected && <span className="small muted">삭제할 수 없는 평가가 선택되어 있습니다.</span>}
+          {comparison.ok
+            ? <Link className="btn sm" to={comparePath(comparison.base.evaluation_id, comparison.cand.evaluation_id)}>두 실행 비교</Link>
+            : <button type="button" className="btn sm" disabled title={comparison.reason}>두 실행 비교</button>}
           <Link className="btn history-selection-view sm" to={evaluationRunsPath(selected.map((ev) => ev.evaluation_id))}>선택 상세 보기</Link>
           {confirmingDelete && canDeleteSelected ? <>
             <span className="small">선택한 평가와 연결된 Leaderboard 행을 삭제합니다.</span>
@@ -301,7 +306,10 @@ export function EvaluationRunsPage() {
   return (
     <>
       <PageHead title="Evaluation Runs"
-        action={<Link className="btn plain" to="/history">Evaluation History</Link>} />
+        action={<div className="row">
+          {ids.length === 2 && <CompareRunsAction ids={ids as [string, string]} />}
+          <Link className="btn plain" to="/history">Evaluation History</Link>
+        </div>} />
       {ids.length ? (
         <div className="col">
           {ids.map((id) => <EvaluationCard key={id} id={id} benchmarkNames={names} runIds={ids} onDeleted={() => onDeleted(id)} />)}
@@ -309,6 +317,15 @@ export function EvaluationRunsPage() {
       ) : <ActiveEvaluationCards benchmarkNames={names} />}
     </>
   );
+}
+
+/** 화면에 보이는 두 실행이 비교할 수 있는 쌍일 때만 나온다 */
+function CompareRunsAction({ ids }: { ids: [string, string] }) {
+  const first = useEvaluation(ids[0]);
+  const second = useEvaluation(ids[1]);
+  const pair = first.data && second.data ? pairForComparison([first.data, second.data]) : null;
+  if (!pair?.ok) return null;
+  return <Link className="btn ghost" to={comparePath(pair.base.evaluation_id, pair.cand.evaluation_id)}>두 실행 비교</Link>;
 }
 
 function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap<string, string> }) {
