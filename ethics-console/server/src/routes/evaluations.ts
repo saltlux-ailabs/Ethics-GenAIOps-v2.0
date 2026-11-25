@@ -5,7 +5,8 @@
 // - 리포트의 같은 pair 행도 행마다 공개범위를 적용한다. 다른 사람에게는 요청자·이메일·내부 모델 주소를 지운다(리더보드와 같은 규칙)
 // - 원시 실행 기록(raw)은 요청자 본인과 internal:read 권한자만
 // - 기준선 참조(baseline_result_id)는 볼 수 있는 평가만. internal 기준선은 internal 평가에만 연결한다(Δ로 값이 드러남)
-// - 재시도·삭제·서울대 보고서 다시 쓰기는 요청자 본인 또는 관리자
+// - 재시도·삭제·서울대 보고서 다시 쓰기·개선 보고서 쓰기는 요청자 본인 또는 관리자
+// - 개선 보고서에는 문항·출력 발췌가 있으므로 요청자 본인과 internal:read 권한자(canSeeDetails)만 본다
 // - 리더보드 전송(push_leaderboard)은 result:review 권한자만
 // - MODEL_URL_ALLOWLIST가 있으면 그 주소의 모델만 평가한다(엔진이 임의 주소를 호출하지 않게)
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -20,6 +21,8 @@ import { flag, pickQuery } from "./query.ts";
 export type Status = EngineGetResult<"/ethics/evaluations/{evaluation_id}/status">;
 type Report = EngineGetResult<"/ethics/evaluations/{evaluation_id}/report">;
 type ReportRow = Report["leaderboard_rows"][number];
+/** 화면이 받는 리포트. 개선 보고서를 볼 수 없는 사용자에게는 보고서를 비우고 hidden을 켠다 */
+export type ReportView = Report & { feedback_report_hidden?: boolean };
 
 const ITEMS_QUERY = ["change", "split_only", "user_id", "parse_status", "offset", "limit"] as const satisfies
   readonly (keyof EngineGetQuery<"/ethics/evaluations/{evaluation_id}/items">)[];
@@ -44,7 +47,7 @@ function statusFor(user: AuthUser, status: Status): Status {
 }
 
 /** 리포트 응답 정리. 같은 pair 행은 평가 권한과 별개로 행마다 판단한다 */
-export function reportFor(user: AuthUser, status: Status, report: Report): Report {
+export function reportFor(user: AuthUser, status: Status, report: Report): ReportView {
   const internal = can(user, "internal:read");
   const details = canSeeDetails(user, status);
   const rows: ReportRow[] = [];
@@ -56,8 +59,10 @@ export function reportFor(user: AuthUser, status: Status, report: Report): Repor
   }
   // 서울대 보고서 다시 쓰기를 누가 했는지는 요청자 정보와 같은 기준으로 가린다
   const job = report.report_job && !details ? { ...report.report_job, requested_by: null } : report.report_job;
+  // 개선 보고서의 문항·출력 발췌는 요청자 정보와 같은 기준으로 가린다 (작성했는지도 드러나지 않게 비우고 hidden만 알린다)
+  const feedback = details ? {} : { feedback_report: null, feedback_report_history: [], feedback_report_hidden: true };
   return { ...report, model: details ? report.model : redactModel(report.model), leaderboard_rows: rows,
-           ...(job ? { report_job: job } : {}) };
+           ...(job ? { report_job: job } : {}), ...feedback };
 }
 
 export function allowedModelUrl(allowlist: readonly URL[], url: unknown): boolean {
@@ -132,6 +137,19 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
       throw new AppError(403, "forbidden", "요청자 본인 또는 관리자만 보고서를 다시 쓸 수 있음");
     }
     const started = await engine.post("/ethics/evaluations/{evaluation_id}/snu-report",
+      { path: { evaluation_id: status.evaluation_id }, actor: user.id });
+    reply.status(202);
+    return started;
+  });
+
+  // 개선 보고서: 끝난 평가의 약한 구간·취약 사례·다음 개선 방향을 쓴다(처음이든 다시든, 백그라운드). 진행은 리포트의 report_job으로 본다
+  app.post<{ Params: { id: string } }>("/api/evaluations/:id/feedback-report", write, async (request, reply) => {
+    const user = currentUser(request);
+    const status = await load(request);
+    if (status.requested_by !== user.id && !user.roles.includes("admin")) {
+      throw new AppError(403, "forbidden", "요청자 본인 또는 관리자만 개선 보고서를 쓸 수 있음");
+    }
+    const started = await engine.post("/ethics/evaluations/{evaluation_id}/feedback-report",
       { path: { evaluation_id: status.evaluation_id }, actor: user.id });
     reply.status(202);
     return started;

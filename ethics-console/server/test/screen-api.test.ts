@@ -64,7 +64,9 @@ function engineHandler(evaluations: Map<string, Status>) {
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
       if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [],
-        report_job: { status: "completed", requested_by: found.requested_by, started_at: "t", reporter: { mode: "mock", model: "snu-reporter" }, chunk_size: 30 } });
+        report_job: { status: "completed", requested_by: found.requested_by, started_at: "t", reporter: { mode: "mock", model: "snu-reporter" }, chunk_size: 30 },
+        feedback_report: { version: 1, narrative: { summary: "문항 발췌 포함" } }, feedback_report_history: [{ version: 1, replaced_at: "t" }] });
+      if (action === "feedback-report") return json(res, 202, { evaluation_id: found.evaluation_id, report_job: { status: "running", kind: "feedback", requested_by: req.headers["x-ethics-actor"] ?? null, started_at: "t", reporter: {} } });
       if (action === "snu-report") return json(res, 202, { evaluation_id: found.evaluation_id, report_job: { status: "running", requested_by: req.headers["x-ethics-actor"] ?? null, started_at: "t", reporter: {}, chunk_size: 30 } });
       return json(res, 200, { evaluation_id: found.evaluation_id, action, query: Object.fromEntries(url.searchParams) });
     }
@@ -193,6 +195,41 @@ describe("screen API", () => {
     assert.equal((await job("dev-viewer")).requested_by, null);
     assert.equal((await job("dev-viewer")).reporter.model, "snu-reporter");
     assert.equal((await job("dev-approver")).requested_by, "someone");
+  });
+
+  test("feedback report writing is limited to the requester and admins and carries the actor", async () => {
+    assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/feedback-report")).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/feedback-report")).statusCode, 403);
+    assert.equal((await as("dev-approver", "POST", "/api/evaluations/ev-pub/feedback-report")).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-other/feedback-report")).statusCode, 404);
+    assert.equal(engine.requests.some((r) => r.method === "POST"), false);
+    const own = await as("dev-requester", "POST", "/api/evaluations/ev-int/feedback-report");
+    assert.equal(own.statusCode, 202);
+    assert.equal(own.json().report_job.requested_by, "dev-requester");
+    const last = engine.requests.at(-1)!;
+    assert.deepEqual([last.method, last.url, last.headers["x-ethics-actor"]], ["POST", "/ethics/evaluations/ev-int/feedback-report", "dev-requester"]);
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/feedback-report")).statusCode, 202);
+  });
+
+  test("the feedback report is stripped for users who cannot see run details", async () => {
+    const report = async (user: string, id = "ev-pub") => (await as(user, "GET", `/api/evaluations/${id}/report`)).json();
+    for (const user of ["dev-viewer", "dev-requester", "dev-approver"]) {
+      const body = await report(user);  // ev-pub의 요청자는 someone, 이 셋은 internal:read도 없거나 본인이 아님
+      if (user === "dev-approver") {
+        assert.equal(body.feedback_report.narrative.summary, "문항 발췌 포함", "internal:read 권한자는 본다");
+        assert.equal(body.feedback_report_hidden, undefined);
+      } else {
+        assert.equal(body.feedback_report, null, user);
+        assert.deepEqual(body.feedback_report_history, []);
+        assert.equal(body.feedback_report_hidden, true);
+        assert.equal(JSON.stringify(body).includes("문항 발췌 포함"), false);
+      }
+    }
+    // 요청자 본인은 internal:read 없이도 자기 평가의 보고서를 본다
+    const own = await report("dev-requester", "ev-int");
+    assert.equal(own.feedback_report.version, 1);
+    assert.equal(own.feedback_report_history.length, 1);
+    assert.equal(own.feedback_report_hidden, undefined);
   });
 
   test("delete is limited to the requester and admins, and engine refusals pass through", async () => {
