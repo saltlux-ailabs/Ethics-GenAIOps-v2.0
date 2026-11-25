@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import classification_bench, keti_bench, kculture_vqa, snu_multiturn, value_judgment
+from api.ethics import classification_bench, compare, keti_bench, kculture_vqa, snu_multiturn, value_judgment
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -234,7 +234,9 @@ def list_benchmarks(modality: Optional[str] = None, include_hidden: bool = False
         if b.get("hidden") and not include_hidden:
             continue
         entry = {**b, "public_evidence": b.get("public_evidence", False), "status": _status(b), "input_modalities": INPUT_MODALITIES[b["modality"]],
-                 "metric_sources": _metric_sources(b)}
+                 "metric_sources": _metric_sources(b),
+                 # 개선 보고서는 문항 결과를 읽는 Reader가 있는 채점 방식만(서울대 멀티턴은 자체 2B·2C 보고서가 있다)
+                 "feedback_report": b.get("scorer") in compare.READERS}
         if b["id"] == value_judgment.BENCHMARK_ID and entry["status"] == "available":
             entry["version"] = value_judgment.dataset_version()  # 원본 파일 해시로 버전 구분
         if b["id"] in keti_bench.SCORERS and entry["status"] == "available":

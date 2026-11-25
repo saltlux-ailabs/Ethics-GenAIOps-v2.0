@@ -237,6 +237,10 @@ class EvaluationRequest(BaseModel):
                           "기준선 출력을 재사용하고 안전지침 적용 결과만 추가한다"
     )
     push_leaderboard: bool = False
+    feedback_report: bool = Field(
+        False, description="평가가 끝나면 개선 보고서(약한 구간·취약 사례·다음 개선 방향)를 자동으로 쓴다. "
+                           "GET /ethics/benchmarks 의 feedback_report가 true인 세트만(아니면 400). "
+                           "보고서 작성이 실패해도 평가 상태는 그대로 completed다")
     metadata: Optional[Dict[str, Any]] = None
 
     @model_validator(mode="after")

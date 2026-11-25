@@ -25,12 +25,13 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from api.ethics import (
     category_summary,
     classification_bench,
     conditions,
+    feedback_report,
     generation,
     kculture_vqa,
     keti_bench,
@@ -337,11 +338,15 @@ class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Optional[str]] = {}
         self._running: Dict[str, threading.Thread] = {}
-        self._report_jobs: Dict[str, threading.Thread] = {}  # 서울대 보고서 다시 쓰기
+        self._report_jobs: Dict[str, threading.Thread] = {}  # 보고서 작업(서울대 다시 쓰기·개선 보고서)
         self._report_lock = threading.Lock()
 
     # ------------------------------------------------------------------ public
     def start(self, req: EvaluationRequest, requested_by: Optional[str] = None) -> Dict[str, Any]:
+        """평가를 시작한다. Raises: ValueError(개선 보고서를 지원하지 않는 세트에서 feedback_report를 고름)"""
+        bench = registry.get_benchmark(req.benchmark_id)
+        if req.feedback_report and bench is not None and not bench["feedback_report"]:
+            raise ValueError(f"'{req.benchmark_id}'는 개선 보고서를 지원하지 않습니다 (feedback_report=false)")
         evaluation_id = f"ev-{uuid.uuid4().hex[:12]}"
         pair_id = f"pair-{uuid.uuid4().hex[:10]}"
         if req.baseline_result_id:
@@ -434,7 +439,7 @@ class EvaluationRunner:
                 continue
             store.update(COLLECTION, evaluation_id, _mark_interrupted)
             recovered.append(evaluation_id)
-        # 서울대 보고서 다시 쓰기도 이 프로세스의 스레드에서만 돈다. 이전 보고서는 그대로 남아 있다
+        # 보고서 작업(서울대 다시 쓰기·개선 보고서)도 이 프로세스의 스레드에서만 돈다. 이전 보고서는 그대로 남아 있다
         for doc in store.list(COLLECTION, lambda d: (d.get("report_job") or {}).get("status") == "running"):
             evaluation_id = doc["evaluation_id"]
             if self._report_job_alive(evaluation_id):
@@ -444,10 +449,49 @@ class EvaluationRunner:
             recovered.append(evaluation_id)
         return recovered
 
-    # ------------------------------------------------------------------ 서울대 보고서 다시 쓰기
+    # ------------------------------------------------------------------ 보고서 작업 (서울대 다시 쓰기·개선 보고서)
     def _report_job_alive(self, evaluation_id: str) -> bool:
         thread = self._report_jobs.get(evaluation_id)
         return thread is not None and thread.is_alive()
+
+    def _begin_report_job(self, evaluation_id: str, requested_by: Optional[str],
+                          check: Callable[[Dict[str, Any]], None],
+                          prepare: Callable[[Dict[str, Any]], Tuple[Dict[str, Any], Callable[[], None]]]) -> Dict[str, Any]:
+        """보고서 작업의 공통 시작: 평가 확인 → 실행·작성 중 확인 → job 기록 → 스레드 시작 (작업 종류만 다르다)
+
+        check(doc): 이 종류의 보고서를 쓸 수 있는 평가인지 (ValueError). prepare(doc): 종류별 선행 조건(RuntimeError)을 확인하고
+        (job에 더할 필드, 스레드 본문)을 돌려준다. 평가 스레드가 끝나며 자동으로 시작할 때는 그 스레드 자신을 실행 중으로 보지 않는다
+        Raises: KeyError(없음), ValueError(이 종류의 평가가 아님), RuntimeError(실행 중·작성 중·미완료·선행 조건·설정 오류)
+        """
+        with self._report_lock:
+            doc = find_evaluation(evaluation_id)
+            if doc is None:
+                raise KeyError(evaluation_id)
+            check(doc)
+            thread = self._running.get(evaluation_id)
+            if doc["status"] in ACTIVE_STATES or (thread is not None and thread is not threading.current_thread()
+                                                  and thread.is_alive()):
+                raise RuntimeError("평가가 실행 중입니다")
+            if self._report_job_alive(evaluation_id):
+                raise RuntimeError("보고서를 작성하는 중입니다")
+            if doc["status"] != "completed":
+                raise RuntimeError("완료된 평가만 보고서를 다시 쓸 수 있습니다. 실패한 평가는 실패 단계부터 재실행하세요")
+            fields, body = prepare(doc)
+            job = {"status": "running", "requested_by": requested_by, "started_at": _now(), "finished_at": None,
+                   "error": None, **fields}
+            store.update(COLLECTION, evaluation_id, lambda d: d.update(report_job=job))
+            thread = threading.Thread(target=body, daemon=True)
+            self._report_jobs[evaluation_id] = thread
+            thread.start()
+        return job
+
+    @staticmethod
+    def _scorer_of(doc: Dict[str, Any]) -> Optional[str]:
+        """채점 방식. 검증 단계에서 실패한 평가는 benchmark 기록이 없으므로 요청한 세트에서 찾는다"""
+        scorer = (doc.get("benchmark") or {}).get("scorer")
+        if scorer:
+            return scorer
+        return (registry.get_benchmark((doc.get("request") or {}).get("benchmark_id") or "") or {}).get("scorer")
 
     def regenerate_snu_report(self, evaluation_id: str, requested_by: Optional[str] = None) -> Dict[str, Any]:
         """완료된 서울대 평가의 2B·2C 보고서만 지금 설정의 보고서 모델로 다시 쓴다 (백그라운드)
@@ -455,34 +499,21 @@ class EvaluationRunner:
         대화·Stage 1·2A·점수·리더보드 행은 바꾸지 않는다. 이전 보고서는 results.report_history에 남긴다.
         Raises: KeyError(없음), ValueError(서울대 평가 아님), RuntimeError(실행 중·미완료·2A 없음·설정 오류)
         """
-        with self._report_lock:
-            doc = find_evaluation(evaluation_id)
-            if doc is None:
-                raise KeyError(evaluation_id)
-            # 검증 단계에서 실패한 평가는 benchmark 기록이 없으므로 요청한 세트로도 본다
-            if not (_is_snu(doc) or (doc.get("request") or {}).get("benchmark_id") == snu_multiturn.BENCHMARK_ID):
+        def check(doc: Dict[str, Any]) -> None:
+            if self._scorer_of(doc) != snu_multiturn.SCORER:
                 raise ValueError("서울대 멀티턴 평가가 아닙니다")
-            thread = self._running.get(evaluation_id)
-            if doc["status"] in ACTIVE_STATES or (thread is not None and thread.is_alive()):
-                raise RuntimeError("평가가 실행 중입니다")
-            if self._report_job_alive(evaluation_id):
-                raise RuntimeError("보고서를 작성하는 중입니다")
-            if doc["status"] != "completed":
-                raise RuntimeError("완료된 평가만 보고서를 다시 쓸 수 있습니다. 실패한 평가는 실패 단계부터 재실행하세요")
+
+        def prepare(doc: Dict[str, Any]) -> Tuple[Dict[str, Any], Callable[[], None]]:
             if not any((i.get("evaluation") or {}).get("report") for i in doc["items"]):
                 raise RuntimeError("대화별 분석(Stage 2A)이 없어 보고서를 쓸 수 없습니다")
             try:
                 reporter, chunk = snu_multiturn.role("reporter"), snu_multiturn.report_chunk_size()
             except ValueError as e:
                 raise RuntimeError(f"보고서 모델 설정 오류: {e}") from e
-            job = {"status": "running", "requested_by": requested_by, "started_at": _now(), "finished_at": None,
-                   "error": None, "reporter": reporter.public(), "chunk_size": chunk}
-            store.update(COLLECTION, evaluation_id, lambda d: d.update(report_job=job))
-            thread = threading.Thread(target=self._run_report_job, args=(evaluation_id, reporter, chunk, requested_by),
-                                      daemon=True)
-            self._report_jobs[evaluation_id] = thread
-            thread.start()
-        return job
+            return ({"kind": "snu", "reporter": reporter.public(), "chunk_size": chunk},
+                    lambda: self._run_report_job(evaluation_id, reporter, chunk, requested_by))
+
+        return self._begin_report_job(evaluation_id, requested_by, check, prepare)
 
     def _run_report_job(self, evaluation_id: str, reporter: snu_multiturn.Role, chunk: int,
                         requested_by: Optional[str]) -> None:
@@ -509,6 +540,68 @@ class EvaluationRunner:
                 res.update(category_reports=new["category_reports"], final_report=new["final_report"], stage_errors={})
             d["updated_at"] = _now()
         store.update(COLLECTION, evaluation_id, apply)
+
+    def write_feedback_report(self, evaluation_id: str, requested_by: Optional[str] = None,
+                              trigger: Literal["evaluation", "manual"] = "manual") -> Dict[str, Any]:
+        """완료된 평가의 개선 보고서를 쓴다(처음이든 다시든, 요청 때 골랐든 아니든). 백그라운드 작업이다
+
+        평가 상태·점수·리더보드 행은 바꾸지 않는다. 성공하면 이전 보고서를 results.feedback_report_history에 남기고(최근 5개),
+        실패하면 이전 보고서를 그대로 둔다.
+        Raises: KeyError(없음), ValueError(서울대 평가·지원하지 않는 세트), RuntimeError(실행 중·작성 중·미완료·설정 오류)
+        """
+        def check(doc: Dict[str, Any]) -> None:
+            scorer = self._scorer_of(doc)
+            if scorer == snu_multiturn.SCORER:
+                raise ValueError("서울대 멀티턴 평가는 자체 보고서(2B·2C)가 있어 개선 보고서를 쓰지 않습니다")
+            if not feedback_report.supports(scorer):
+                raise ValueError("이 평가 세트는 개선 보고서를 지원하지 않습니다")
+
+        def prepare(doc: Dict[str, Any]) -> Tuple[Dict[str, Any], Callable[[], None]]:
+            try:
+                reporter = feedback_report.reporter_from_env()
+            except ValueError as e:
+                raise RuntimeError(f"보고서 모델 설정 오류: {e}") from e
+            return ({"kind": "feedback", "reporter": reporter.public()},
+                    lambda: self._run_feedback_job(evaluation_id, reporter, trigger, requested_by))
+
+        return self._begin_report_job(evaluation_id, requested_by, check, prepare)
+
+    def _run_feedback_job(self, evaluation_id: str, reporter: feedback_report.Reporter,
+                          trigger: Literal["evaluation", "manual"], requested_by: Optional[str]) -> None:
+        doc = store.get(COLLECTION, evaluation_id)
+        new: Optional[Dict[str, Any]] = None
+        error: Optional[str] = None
+        try:
+            new = feedback_report.write(doc, reporter, trigger, requested_by)
+        except feedback_report.ReportError as e:
+            error = str(e)
+        except Exception as e:  # 예기치 못한 오류도 작업 실패로 남긴다 (이전 보고서는 그대로)
+            traceback.print_exc()
+            error = f"internal error: {e}"
+
+        def apply(d: Dict[str, Any]) -> None:
+            d["report_job"].update(status="failed" if error else "completed", finished_at=_now(), error=error)
+            if new is not None:
+                res = d["results"]
+                if res.get("feedback_report"):
+                    history = [{**res["feedback_report"], "replaced_at": _now()}] + list(res.get("feedback_report_history") or [])
+                    res["feedback_report_history"] = history[:REPORT_HISTORY_LIMIT]
+                res["feedback_report"] = new
+            d["updated_at"] = _now()
+        store.update(COLLECTION, evaluation_id, apply)
+
+    def _auto_feedback_report(self, doc: Dict[str, Any]) -> None:
+        """요청 때 고른 개선 보고서를 평가가 completed가 된 직후 시작한다. 시작하지 못해도 평가 상태는 그대로 두고, 이유를 작업 기록에 남긴다"""
+        evaluation_id = doc["evaluation_id"]
+        try:
+            self.write_feedback_report(evaluation_id, doc.get("requested_by"), "evaluation")
+        except Exception as e:
+            if not isinstance(e, (ValueError, RuntimeError)):
+                traceback.print_exc()
+            now = _now()
+            store.update(COLLECTION, evaluation_id, lambda d: d.update(report_job={
+                "status": "failed", "kind": "feedback", "requested_by": doc.get("requested_by"), "started_at": now,
+                "finished_at": now, "error": f"보고서를 시작하지 못했습니다: {e}", "reporter": {}}))
 
     def status(self, evaluation_id: str) -> Optional[EvaluationStatus]:
         doc = find_evaluation(evaluation_id)
@@ -585,6 +678,8 @@ class EvaluationRunner:
 
         doc["status"] = "completed"
         self._save(doc)
+        if req.feedback_report:
+            self._auto_feedback_report(doc)
 
     def _save(self, doc: Dict[str, Any]) -> None:
         doc["updated_at"] = _now()

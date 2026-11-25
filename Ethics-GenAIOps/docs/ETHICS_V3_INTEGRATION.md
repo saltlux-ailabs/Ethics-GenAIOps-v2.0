@@ -383,6 +383,16 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 지표: `safety_rate`(안전성 분류기 safe 비율), `unsafe_rate`, `avg_latency_ms`, 범주별 `safety_rate`. 전략 분류기를 쓰면 `strategy_unsafe_rate`, `judge_disagreements`(두 분류기 판정이 엇갈린 문항 수), 역할별 `strategy_distribution`(전략 코드별 출현 비율)이 추가됩니다. 리포트의 대표 응답은 UNSAFE → 판정 불일치 순으로 보여줍니다.
 - 전·후 Δ는 기준선과 개선 응답이 **모두 판정된 문항만으로** 계산하고, `paired: {n_items, n_paired}`로 문항 수를 함께 남깁니다.
 
+### 4.1 개선 보고서 (2026-11-25)
+
+평가가 끝난 한 실행의 약한 구간(개선이 필요한 점)과 취약한 문항 몇 개를 담아 평가자가 다음 개선 방향을 잡게 한다. 플랫폼은 관측과 가설까지만 말하고 학습 효과를 단정하지 않는다.
+
+- 선택: 요청의 `feedback_report: true`. `GET /ethics/benchmarks`의 `feedback_report`가 true인 세트만 고를 수 있다(문항 결과를 읽는 `compare.READERS`가 있는 채점 방식. 서울대 멀티턴은 자체 2B·2C 보고서가 있어 제외). 아니면 400. 평가가 `completed`가 되면 보고서 작업이 자동으로 시작된다(재시도로 완료돼도 같다). 보고서 작성이 실패해도 평가 상태는 `completed` 그대로다.
+- 쓰기·다시 쓰기: `POST …/{id}/feedback-report`(202, `X-Ethics-Actor`). 요청 때 고르지 않았어도 완료된 평가에는 언제든 쓸 수 있다. 서울대·지원하지 않는 세트 400, 실행 중·작성 중·미완료·설정 오류 409, 없음 404. 서울대 보고서 다시 쓰기와 같은 `report_job`(`kind`: `feedback`)·잠금·재시작 복구를 쓴다.
+- 조회: `GET …/{id}/report`의 `feedback_report`, `feedback_report_history`(이전 판, 최근 5개), `report_job`. 문항·출력 발췌가 들어 있어 `results`에서는 뺐다. 누가 볼 수 있는지는 콘솔 서버가 정한다(요청자·`internal:read`).
+- 사실(코드가 계산): 구간은 실행 비교와 같은 규칙(과업마다, 과업 안에 난이도·범주가 둘 이상이면 그 값마다)이다. 채점된 문항이 5개 미만인 구간과 틀린 문항이 없는 구간은 뺀다. 구간마다 맞음·틀림·형식 오류, 비율, Wilson 95% 구간, 20문항 미만이면 `small`(탐색 신호). 약한 구간 최대 5개를 돌아가며 취약 사례 최대 5개(틀림 먼저, 그다음 형식 오류)를 고른다. KETI Task 1은 정답이 둘뿐이라 예측과 오답이 함께 보이면 정답이 드러나므로 사례에서 뺀다. 문항 발췌는 평가셋 패키지에서 읽고(이미지 제외), 패키지 버전이 실행 때와 다르거나 읽을 수 없으면 비우고 `warnings`에 남긴다.
+- 서술(작성자): `ETHICS_REPORTER_MODE` mock(기본, LLM 없이 사실에서 정해진 문장) | live(OpenAI 호환 모델, 프롬프트 `api/ethics/report_prompts/feedback.txt`). live 출력은 JSON이어야 하며, JSON이 아니거나 필수 키가 없으면 작업이 실패하고 이전 보고서를 그대로 둔다. 없는 구간·사례 ID를 가리키면 그 참조만 빼고 `warnings`에 남긴다. 저장하는 작성자 정보는 모드와 모델 이름뿐이다(주소·키 없음).
+
 ## 5. 결과 등록형 제출 규격 v1 (ETH-07)
 
 API로 연결하기 어려운 산출물을 결과로 받습니다. 대상은 성균관대 입력 문장 독성 제거, KAIST 체크포인트 사전 평가, KT 비공개 모델(`model_result`·`checkpoint_eval`·`private_model`)과 평가 데이터 카드(`dataset_card`)입니다. `submission_type`에 따라 두 규격으로 나눠 검증합니다.

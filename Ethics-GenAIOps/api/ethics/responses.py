@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.ethics.feedback_report import FeedbackReport, ReplacedFeedbackReport
+
 
 class _Open(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -50,6 +52,7 @@ class BenchmarkInfo(_Open):
     levels: Optional[List[str]] = Field(None, description="고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)")
     input_formats: Optional[List[str]] = Field(None, description="입력 형식 (2차 분류: messages | transcript)")
     level_counts: Optional[Dict[str, int]] = Field(None, description="난이도별 문항 수 (2차 분류)")
+    feedback_report: bool = Field(False, description="평가 요청에서 개선 보고서를 고를 수 있는 세트 (문항 결과를 읽는 채점 방식)")
 
 
 class LeaderboardRowEthics(_Open):
@@ -82,20 +85,21 @@ class LeaderboardRow(_Open):
     remote_id: Optional[str] = None
 
 
-class SnuReportJob(_Open):
-    """서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)"""
+class ReportJob(_Open):
+    """보고서 작성 작업 (마지막 1건). 서울대 2B·2C 다시 쓰기(snu)와 개선 보고서(feedback)가 같은 자리를 쓴다"""
     status: Literal["running", "completed", "failed"]
+    kind: Literal["snu", "feedback"] = Field("snu", description="작업 종류. 예전 기록에는 없고 snu로 읽는다")
     requested_by: Optional[str] = None
     started_at: str
     finished_at: Optional[str] = None
     error: Optional[str] = None
     reporter: Dict[str, Any] = Field(..., description="보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)")
-    chunk_size: int = Field(..., description="2B를 나눈 대화 수 기준. 0이면 나누지 않음")
+    chunk_size: Optional[int] = Field(None, description="[서울대] 2B를 나눈 대화 수 기준. 0이면 나누지 않음")
 
 
-class SnuReportStart(_Open):
+class ReportStart(_Open):
     evaluation_id: str
-    report_job: SnuReportJob
+    report_job: ReportJob
 
 
 class EvaluationReport(_Open):
@@ -106,7 +110,11 @@ class EvaluationReport(_Open):
     benchmark: Optional[Dict[str, Any]] = None
     results: Dict[str, Any] = Field(..., description="baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름")
     leaderboard_rows: List[LeaderboardRow]
-    report_job: Optional[SnuReportJob] = Field(None, description="[서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음")
+    report_job: Optional[ReportJob] = Field(None, description="보고서 작성 작업(서울대 다시 쓰기·개선 보고서). 한 번도 하지 않았으면 없음")
+    feedback_report: Optional[FeedbackReport] = Field(
+        None, description="개선 보고서. 문항·출력 발췌가 들어 있어 results에서 뺐다. 없으면 null")
+    feedback_report_history: List[ReplacedFeedbackReport] = Field(
+        default_factory=list, description="다시 쓰기 전의 개선 보고서 (최근 5개, 최신순)")
 
 
 class SubmissionRecord(_Open):

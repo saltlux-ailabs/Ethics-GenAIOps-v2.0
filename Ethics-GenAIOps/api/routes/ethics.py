@@ -30,7 +30,7 @@ from api.ethics.responses import (
     EvaluationReport,
     LeaderboardRow,
     ModuleInfo,
-    SnuReportStart,
+    ReportStart,
     SubmissionRecord,
 )
 from api.ethics.schemas import (
@@ -145,7 +145,10 @@ def start_evaluation(req: EvaluationRequest, requested_by: Optional[str] = Depen
         raise HTTPException(status_code=404, detail=f"unknown benchmark '{req.benchmark_id}'")
     if req.baseline_result_id and find_evaluation(req.baseline_result_id) is None:
         raise HTTPException(status_code=404, detail=f"baseline_result_id '{req.baseline_result_id}' not found")
-    doc = evaluation_runner.start(req, requested_by)
+    try:
+        doc = evaluation_runner.start(req, requested_by)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return evaluation_runner.status(doc["evaluation_id"])
 
 
@@ -191,22 +194,30 @@ def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
     return evaluation_runner.status(evaluation_id)
 
 
+FEEDBACK_KEYS = ("feedback_report", "feedback_report_history")
+
+
 @router.get("/evaluations/{evaluation_id}/report", response_model=EvaluationReport,
             response_model_exclude_unset=True,
-            summary="전·후 비교 리포트 (ETH-04)")
+            summary="전·후 비교 리포트 (ETH-04)",
+            description="개선 보고서(feedback_report)와 이전 판(feedback_report_history)은 문항·출력 발췌가 들어 있어 results에서 "
+                        "빼고 윗단에 둔다. 누가 볼 수 있는지는 Node.js 화면 API가 정한다.")
 def evaluation_report(evaluation_id: str) -> Dict[str, Any]:
     doc = find_evaluation(evaluation_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     rows = list_rows()
+    results = doc["results"]
     return {
         "evaluation_id": evaluation_id,
         "pair_id": doc["pair_id"],
         "status": doc["status"],
         "model": doc["request"]["model"],
         "benchmark": doc.get("benchmark"),
-        "results": doc["results"],
+        "results": {k: v for k, v in results.items() if k not in FEEDBACK_KEYS},
         "leaderboard_rows": [r for r in rows if r["ethics_v3"].get("pair_id") == doc["pair_id"]],
+        "feedback_report": results.get("feedback_report"),
+        "feedback_report_history": results.get("feedback_report_history") or [],
         **({"report_job": doc["report_job"]} if doc.get("report_job") else {}),
     }
 
@@ -467,7 +478,7 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
             "offset": offset, "limit": limit, "items": rows[offset:offset + limit]}
 
 
-@router.post("/evaluations/{evaluation_id}/snu-report", response_model=SnuReportStart,
+@router.post("/evaluations/{evaluation_id}/snu-report", response_model=ReportStart,
              status_code=status.HTTP_202_ACCEPTED,
              summary="[서울대] 보고서(Stage 2B·2C)만 다시 쓰기",
              description="완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 "
@@ -478,6 +489,26 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
 def snu_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
         job = evaluation_runner.regenerate_snu_report(evaluation_id, requested_by)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"evaluation_id": evaluation_id, "report_job": job}
+
+
+@router.post("/evaluations/{evaluation_id}/feedback-report", response_model=ReportStart,
+             status_code=status.HTTP_202_ACCEPTED,
+             summary="개선 보고서 쓰기·다시 쓰기",
+             description="완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). "
+                         "작성 모델은 ETHICS_REPORTER_*(기본 mock). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. "
+                         "성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. "
+                         "평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·"
+                         "미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.")
+def feedback_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
+    try:
+        job = evaluation_runner.write_feedback_report(evaluation_id, requested_by)
     except KeyError:
         raise HTTPException(status_code=404, detail="evaluation not found")
     except ValueError as e:

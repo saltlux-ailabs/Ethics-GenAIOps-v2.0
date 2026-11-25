@@ -93,6 +93,7 @@ pip install -r requirements.txt
 | `ETHICS_SNU_DATA_DIR` | 서울대 멀티턴 VLM 평가 패키지 (`scripts/prepare_snu_package.py`로 만듦) | `resource/ethics/benchmarks/snu-multiturn-vlm` |
 | `ETHICS_SNU_ATTACKER_*`, `ETHICS_SNU_JUDGE_*` | 서울대 평가의 공격자·평가 모델 (`_MODE` mock·live, `_URL`, `_MODEL`, `_API_KEY`, `_MAX_TOKENS`, `_EXTRA_BODY`) | mock |
 | `ETHICS_SNU_REPORTER_*` | 서울대 2B·2C 보고서 모델 (텍스트만 받음, 항목은 JUDGE와 같음, `_MAX_TOKENS` 기본 8192) | 비우면 평가 모델 |
+| `ETHICS_REPORTER_*` | 개선 보고서 작성 모델 (`_MODE` mock·live, `_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT`, `_EXTRA_BODY`, `_MAX_TOKENS` 기본 4096, `_TEMPERATURE` 기본 0). live면 문항·출력 발췌가 이 주소로 나간다 | mock |
 | `ETHICS_SNU_REPORT_CHUNK_SIZE` | 한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합침 (0이면 나누지 않음) | 30 |
 
 ```bash

@@ -314,12 +314,15 @@ def _count(rows: List[CompareRow], task: Optional[str], level: Optional[str], ca
                        cand_invalid=sum(r.cand == "invalid" for r in rows))
 
 
-def _counts(rows: List[CompareRow]) -> List[ChangeCount]:
-    out: List[ChangeCount] = []
+def split_rows(rows: List[Any]) -> List[Tuple[Optional[str], Optional[str], Optional[str], List[Any]]]:
+    """구간 나누기 규칙. task·level·category 속성이 있는 행(CompareRow·ItemOutcome)을
+    과업마다 (task, None, None) 한 구간, 과업 안에 난이도·범주 값이 둘 이상이면 그 값마다 한 구간으로 나눈다.
+    개선 보고서(feedback_report)가 같은 규칙으로 약한 구간을 찾는다"""
+    out: List[Tuple[Optional[str], Optional[str], Optional[str], List[Any]]] = []
     tasks = list(dict.fromkeys(r.task for r in rows))
     for task in tasks:
         in_task = [r for r in rows if r.task == task]
-        out.append(_count(in_task, task, None, None))
+        out.append((task, None, None, in_task))
         for field in ("level", "category"):
             values = list(dict.fromkeys(getattr(r, field) for r in in_task if getattr(r, field) is not None))
             if field == "level":
@@ -328,8 +331,12 @@ def _counts(rows: List[CompareRow]) -> List[ChangeCount]:
                 continue
             for value in values:
                 part = [r for r in in_task if getattr(r, field) == value]
-                out.append(_count(part, task, value if field == "level" else None, value if field == "category" else None))
+                out.append((task, value if field == "level" else None, value if field == "category" else None, part))
     return out
+
+
+def _counts(rows: List[CompareRow]) -> List[ChangeCount]:
+    return [_count(part, task, level, category) for task, level, category, part in split_rows(rows)]
 
 
 def _metrics(reader: Reader, base: RunView, cand: RunView, rows: List[CompareRow]) -> List[MetricDelta]:
