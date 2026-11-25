@@ -418,10 +418,12 @@ describe("RunComparisonPage", () => {
       expect(box.checked).toBe(true);
       expect(dialog.queryByRole("combobox")).toBeNull();
       expect(dialog.getByText("comparison.json")).toBeTruthy();
+      expect(dialog.getByLabelText("내보내는 실행").textContent).toBe("비교 ev-b");
+      expect((dialog.getByRole("checkbox", { name: /문항별 결과/ }) as HTMLInputElement).checked).toBe(true);
       expect((dialog.getByRole("radio", { name: /기관 전달/ }) as HTMLInputElement).disabled).toBe(true);
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
       await waitFor(() => expect(saved).toEqual(["evidence-ev-b-internal.zip"]), { timeout: 3000 });
-      expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal&compare_base=ev-a");
+      expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal&compare_base=ev-a&items=true");
     });
 
     test("the pair can be left out of the zip", async () => {
@@ -431,7 +433,7 @@ describe("RunComparisonPage", () => {
       fireEvent.click(dialog.getByRole("checkbox", { name: "비교 결과 · ev-a 대비" }));
       expect(dialog.queryByText("comparison.json")).toBeNull();
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
-      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal"), { timeout: 3000 });
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-b/evidence?scope=internal&items=true"), { timeout: 3000 });
     });
 
     test("in run mode the comparison is the run's 개선 전·후", async () => {
@@ -442,7 +444,7 @@ describe("RunComparisonPage", () => {
       const dialog = within(screen.getByRole("dialog", { name: "증빙 내보내기" }));
       expect((dialog.getByRole("checkbox", { name: "비교 결과 · 개선 전·후" }) as HTMLInputElement).checked).toBe(true);
       fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
-      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-a/evidence?scope=internal&compare_within=true"), { timeout: 3000 });
+      await waitFor(() => expect(calls).toContain("/api/evaluations/ev-a/evidence?scope=internal&compare_within=true&items=true"), { timeout: 3000 });
     });
 
     test("no button when the server allows no scope for this pair", async () => {

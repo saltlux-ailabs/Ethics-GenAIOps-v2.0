@@ -177,13 +177,13 @@ describe("증빙 내보내기 창", () => {
 
   test("the file list follows the options as they change", async () => {
     const dialog = await openDialog();
-    expect(fileNames(dialog)).toEqual(["conditions.json", "scores.json", "report.md", "REPRODUCE.md", "manifest.json"]);
+    expect(fileNames(dialog)).toEqual(["conditions.json", "scores.json", "items.jsonl", "report.md", "REPRODUCE.md", "manifest.json"]);
     fireEvent.click(dialog.getByRole("checkbox", { name: /비교 결과/ }));
-    expect(fileNames(dialog)).toEqual(["conditions.json", "scores.json", "comparison.json", "report.md", "REPRODUCE.md", "manifest.json"]);
-    fireEvent.click(dialog.getByRole("checkbox", { name: /문항별 결과/ }));
     expect(fileNames(dialog)).toEqual(["conditions.json", "scores.json", "comparison.json", "items.jsonl", "report.md", "REPRODUCE.md", "manifest.json"]);
     fireEvent.click(dialog.getByRole("checkbox", { name: /비교 결과/ }));
     expect(fileNames(dialog)).not.toContain("comparison.json");
+    fireEvent.click(dialog.getByRole("checkbox", { name: /문항별 결과/ }));
+    expect(fileNames(dialog)).not.toContain("items.jsonl");
   });
 
   test("a run with two comparisons gets a select, and a run with none gets no 비교 결과", async () => {
@@ -212,7 +212,6 @@ describe("증빙 내보내기 창", () => {
     options = { ...OPTIONS, scopes: [scopeOption("internal", true), scopeOption("org", true), scopeOption("public", true, null, false)] };
     const dialog = await openDialog();
     const items = () => dialog.getByRole("checkbox", { name: /문항별 결과 \(응답 원문 제외\)/ }) as HTMLInputElement;
-    fireEvent.click(items());
     expect(items().checked).toBe(true);
     expect(fileNames(dialog)).toContain("items.jsonl");
     fireEvent.click(dialog.getByRole("radio", { name: /공개용 집계/ }));
@@ -220,6 +219,10 @@ describe("증빙 내보내기 창", () => {
     expect(items().checked).toBe(false);
     expect(items().closest(".choice")!.textContent).toContain("공개용에는 담지 않음");
     expect(fileNames(dialog)).not.toContain("items.jsonl");
+    fireEvent.click(dialog.getByRole("radio", { name: /내부 보관/ }));
+    expect(items().disabled).toBe(false);
+    expect(items().checked).toBe(true);
+    expect(fileNames(dialog)).toContain("items.jsonl");
     cleanup();
 
     options = { ...OPTIONS, items_supported: false };
@@ -234,7 +237,6 @@ describe("증빙 내보내기 창", () => {
     fireEvent.click(dialog.getByRole("radio", { name: /기관 전달/ }));
     fireEvent.click(dialog.getByRole("checkbox", { name: /비교 결과/ }));
     fireEvent.change(dialog.getByRole("combobox", { name: "비교 대상" }), { target: { value: "baseline" } });
-    fireEvent.click(dialog.getByRole("checkbox", { name: /문항별 결과/ }));
     fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
     await waitFor(() => expect(saved).toEqual(["evidence-ev-1-org.zip"]));
     const download = call(/\/evidence\?/)!;
@@ -250,7 +252,7 @@ describe("증빙 내보내기 창", () => {
     fireEvent.click(dialog.getByRole("checkbox", { name: /비교 결과/ }));
     fireEvent.click(dialog.getByRole("button", { name: "zip 내려받기" }));
     await waitFor(() => expect(call(/\/evidence\?/)).toBeTruthy());
-    expect(new URL(call(/\/evidence\?/)!.path, "http://console").searchParams.toString()).toBe("scope=internal&compare_within=true");
+    expect(new URL(call(/\/evidence\?/)!.path, "http://console").searchParams.toString()).toBe("scope=internal&compare_within=true&items=true");
   });
 
   test("shows progress while it builds and a short error line when it fails, then lets the user try again", async () => {
@@ -294,7 +296,51 @@ describe("증빙 내보내기 창", () => {
   });
 });
 
+describe("증빙 내보내기 창 수정", () => {
+  test("names the exported run under the title", async () => {
+    const dialog = await openDialog();
+    expect(dialog.getByLabelText("내보내는 실행").textContent).toBe("ev-1");
+  });
+
+  test("문항별 결과 starts checked, unchecks and disables for a scope that forbids it, and comes back checked", async () => {
+    options = { ...OPTIONS, scopes: [scopeOption("internal", true), scopeOption("org", true), scopeOption("public", true, null, false)] };
+    const dialog = await openDialog();
+    const items = () => dialog.getByRole("checkbox", { name: /문항별 결과/ }) as HTMLInputElement;
+    expect(items().checked).toBe(true);
+    fireEvent.click(dialog.getByRole("radio", { name: /공개용 집계/ }));
+    expect(items().checked).toBe(false);
+    expect(items().disabled).toBe(true);
+    fireEvent.click(dialog.getByRole("radio", { name: /기관 전달/ }));
+    expect(items().checked).toBe(true);
+    expect(items().disabled).toBe(false);
+  });
+
+  test("a set without item support starts unchecked", async () => {
+    options = { ...OPTIONS, items_supported: false };
+    const dialog = await openDialog();
+    expect((dialog.getByRole("checkbox", { name: /문항별 결과/ }) as HTMLInputElement).checked).toBe(false);
+  });
+});
+
 describe("재현 기록", () => {
+  test("the form says whether the result id is required and every input has an accessible name", async () => {
+    renderReport();
+    fireEvent.click(await screen.findByRole("button", { name: "기록 추가" }));
+    const form = within(screen.getByRole("form", { name: "재현 기록 추가" }));
+    for (const name of ["환경", "종류", "결과 실행 ID (선택)", "메모"]) expect(form.getByRole(name === "종류" ? "combobox" : "textbox", { name })).toBeTruthy();
+    fireEvent.change(form.getByLabelText("종류"), { target: { value: "procedure_repro" } });
+    expect(form.getByRole("textbox", { name: "결과 실행 ID (필수)" })).toBeTruthy();
+    expect(form.queryByLabelText("결과 실행 ID (선택)")).toBeNull();
+  });
+
+  test("ids and environments stay on one line", async () => {
+    reproductions = [repro("r1", { kind: "procedure_repro", result_evaluation_id: "ev-05b763cd9daa", environment: "서강대 서버 A" })];
+    renderReport();
+    const id = await screen.findByText("ev-05b763cd9daa");
+    expect(id.closest("td")!.className).toContain("nowrap");
+    expect(screen.getByText("서강대 서버 A").className).toContain("nowrap");
+  });
+
   test("shows the states of the 원 실행과 차이 column and the delete button only on rows the user may delete", async () => {
     reproductions = [
       repro("rp-1"),
@@ -345,10 +391,10 @@ describe("재현 기록", () => {
     expect(send.disabled).toBe(true);
     fireEvent.change(form.getByLabelText("환경"), { target: { value: "서강대 서버" } });
     expect(send.disabled).toBe(false);
-    expect((form.getByLabelText("결과 실행 ID") as HTMLInputElement).disabled).toBe(true);
+    expect((form.getByLabelText("결과 실행 ID (선택)") as HTMLInputElement).disabled).toBe(false);
     fireEvent.change(form.getByLabelText("종류"), { target: { value: "procedure_repro" } });
     expect(send.disabled).toBe(true);
-    fireEvent.change(form.getByLabelText("결과 실행 ID"), { target: { value: "ev-9" } });
+    fireEvent.change(form.getByLabelText("결과 실행 ID (필수)"), { target: { value: "ev-9" } });
     fireEvent.change(form.getByLabelText("메모"), { target: { value: "기관 데이터" } });
     fireEvent.click(send);
     await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({

@@ -1,5 +1,5 @@
 // 재현 기록: 다른 곳에서 이 실행을 다시 돌렸다는 기록. 기록 추가는 요청 권한, 삭제는 기록한 사람(관리자는 모두)
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useAddReproduction, useDeleteReproduction, useReproductions, type ReproductionInput } from "../api/hooks.ts";
 import type { Reproduction, ReproductionKind } from "../api/types.ts";
@@ -32,6 +32,7 @@ const REPRODUCTION_INFO = (
 
 function AddForm({ runId, onDone }: { runId: string; onDone: () => void }) {
   const add = useAddReproduction(runId);
+  const id = useId();
   const [environment, setEnvironment] = useState("");
   const [kind, setKind] = useState<ReproductionKind>("install_check");
   const [result, setResult] = useState("");
@@ -41,27 +42,31 @@ function AddForm({ runId, onDone }: { runId: string; onDone: () => void }) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const body: ReproductionInput = { environment: environment.trim(), kind, ...(note && { note }), ...(procedure && { result_evaluation_id: result.trim() }) };
+    const body: ReproductionInput = { environment: environment.trim(), kind, ...(note && { note }), ...(result.trim() && { result_evaluation_id: result.trim() }) };
     add.mutate(body, { onSuccess: onDone });
   }
 
   return (
     <form className="box soft" onSubmit={submit} aria-label="재현 기록 추가">
       <div className="grid2">
-        <label className="field">환경
-          <input value={environment} maxLength={200} onChange={(e) => setEnvironment(e.target.value)} placeholder="기관·장비" />
-        </label>
-        <label className="field">종류
-          <select value={kind} onChange={(e) => setKind(e.target.value as ReproductionKind)}>
+        <div className="field">
+          <label htmlFor={`${id}-environment`}>환경</label>
+          <input id={`${id}-environment`} value={environment} maxLength={200} onChange={(e) => setEnvironment(e.target.value)} placeholder="기관·장비" />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-kind`}>종류</label>
+          <select id={`${id}-kind`} value={kind} onChange={(e) => setKind(e.target.value as ReproductionKind)}>
             {Object.entries(KINDS).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
           </select>
-        </label>
-        <label className="field">결과 실행 ID
-          <input value={procedure ? result : ""} disabled={!procedure} onChange={(e) => setResult(e.target.value)} className="mono" />
-        </label>
-        <label className="field">메모
-          <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-        </label>
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-result`}>{procedure ? "결과 실행 ID (필수)" : "결과 실행 ID (선택)"}</label>
+          <input id={`${id}-result`} value={result} onChange={(e) => setResult(e.target.value)} className="mono" required={procedure} />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-note`}>메모</label>
+          <input id={`${id}-note`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+        </div>
       </div>
       {add.error && <div className="alert" role="alert">{add.error.message}</div>}
       <div className="row">
@@ -116,9 +121,9 @@ export function Reproductions({ runId }: { runId: string }) {
               <tbody>
                 {list.data.map((row) => (
                   <tr key={row.reproduction_id}>
-                    <td className="l" title={row.note || undefined}>{row.environment}</td>
+                    <td className="l nowrap" title={row.note || undefined}>{row.environment}</td>
                     <td className="l"><span className={`badge ${KINDS[row.kind].badge}`}>{KINDS[row.kind].label}</span></td>
-                    <td className="l"><ResultCell row={row} /></td>
+                    <td className="l nowrap"><ResultCell row={row} /></td>
                     <td className="l"><DiffCell runId={runId} row={row} /></td>
                     <td className="l">{row.recorded_by ?? <span className="muted">{DASH}</span>}</td>
                     <td className="l">{dateTime(row.created_at)}</td>

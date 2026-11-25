@@ -67,7 +67,7 @@ function EvidenceDialog({ runId, options, fixed, onClose }: { runId: string; opt
   const [scope, setScope] = useState<EvidenceScope>(() => firstAllowed(options) ?? "internal");
   const [withComparison, setWithComparison] = useState(fixed !== null);
   const [kind, setKind] = useState<ComparisonKind | null>(null);
-  const [wantItems, setWantItems] = useState(false);
+  const [wantItems, setWantItems] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -100,6 +100,7 @@ function EvidenceDialog({ runId, options, fixed, onClose }: { runId: string; opt
       <div className="modal-body">
         <div className="modal-head">
           <div className="row"><h2 className="h2" id={titleId}>증빙 내보내기</h2><InfoButton title="증빙 내보내기">{EVIDENCE_INFO}</InfoButton></div>
+          <div className="small" aria-label="내보내는 실행">{fixed ? "비교 " : ""}<span className="mono">{runId}</span></div>
         </div>
         <fieldset className="ev-group">
           <legend className="h2">전달 범위</legend>
