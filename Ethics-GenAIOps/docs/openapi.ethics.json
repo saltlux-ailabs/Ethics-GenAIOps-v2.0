@@ -1251,6 +1251,19 @@
             "title": "Name",
             "type": "string"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. 두 실행을 비교할 때 같은 모델인지 판단하는 근거",
+            "title": "Revision"
+          },
           "timeout_s": {
             "default": 120.0,
             "description": "호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다",

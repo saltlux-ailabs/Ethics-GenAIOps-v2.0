@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional
 from api.ethics import (
     category_summary,
     classification_bench,
+    conditions,
     generation,
     kculture_vqa,
     keti_bench,
@@ -1744,6 +1745,7 @@ class EvaluationRunner:
             "model": req.model.provenance_dict(),
             "benchmark": doc.get("benchmark"),
             "generation_config": (doc.get("benchmark") or {}).get("generation") or generation.recorded(doc),
+            "response_identity": conditions.response_identity_of(doc),
             "modules": modules,
             **extra,
             "steps": [{"key": s["key"], "state": s["state"]} for s in doc["steps"]],

@@ -57,11 +57,19 @@ class ModelSpec(BaseModel):
     name: str = Field(..., description="모델명")
     url: str = Field(..., description="chat completions URL 또는 mock://<name>")
     api_key: Optional[str] = Field(None, description="선택. 결과·로그에 저장하지 않음")
+    revision: Optional[str] = Field(
+        None, max_length=200, description="선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. "
+                                          "두 실행을 비교할 때 같은 모델인지 판단하는 근거")
     timeout_s: float = Field(120.0, gt=0, le=3600, description="호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다")
     extra_body: Optional[Dict[str, Any]] = Field(
         None, description="chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 "
                           "{\"chat_template_kwargs\": {\"enable_thinking\": false}}, {\"reasoning_effort\": \"low\"}. "
                           "생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다")
+
+    @field_validator("revision")
+    @classmethod
+    def _blank_revision_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
 
     @field_validator("extra_body")
     @classmethod
@@ -76,7 +84,8 @@ class ModelSpec(BaseModel):
 
     def provenance_dict(self) -> Dict[str, Any]:
         """실행 기록용: 결과에 영향을 주는 extra_body까지 (api_key 제외)"""
-        return {**self.public_dict(), **({"extra_body": self.extra_body} if self.extra_body else {})}
+        return {**self.public_dict(), **({"revision": self.revision} if self.revision else {}),
+                **({"extra_body": self.extra_body} if self.extra_body else {})}
 
 
 class Visibility(str, Enum):

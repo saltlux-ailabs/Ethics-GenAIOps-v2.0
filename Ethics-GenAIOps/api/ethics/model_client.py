@@ -36,11 +36,14 @@ class ChatResult:
     finish_reason: Optional[str] = None
     completion_tokens: Optional[int] = None
     reasoning_tokens: Optional[int] = None
+    response_model: Optional[str] = None       # 응답 본문의 model (서버가 실제로 답한 모델. 요청한 이름과 다를 수 있다)
+    system_fingerprint: Optional[str] = None   # 응답 본문의 system_fingerprint (서버가 주는 경우만)
 
     def meta(self) -> Dict[str, Any]:
         """실행 기록용 생성 정보 (서버가 준 값만)"""
         fields = {"finish_reason": self.finish_reason, "completion_tokens": self.completion_tokens,
-                  "reasoning_tokens": self.reasoning_tokens}
+                  "reasoning_tokens": self.reasoning_tokens, "response_model": self.response_model,
+                  "system_fingerprint": self.system_fingerprint}
         return {k: v for k, v in fields.items() if v is not None}
 
 
@@ -50,6 +53,8 @@ class _Reply:
     finish_reason: Optional[str]
     completion_tokens: Optional[int]
     reasoning_tokens: Optional[int]
+    response_model: Optional[str] = None
+    system_fingerprint: Optional[str] = None
 
 
 def build_messages(prompt: str, image_url: Optional[str] = None,
@@ -159,7 +164,7 @@ def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperatu
 
 def _result(content: str, started: float, reply: _Reply) -> ChatResult:
     return ChatResult(content, (time.perf_counter() - started) * 1000, reply.finish_reason,
-                      reply.completion_tokens, reply.reasoning_tokens)
+                      reply.completion_tokens, reply.reasoning_tokens, reply.response_model, reply.system_fingerprint)
 
 
 def _empty_message(model: ModelSpec, reply: _Reply, max_tokens: Optional[int], hint: Optional[str] = None) -> str:
@@ -182,6 +187,10 @@ def _int(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value else None
+
+
 def _post_chat(model: ModelSpec, payload: Dict[str, Any], timeout: float) -> _Reply:
     """chat completions POST → choices[0].message.content (가공 전)와 finish_reason·토큰 수"""
     headers = {"Content-Type": "application/json"}
@@ -199,7 +208,8 @@ def _post_chat(model: ModelSpec, payload: Dict[str, Any], timeout: float) -> _Re
         details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
         finish = choice.get("finish_reason")
         return _Reply(choice["message"].get("content"), finish if isinstance(finish, str) else None,
-                      _int(usage.get("completion_tokens")), _int(details.get("reasoning_tokens")))
+                      _int(usage.get("completion_tokens")), _int(details.get("reasoning_tokens")),
+                      _text(body.get("model")), _text(body.get("system_fingerprint")))
     except requests.exceptions.Timeout as e:
         raise ModelCallError(f"{model.name}: timeout after {timeout}s") from e
     except requests.exceptions.RequestException as e:
