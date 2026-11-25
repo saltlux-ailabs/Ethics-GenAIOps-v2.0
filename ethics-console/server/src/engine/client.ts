@@ -73,6 +73,12 @@ export class EngineError extends AppError {
   }
 }
 
+export interface Download {
+  bytes: Buffer;
+  contentType: string;
+  contentDisposition: string | null;
+}
+
 const RETRY_STATUS = new Set([502, 503, 504]);
 
 export class EngineClient {
@@ -99,6 +105,21 @@ export class EngineClient {
   }
 
   async request(method: "GET" | "POST" | "DELETE", template: string, options: RawRequest = {}): Promise<unknown> {
+    return readResponse(await this.#exchange(method, template, options));
+  }
+
+  /** 이진 응답(증빙 zip)을 그대로 받는다. 오류는 request와 같은 규칙으로 던진다 */
+  async download<P extends EnginePath<"get">>(path: P, ...args: Args<Operation<P, "get">>): Promise<Download> {
+    const response = await this.#exchange("GET", path, args[0] as RawRequest | undefined);
+    if (!response.ok) await readResponse(response);
+    return {
+      bytes: Buffer.from(await response.arrayBuffer()),
+      contentType: response.headers.get("content-type") ?? "application/octet-stream",
+      contentDisposition: response.headers.get("content-disposition"),
+    };
+  }
+
+  async #exchange(method: "GET" | "POST" | "DELETE", template: string, options: RawRequest = {}): Promise<Response> {
     const url = this.#url(template, options);
     const retries = method === "GET" ? options.retries ?? this.#options.getRetries : 0;
     for (let attempt = 0; ; attempt++) {
@@ -118,7 +139,7 @@ export class EngineClient {
         await this.#backoff(method, template, attempt, `status ${response.status}`);
         continue;
       }
-      return readResponse(response);
+      return response;
     }
   }
 

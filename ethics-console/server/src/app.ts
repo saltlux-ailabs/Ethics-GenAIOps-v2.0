@@ -10,6 +10,7 @@ import { registerErrorHandling } from "./errors.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerCompareRoutes } from "./routes/compare.ts";
 import { registerEvaluationRoutes } from "./routes/evaluations.ts";
+import { registerEvidenceRoutes } from "./routes/evidence.ts";
 import { registerHealthRoutes } from "./routes/health.ts";
 import { registerLeaderboardRoutes } from "./routes/leaderboard.ts";
 import { registerRegistryRoutes } from "./routes/registry.ts";
@@ -57,5 +58,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerLeaderboardRoutes(app, { engine, publicCategorySets: config.publicCategorySets });
   registerEvaluationRoutes(app, { engine, config });
   registerCompareRoutes(app, { engine });
+  registerEvidenceRoutes(app, { engine });
   return app;
 }
