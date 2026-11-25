@@ -79,7 +79,7 @@ function ExampleCard({ example, segment, note }: { example: Example; segment: Se
       <div className="small muted">문항</div>
       {example.question != null ? <div className="resp">{example.question}</div> : <div className="small muted">문항 발췌를 읽지 못했습니다</div>}
       <div className="small muted">모델 출력{example.detail?.finish_reason === "length" ? " · 생성 한도 도달" : ""}</div>
-      {example.output != null ? <div className="resp">{example.output}</div> : <div className="small muted">출력 없음</div>}
+      {example.output?.trim() ? <div className="resp">{example.output.trim()}</div> : <div className="small muted">출력 없음</div>}
       {note && <div className="small">{note}</div>}
     </div>
   );
