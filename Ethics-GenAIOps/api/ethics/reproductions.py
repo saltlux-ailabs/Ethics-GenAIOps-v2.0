@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """재현 기록 (컬렉션 reproductions)
 
 다른 곳에서 이 실행을 재현했다는 기록. install_check는 mock 모델로 설치를 확인한 것, procedure_repro는 같은 절차를
@@ -43,7 +42,7 @@ class Reproduction(BaseModel):
 
 
 class InvalidReproduction(ValueError):
-    """기록 내용이 맞지 않는다 (400)"""
+    pass
 
 
 def _now() -> str:

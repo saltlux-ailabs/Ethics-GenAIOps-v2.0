@@ -1,4 +1,3 @@
-// 증빙 내보내기: 버튼과 선택 창. 버튼은 서버가 받을 수 있다고 한 범위가 하나라도 있을 때만 나온다
 import { useEffect, useId, useRef, useState } from "react";
 import { download } from "../api/client.ts";
 import { useEvidenceOptions } from "../api/hooks.ts";
@@ -43,7 +42,6 @@ function saveBlob(blob: Blob, filename: string): void {
 
 interface Props {
   runId: string;
-  /** 비교가 정해진 화면(Run Comparison). 이 비교를 담는 것이 처음 선택이다 */
   fixed?: FixedComparison | null;
 }
 

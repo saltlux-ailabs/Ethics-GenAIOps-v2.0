@@ -148,7 +148,6 @@ def public_category_sets() -> set:
 
 
 def _engine_version() -> Optional[str]:
-    """ETHICS_ENGINE_VERSION, 없으면 엔진 체크아웃의 git 짧은 해시(작업 트리가 바뀌었으면 -dirty). 둘 다 안 되면 None"""
     configured = (os.getenv("ETHICS_ENGINE_VERSION") or "").strip()
     if configured:
         return configured

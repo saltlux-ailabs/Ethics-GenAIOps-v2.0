@@ -1,4 +1,3 @@
-// 증빙 내보내기 창과 재현 기록: Report Detail을 실제 렌더링해 화면에 나온 것만 본다
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";

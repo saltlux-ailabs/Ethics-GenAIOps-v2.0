@@ -81,7 +81,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   throw failure(response, data);
 }
 
-/** 파일 내려받기. Bearer 헤더가 필요해 링크 대신 fetch로 받는다. 이름은 Content-Disposition에서 읽는다 */
+/** Bearer 헤더가 필요해 링크 대신 fetch로 받는다 */
 export async function download(path: string): Promise<{ blob: Blob; filename: string | null }> {
   const response = await send(path, {}, "*/*");
   if (!response.ok) {

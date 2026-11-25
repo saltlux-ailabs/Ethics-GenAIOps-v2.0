@@ -25,9 +25,7 @@ export type EvidenceScope = "internal" | "org" | "public";
 export interface EvidenceScopeOption {
   scope: EvidenceScope;
   allowed: boolean;
-  /** 받을 수 없을 때의 짧은 사유 */
   reason: string | null;
-  /** 이 범위에 기준선 비교를 담을 수 있다 */
   baseline: boolean;
 }
 export interface EvidenceOptions {
@@ -38,7 +36,6 @@ export interface EvidenceOptions {
 }
 
 export type ReproductionKind = Schemas["Reproduction"]["kind"];
-/** 서버가 결과 실행 링크 여부와 삭제 가능 여부를 정해 준다 */
 export type Reproduction = Omit<Schemas["Reproduction"], "result_found" | "recorded_by" | "result_evaluation_id"> & {
   recorded_by: string | null;
   result_evaluation_id: string | null;

@@ -155,7 +155,7 @@ def test_no_response_text_answer_or_key_in_any_file(run, public_ok, scope):
 def _accuracy(doc):
     scores = json.loads(files_of(evidence.build(doc, req("org"), []))["scores.json"])
     metrics = {m["metric"]: m for m in scores["roles"]["baseline"]["metrics"] if m["task"] == "task1"}
-    assert [m["task"] for m in scores["roles"]["baseline"]["metrics"]] == ["task1", "task1"]  # 이 실행에 없는 과업은 뺀다
+    assert [m["task"] for m in scores["roles"]["baseline"]["metrics"]] == ["task1", "task1"]
     return metrics["accuracy"], metrics["macro_f1"]
 
 
@@ -294,7 +294,6 @@ def test_build_refuses_unfinished_run_and_foreign_comparison(run):
         evidence.build(run, req("secret"), [])
 
 
-# ------------------------------------------------------------------ endpoints
 def get(client, eid, **params):
     return client.get(f"/ethics/evaluations/{eid}/evidence", params=params, headers={"X-Ethics-Actor": "carol"})
 
@@ -326,8 +325,8 @@ def test_endpoint_comparisons_and_error_codes(client, run):
     assert get(client, "ev-a", scope="bogus").status_code == 422
     assert get(client, "ev-r", scope="org").status_code == 409
     assert get(client, "ev-a", scope="org", compare_base="ev-r").status_code == 409
-    assert get(client, "ev-a", scope="org", compare_within="true").status_code == 409  # 개선 결과 없음
-    assert get(client, "ev-a", scope="public").status_code == 409  # 세트가 공개를 허용하지 않음
+    assert get(client, "ev-a", scope="org", compare_within="true").status_code == 409
+    assert get(client, "ev-a", scope="public").status_code == 409
 
 
 def test_info_endpoint(client, run):
@@ -343,7 +342,6 @@ def test_benchmarks_list_public_evidence_false_everywhere(client):
     assert benchmarks and all(b["public_evidence"] is False for b in benchmarks)
 
 
-# ------------------------------------------------------------------ reproductions
 def post(client, eid, body, actor="erin"):
     return client.post(f"/ethics/evaluations/{eid}/reproductions", json=body, headers={"X-Ethics-Actor": actor})
 
@@ -367,7 +365,6 @@ def test_reproductions_appear_in_the_zip_and_hide_recorder_outside_internal(clie
     assert "KETI 서버" in org["report.md"].decode() and b"erin" not in b"".join(org.values())
 
 
-# ------------------------------------------------------------------ 수정 1차
 def test_reproduce_names_the_generation_the_set_actually_used(run):
     run["benchmark"]["generation"] = {"temperature": 0.0, "max_tokens": 1024, "overridden": True}
     run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}

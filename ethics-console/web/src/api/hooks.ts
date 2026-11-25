@@ -162,7 +162,6 @@ export const useCompareItem = (target: CompareTarget, key: string | null) =>
     staleTime: LEADERBOARD_STALE_MS,
   });
 
-/** 증빙 내보내기 선택지. compareBase를 주면 그 실행과의 비교를 담을 수 있는 범위만 열린다 */
 export const useEvidenceOptions = (id: string, compareBase?: string) =>
   useQuery({
     queryKey: ["evidence-options", id, compareBase ?? null],

@@ -1,9 +1,3 @@
-// 증빙 zip 내려받기와 재현 기록
-//
-// 무엇을 담는지는 엔진(SCOPES)이 정하고, 여기서는 누가 어느 범위를 받을 수 있는지만 정한다.
-// 그 규칙은 SCOPE_RULES 한 곳에 있고 선택지 조회(options)와 내려받기가 같은 표를 쓴다. 내려받기는 화면을 믿지 않고 다시 확인한다.
-// - 재현 기록: 기록한 사람은 요청자 본인·internal:read 권한자·기록한 본인에게만 보인다. 결과 실행 링크는 볼 수 있는 실행일 때만
-// - 재현 기록 추가는 evaluation:request, 삭제는 기록한 사람 또는 관리자
 import type { FastifyInstance } from "fastify";
 import { currentUser, requirePermission } from "../auth/plugin.ts";
 import { can, type AuthUser } from "../auth/roles.ts";
@@ -20,9 +14,7 @@ export const SCOPES = ["internal", "org", "public"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 interface ScopeRule {
-  /** 이 실행의 증빙을 받을 수 없으면 짧은 사유, 받을 수 있으면 null */
   run(user: AuthUser, run: Status, info: Info): string | null;
-  /** 비교 대상 실행을 이 범위에 담을 수 없으면 짧은 사유 */
   base(user: AuthUser, base: Status): string | null;
 }
 
@@ -45,7 +37,6 @@ export interface ScopeOption {
   scope: Scope;
   allowed: boolean;
   reason: string | null;
-  /** 이 범위에 실행의 기준선 비교를 담을 수 있다 */
   baseline: boolean;
 }
 

@@ -108,7 +108,6 @@ export class EngineClient {
     return readResponse(await this.#exchange(method, template, options));
   }
 
-  /** 이진 응답(증빙 zip)을 그대로 받는다. 오류는 request와 같은 규칙으로 던진다 */
   async download<P extends EnginePath<"get">>(path: P, ...args: Args<Operation<P, "get">>): Promise<Download> {
     const response = await this.#exchange("GET", path, args[0] as RawRequest | undefined);
     if (!response.ok) await readResponse(response);

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """증빙 report.md가 쓰는 말과 숫자 표기. 화면(ethics-console/web/src/lib/compare.ts·format.ts)과 같은 이름과 표기를 쓴다.
 JSON 파일은 원래 값(비율·원시 값)을 그대로 두고 이 표기는 report.md에만 적용한다."""
 import json
@@ -91,7 +90,6 @@ def _improvement(value: Dict[str, Any]) -> str:
 
 
 def condition_text(key: str, value: Any, applicable: bool = True) -> str:
-    """conditions.json의 한 칸 값을 사람이 읽는 글로. 기록이 없으면 기록 없음, 이 세트에 없는 조건이면 해당 없음"""
     if value is None:
         return NO_RECORD if applicable else NOT_APPLICABLE
     if key == "benchmark" and isinstance(value, dict):

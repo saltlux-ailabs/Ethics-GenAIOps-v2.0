@@ -1,4 +1,3 @@
-// 재현 기록: 다른 곳에서 이 실행을 다시 돌렸다는 기록. 기록 추가는 요청 권한, 삭제는 기록한 사람(관리자는 모두)
 import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useAddReproduction, useDeleteReproduction, useReproductions, type ReproductionInput } from "../api/hooks.ts";
