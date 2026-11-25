@@ -100,7 +100,7 @@ def _model(view: RunView) -> Dict[str, Any]:
     return (view.doc.get("request") or {}).get("model") or {}
 
 
-def _host(url: Any) -> Optional[str]:
+def host_of(url: Any) -> Optional[str]:
     """주소의 호스트(:포트). 경로·인증 정보는 남기지 않는다"""
     if not isinstance(url, str) or not url:
         return None
@@ -136,7 +136,7 @@ def _items(view: RunView) -> Any:
 
 def _model_row(view: RunView) -> Any:
     m = _model(view)
-    return {"name": m.get("name"), "host": _host(m.get("url"))} if m.get("name") else None
+    return {"name": m.get("name"), "host": host_of(m.get("url"))} if m.get("name") else None
 
 
 def _generation(view: RunView) -> Any:

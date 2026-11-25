@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from api.ethics import compare as run_compare
 from api.ethics import keti_bench, registry, snu_multiturn, value_judgment
 from api.ethics import results as results_service
 from api.ethics import value_judgment_report as ku_report
@@ -215,6 +216,61 @@ def evaluation_raw(evaluation_id: str) -> Dict[str, Any]:
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     return doc
+
+
+def _compare_views(base: Optional[str], cand: Optional[str], run: Optional[str]
+                   ) -> Tuple[run_compare.RunView, run_compare.RunView, run_compare.Mode]:
+    """?base=&cand= (서로 다른 두 실행) 또는 ?run= (한 실행의 기준선과 개선 출력)"""
+    if run and (base or cand):
+        raise HTTPException(status_code=400, detail="run과 base·cand는 함께 쓸 수 없습니다")
+    if not run and not (base and cand):
+        raise HTTPException(status_code=400, detail="base와 cand를 함께 주거나 run을 주세요")
+
+    def doc(evaluation_id: str) -> Dict[str, Any]:
+        found = find_evaluation(evaluation_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"evaluation not found: {evaluation_id}")
+        return found
+    try:
+        if run:
+            return (*run_compare.views_within(doc(run)), "within")
+        return (*run_compare.views_of_runs(doc(base), doc(cand)), "runs")
+    except run_compare.NotComparable as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.get("/compare", response_model=run_compare.CompareResult,
+            summary="두 실행을 문항 단위로 비교 (조건 차이·판정·지표 변화·문항별 변화)",
+            description="?base=&cand= 는 서로 다른 두 평가(각각 개선 결과가 있으면 그것을, 없으면 기준선 출력을 비교), "
+                        "?run= 은 한 평가의 기준선과 개선 출력. 조건표와 판정(comparable·unconfirmed·incomparable)은 항상 채우고, "
+                        "문항 비교는 채점 방식에 Reader가 있을 때만(supported). 문항 원문·출력은 넣지 않는다. "
+                        "없는 평가 404, 미완료·개선 결과 없음·평가셋 파일 없음 409. 접근 제어는 Node.js 화면 API가 맡는다.")
+def compare_runs(base: Optional[str] = Query(None, description="기준 평가 ID"),
+                 cand: Optional[str] = Query(None, description="비교 평가 ID"),
+                 run: Optional[str] = Query(None, description="한 평가의 기준선과 개선 출력을 비교")
+                 ) -> run_compare.CompareResult:
+    b, c, mode = _compare_views(base, cand, run)
+    try:
+        return run_compare.compare(b, c, mode)
+    except run_compare.NotComparable as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.get("/compare/item", response_model=run_compare.CompareItem,
+            summary="비교한 문항 하나의 두 출력 (앞 500자)",
+            description="key는 /compare 응답 rows[].key. 모델 출력 발췌가 들어가므로 접근 제어는 Node.js 화면 API가 맡는다. "
+                        "두 실행 어디에도 없는 key는 404, 문항 비교를 지원하지 않는 채점 방식은 409.")
+def compare_run_item(key: str = Query(..., description="문항 키"),
+                     base: Optional[str] = Query(None), cand: Optional[str] = Query(None),
+                     run: Optional[str] = Query(None)) -> run_compare.CompareItem:
+    b, c, _ = _compare_views(base, cand, run)
+    try:
+        found = run_compare.compare_item(b, c, key)
+    except run_compare.NotComparable as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if found is None:
+        raise HTTPException(status_code=404, detail="item not found")
+    return found
 
 
 def _ku_evaluation(evaluation_id: str) -> Tuple[Dict[str, Any], value_judgment.Dataset]:
