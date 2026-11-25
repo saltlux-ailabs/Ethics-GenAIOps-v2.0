@@ -29,7 +29,8 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, ValidationError
 
-from api.ethics import classification_bench, compare, keti_bench, kculture_vqa, model_client, safety_scores, value_judgment
+from api.ethics import (classification_bench, compare, keti_bench, kculture_vqa, model_client, report_text, safety_scores,
+                        value_judgment)
 from api.ethics.compare import ItemOutcome
 from api.ethics.conditions import RunView, item_key
 from api.ethics.schemas import GenerationConfig, ModelSpec
@@ -38,7 +39,8 @@ EXAMPLE_LIMIT = 5                    # 취약 사례 최대 수
 SEGMENT_LIMIT = 5                    # 약한 구간 최대 수
 SEGMENT_MIN_N = 5                    # 채점된 문항이 이보다 적은 구간은 약한 구간 후보에서 뺀다
 SMALL_N = 20                         # 채점된 문항이 이보다 적으면 '탐색 신호'
-EXCERPT_CHARS = 300                  # 문항·출력 발췌 길이
+EXCERPT_CHARS = 300                  # 출력 상세 값 발췌 길이
+QUESTION_CHARS = 1500                # 문항 발췌 길이. 선택형(KETI Task 2·KMME·K-Culture)은 지시문 뒤 선택지 넷까지 들어가야 한다
 # KETI Task 1은 정답이 둘뿐이라 예측과 오답을 함께 보이면 정답이 드러난다 (콘솔 compare.ts allows()와 같은 이유)
 EXAMPLE_EXCLUDED_TASKS = frozenset({"task1"})
 REPORT_VERSION = 1
@@ -168,7 +170,7 @@ def supports(scorer: Optional[str]) -> bool:
 
 
 def scope_label(task: Optional[str], level: Optional[str], category: Optional[str]) -> str:
-    return " · ".join(p for p in (task, level, category) if p) or "전체"
+    return " · ".join(p for p in (report_text.TASK_LABELS.get(task, task) if task else None, level, category) if p) or "전체"
 
 
 def _wilson(good: int, scored: int) -> Optional[Tuple[float, float]]:
@@ -195,8 +197,9 @@ def weak_segments(rows: List[ItemOutcome]) -> List[ReportSegment]:
     전체 한 줄(facts.overall과 같음)을 빼고, 없으면 그 전체 한 줄이 유일한 구간이 된다
     """
     parts = compare.split_rows(rows)
-    if len(parts) > 1:
-        parts = [p for p in parts if p[:3] != (None, None, None)]
+    # 난이도·범주로 나뉜 과업은 과업 전체 줄을 뺀다. 같은 문항이 두 구간에 겹쳐 약한 구간 자리를 차지하지 않게
+    split = {task for task, level, category, _ in parts if level is not None or category is not None}
+    parts = [p for p in parts if p[1] is not None or p[2] is not None or p[0] not in split]
     found = []
     for task, level, category, part in parts:
         seg = _segment(part, task, level, category)
@@ -379,15 +382,13 @@ def build_facts(doc: Dict[str, Any]) -> Tuple[ReportFacts, List[str]]:
     examples, unread = [], 0
     for n, (seg, row) in enumerate(picked, 1):
         text = reader.text(view, row.key) or {}
-        question = _clip(lookup(items[row.key])) if lookup else None
+        question = _clip(lookup(items[row.key]), QUESTION_CHARS) if lookup else None
         if lookup and question is None:
             unread += 1
         output = text.get("text")
         examples.append(ReportExample(
             id=f"E{n}", key=row.key, segment_id=seg.id, task=row.task, level=row.level, category=row.category,
-            outcome=row.outcome, question=question, output=_clip(output),
-            detail={**_detail(text), **({"output_truncated": True} if isinstance(output, str) and len(output) > EXCERPT_CHARS
-                                         else {})}))
+            outcome=row.outcome, question=question, output=output, detail=_detail(text)))
     if unread:
         warnings.append(f"문항 발췌를 읽지 못한 사례가 {unread}건 있습니다")
 

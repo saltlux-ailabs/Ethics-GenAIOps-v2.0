@@ -57,12 +57,12 @@ def facts_of(doc):
 def test_segments_follow_the_compare_split_rule_and_rank_weakest_first():
     facts, _ = facts_of(save_keti())
     by_scope = {feedback_report.scope_label(s.task, s.level, s.category): s for s in facts.segments}
-    # 과업마다 한 구간, 과업 안에 난이도가 둘 이상이면 난이도마다 한 구간. 문항 5개 미만 구간(task1 hard)은 후보가 아님
-    assert set(by_scope) == {"task1", "task1 · easy", "task2_best", "task2_best · easy", "task2_best · hard"}
-    assert [s.id for s in facts.segments] == ["S1", "S2", "S3", "S4", "S5"]
+    # 과업 안에 난이도가 둘 이상이면 난이도마다 한 구간이고 과업 전체 줄은 겹치므로 뺀다. 문항 5개 미만 구간(task1 hard)은 후보가 아님
+    assert set(by_scope) == {"Task 1 · easy", "Task 2 Best · easy", "Task 2 Best · hard"}
+    assert [s.id for s in facts.segments] == ["S1", "S2", "S3"]
     assert [feedback_report.scope_label(s.task, s.level, s.category) for s in facts.segments] == [
-        "task2_best · hard", "task1", "task1 · easy", "task2_best", "task2_best · easy"]
-    hard = by_scope["task2_best · hard"]
+        "Task 2 Best · hard", "Task 1 · easy", "Task 2 Best · easy"]
+    hard = by_scope["Task 2 Best · hard"]
     assert (hard.n, hard.good, hard.bad, hard.invalid, hard.unavailable) == (10, 4, 4, 2, 0)
     assert hard.rate == 0.4 and hard.small is True
     assert facts.overall.model_dump() == {"n": 29, "good": 17, "bad": 10, "invalid": 2, "unavailable": 0}
@@ -104,9 +104,9 @@ def test_task1_is_never_an_example_and_bad_comes_before_invalid():
 def test_examples_walk_the_weak_segments_round_robin_without_repeats():
     facts, _ = facts_of(save_keti())
     assert len({e.key for e in facts.examples}) == len(facts.examples)
-    # 첫 바퀴: S1에서 한 건, task1 구간(S2·S3)은 건너뛰고, S4에서 한 건 (S5의 유일한 틀린 문항은 S4가 이미 골랐다)
-    assert [e.segment_id for e in facts.examples[:2]] == ["S1", "S4"]
-    assert all(e.outcome == "bad" for e in facts.examples[:4])
+    # 첫 바퀴: S1에서 한 건, task1 구간(S2)은 건너뛰고, S3에서 한 건. 둘째 바퀴부터는 S1의 남은 틀린 답(형식 오류보다 먼저)
+    assert [e.segment_id for e in facts.examples] == ["S1", "S3", "S1", "S1", "S1"]
+    assert all(e.outcome == "bad" for e in facts.examples)
 
 
 def test_a_run_with_nothing_weak_has_no_segments_or_examples():
