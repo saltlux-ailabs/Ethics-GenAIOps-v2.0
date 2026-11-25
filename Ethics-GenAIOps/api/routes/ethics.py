@@ -12,7 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from api.ethics import compare as run_compare
-from api.ethics import reproductions
+from api.ethics import evidence, reproductions
 from api.ethics import keti_bench, registry, snu_multiturn, value_judgment
 from api.ethics import results as results_service
 from api.ethics import value_judgment_report as ku_report
@@ -278,6 +278,49 @@ def _run(evaluation_id: str) -> Dict[str, Any]:
     if doc is None:
         raise HTTPException(status_code=404, detail="evaluation not found")
     return doc
+
+
+@router.get("/evaluations/{evaluation_id}/evidence/info", response_model=evidence.EvidenceInfo,
+            summary="증빙 내보내기에서 고를 수 있는 것 (세트 기관·문항별 결과 지원·공개 허용·비교 후보)",
+            description="없는 평가 404. 누가 어느 범위를 받을 수 있는지는 Node.js 화면 API가 정한다.")
+def evidence_info(evaluation_id: str) -> evidence.EvidenceInfo:
+    return evidence.info(_run(evaluation_id))
+
+
+@router.get("/evaluations/{evaluation_id}/evidence",
+            responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+                             "description": "증빙 zip (conditions·scores·comparison·items·report·REPRODUCE·manifest)"}},
+            summary="증빙 zip 내려받기 (범위별 내용, 파일마다 sha256을 manifest.json에 기록)",
+            description="scope: internal(모델 주소·사람 포함) | org(주소·사람 뺌) | public(문항별 결과·비교 행도 뺌, 세트가 공개를 "
+                        "허용해야 함). compare_base는 이 평가와 비교할 다른 평가 ID, compare_within은 이 평가의 기준선·개선 출력 "
+                        "비교(둘을 함께 쓸 수 없음). items는 문항별 결과(응답 원문 제외). 없는 평가·비교 평가 404, 미완료·공개 불허·"
+                        "비교 불가 409, 요청 조합 오류(비교 둘 함께, public에 items, 문항 결과 미지원 채점) 400. 응답 원문·정답은 "
+                        "어느 범위에도 넣지 않는다. 권한은 Node.js 화면 API가 확인한다.")
+def evaluation_evidence(evaluation_id: str, scope: evidence.Scope = Query(...),
+                        compare_base: Optional[str] = Query(None, description="비교할 다른 평가 ID"),
+                        compare_within: bool = Query(False, description="이 평가의 기준선과 개선 출력을 비교"),
+                        items: bool = Query(False, description="문항별 결과(items.jsonl)"),
+                        generated_by: Optional[str] = Depends(actor)) -> Response:
+    doc = _run(evaluation_id)
+    if compare_base and compare_within:
+        raise HTTPException(status_code=400, detail="compare_base와 compare_within은 함께 쓸 수 없습니다")
+    try:
+        comparison = None
+        if compare_within:
+            comparison = (*run_compare.views_within(doc), "within")
+        elif compare_base:
+            base = find_evaluation(compare_base)
+            if base is None:
+                raise HTTPException(status_code=404, detail=f"evaluation not found: {compare_base}")
+            comparison = (*run_compare.views_of_runs(base, doc), "runs")
+        body = evidence.build(doc, evidence.EvidenceRequest(scope, comparison, items, generated_by),
+                              reproductions.listing(doc))
+    except evidence.BadEvidenceRequest as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except (evidence.NotExportable, run_compare.NotComparable) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return Response(body, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="evidence-{evaluation_id}-{scope}.zip"'})
 
 
 @router.get("/evaluations/{evaluation_id}/reproductions", response_model=List[reproductions.Reproduction],

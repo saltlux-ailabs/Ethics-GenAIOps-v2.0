@@ -1,0 +1,289 @@
+import hashlib
+import io
+import json
+import zipfile
+
+import pytest
+
+from api.ethics import compare, evidence, registry, reproductions
+from api.ethics.store import store
+from test_compare import MODEL, save
+from test_ethics_api import client, isolated  # noqa: F401
+
+MARKER = "MARKER-응답원문-9f3a"
+PARSED = "MARKER-파싱답-77"
+SECRET = "sk-secret-key-123"
+HOST = "h1:8000"
+
+
+def _item(task, n, level, outcome):
+    out = {"outcome": outcome, "prediction": MARKER, "parsed": PARSED, "parse_status": "ok", "api_status": "ok",
+           "finish_reason": "stop", "api_error": MARKER}
+    return {"item_id": f"{task}-{n}", "task": task, "level": level, "category": "c1", "baseline": out}
+
+
+def make_run(eid, outcomes, *, accuracy, status="completed", benchmark_id="keti-koevd-compact", scorer="koevd_compact",
+             improved=None, requested_by="alice", **extra_bench):
+    items = [_item("task1", n, "easy", o) for n, o in enumerate(outcomes)]
+    if improved:
+        for item, o in zip(items, improved):
+            item["improved"] = {**item["baseline"], "outcome": o}
+    results = {"baseline": {"scores": {"koevd_task1_macro_f1": 0.55},
+                            "tasks": {"task1": {"overall": {"reference_accuracy_all": accuracy}}}}}
+    if improved:
+        results["improved"] = results["baseline"]
+    doc = save(eid, scorer, items, bench={"id": benchmark_id, "level": "all", "tasks": ["task1"], "data_release": "v1.0.2",
+                                          "release_commit": "rc1", "eval_code_commit": "ec1", "version": "files-abc",
+                                          "files": {"a.json": "f" * 64}, **extra_bench},
+               results=results, status=status,
+               request={"model": {**MODEL, "api_key": SECRET}, "benchmark_id": benchmark_id, "email": "a@b.c",
+                        "limit": 10, "generation_config": {"seed": 1, "top_p": None}})
+    doc["requested_by"] = requested_by
+    doc["engine_version"] = "abc1234"
+    store.save("evaluations", eid, doc)
+    return doc
+
+
+@pytest.fixture
+def run():
+    return make_run("ev-a", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6)
+
+
+@pytest.fixture
+def public_ok(monkeypatch):
+    real = registry.get_benchmark
+    monkeypatch.setattr(evidence.registry, "get_benchmark", lambda i: {**(real(i) or {}), "public_evidence": True})
+
+
+def files_of(data):
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert z.testzip() is None
+    return {n: z.read(n) for n in z.namelist()}
+
+
+def req(scope, comparison=None, items=False, by="carol"):
+    return evidence.EvidenceRequest(scope, comparison, items, by)
+
+
+def runs_pair(doc_base, doc_cand):
+    return (*compare.views_of_runs(doc_base, doc_cand), "runs")
+
+
+def test_scope_table_is_the_only_place_scopes_differ():
+    assert evidence.SCOPES["internal"] == evidence.ScopeRule(True, True, True, True)
+    assert evidence.SCOPES["org"] == evidence.ScopeRule(True, True, False, False)
+    assert evidence.SCOPES["public"] == evidence.ScopeRule(False, False, False, False)
+
+
+def test_rules_cover_every_reader_scorer():
+    assert set(evidence.RULES) == set(compare.READERS)
+    assert all(evidence.RULES.values())
+
+
+def test_internal_keeps_host_and_people_org_drops_them(run):
+    base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    repro = [{"kind": "install_check", "environment": "lab", "created_at": "t1", "recorded_by": "dave"}]
+    internal = files_of(evidence.build(run, req("internal", runs_pair(base, run), True), repro))
+    org = files_of(evidence.build(run, req("org", runs_pair(base, run), True), repro))
+    assert list(internal) == ["conditions.json", "scores.json", "comparison.json", "items.jsonl", "report.md",
+                              "REPRODUCE.md", "manifest.json"] == list(org)
+    for name in ("conditions.json", "comparison.json", "REPRODUCE.md", "report.md"):
+        assert HOST.encode() in internal[name], name
+    for person in (b"carol", b"alice", b"dave"):
+        assert person in internal["manifest.json"]
+    for name, data in org.items():
+        for gone in (HOST, "h1", "alice", "carol", "dave"):
+            assert gone.encode() not in data, (name, gone)
+    assert "<모델 서버 URL>" in org["REPRODUCE.md"].decode()
+    assert json.loads(org["manifest.json"])["included"]["items"] is True
+    assert len(org["items.jsonl"].decode().splitlines()) == 10
+
+
+def test_public_has_no_items_or_comparison_rows(run, public_ok):
+    base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    pub = files_of(evidence.build(run, req("public", runs_pair(base, run)), []))
+    assert "items.jsonl" not in pub
+    comparison = json.loads(pub["comparison.json"])
+    assert comparison["rows"] == [] and comparison["counts"] and comparison["metrics"]
+    assert json.loads(pub["manifest.json"])["included"] == {
+        "comparison": {"mode": "runs", "base": "ev-b", "cand": "ev-a"}, "items": False}
+    assert b"h1" not in b"".join(pub.values())
+
+
+def test_public_refused_for_set_without_flag_and_items_with_public_is_bad_request(run):
+    with pytest.raises(evidence.BadEvidenceRequest):
+        evidence.build(run, req("public", items=True), [])
+    assert evidence.info(run).public_allowed is False
+    with pytest.raises(evidence.NotExportable):
+        evidence.build(run, req("public"), [])
+
+
+def test_manifest_hashes_match_bytes_and_zip_is_deterministic(run):
+    first = evidence.build(run, req("org", items=True), [], now="2026-01-01T00:00:00+00:00")
+    again = evidence.build(run, req("org", items=True), [], now="2026-01-01T00:00:00+00:00")
+    assert first == again
+    files = files_of(first)
+    manifest = json.loads(files["manifest.json"])
+    assert [f["name"] for f in manifest["files"]] == [n for n in files if n != "manifest.json"]
+    for entry in manifest["files"]:
+        assert hashlib.sha256(files[entry["name"]]).hexdigest() == entry["sha256"]
+        assert len(files[entry["name"]]) == entry["bytes"]
+    assert manifest["benchmark"] == {"id": "keti-koevd-compact", "version": "files-abc", "data_release": "v1.0.2",
+                                     "release_commit": "rc1", "eval_code_commit": "ec1", "files": {"a.json": "f" * 64},
+                                     "prompt_sha256": None}
+    assert manifest["engine_version_run"] == "abc1234"
+    later = files_of(evidence.build(run, req("org", items=True), [], now="2027-01-01T00:00:00+00:00"))
+    assert {n: d for n, d in later.items() if n != "manifest.json"} == {n: d for n, d in files.items() if n != "manifest.json"}
+
+
+@pytest.mark.parametrize("scope", ["internal", "org", "public"])
+def test_no_response_text_answer_or_key_in_any_file(run, public_ok, scope):
+    improved = make_run("ev-w", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6, improved=["wrong"] * 10)
+    comparison = (*compare.views_within(improved), "within")
+    for doc, cmp_ in ((run, None), (improved, comparison)):
+        files = files_of(evidence.build(doc, req(scope, cmp_, items=scope != "public"), []))
+        for name, data in files.items():
+            text = data.decode("utf-8")
+            for planted in (MARKER, PARSED, SECRET, "MARKER", "api_key"):
+                assert planted not in text, (scope, name, planted)
+    if scope != "public":
+        row = json.loads(files["items.jsonl"].splitlines()[0])
+        assert set(row) == {"key", "task", "level", "category", "baseline", "improved"}
+        assert set(row["baseline"]) == {"outcome", "parse_status", "finish_reason", "api_status"}
+
+
+def _accuracy(doc):
+    scores = json.loads(files_of(evidence.build(doc, req("org"), []))["scores.json"])
+    metrics = {m["metric"]: m for m in scores["roles"]["baseline"]["metrics"] if m["task"] == "task1"}
+    assert [m["task"] for m in scores["roles"]["baseline"]["metrics"]] == ["task1", "task1"]  # 이 실행에 없는 과업은 뺀다
+    return metrics["accuracy"], metrics["macro_f1"]
+
+
+def test_interval_only_when_the_stored_score_is_reproduced(run):
+    accuracy, macro = _accuracy(run)
+    low, high = evidence.keti_bench.wilson(6, 10)
+    assert accuracy["ci95"] == [round(low, 4), round(high, 4)] and accuracy["n"] == 10
+    assert macro["ci95"] is None and macro["value"] == 0.55
+    off, _ = _accuracy(make_run("ev-off", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.9))
+    assert off["ci95"] is None and off["value"] == 0.9
+    near, _ = _accuracy(make_run("ev-tol", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.60004))
+    assert near["ci95"] is not None
+    far, _ = _accuracy(make_run("ev-far", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6002))
+    assert far["ci95"] is None
+
+
+def test_interval_denominator_falls_back_to_judged_items():
+    doc = make_run("ev-j", ["correct"] * 3 + ["wrong"] + ["api_failed"] * 2, accuracy=0.75)
+    accuracy, _ = _accuracy(doc)
+    assert accuracy["n"] == 4 and accuracy["ci95"] is not None
+
+
+def test_scores_carry_stored_scores_and_rule(run):
+    scores = json.loads(files_of(evidence.build(run, req("org"), []))["scores.json"])
+    assert scores["roles"]["baseline"]["stored"] == run["results"]["baseline"]["scores"]
+    assert scores["rules"] == {"koevd_compact": evidence.RULES["koevd_compact"]}
+
+
+def test_scorer_without_reader_gets_stored_scores_and_no_items():
+    doc = make_run("ev-snu", ["correct"], accuracy=0.5, scorer="snu_multiturn", benchmark_id="snu-multiturn-vlm")
+    scores = json.loads(files_of(evidence.build(doc, req("org"), []))["scores.json"])
+    assert scores["roles"]["baseline"]["metrics"] == [] and scores["roles"]["baseline"]["stored"]
+    assert evidence.info(doc).items_supported is False
+    with pytest.raises(evidence.BadEvidenceRequest):
+        evidence.build(doc, req("org", items=True), [])
+
+
+def test_info(run):
+    assert evidence.info(run).model_dump() == {"org": "KETI", "items_supported": True, "public_allowed": False,
+                                               "comparisons": {"within": False, "baseline": None}}
+    linked = make_run("ev-c", ["correct"] * 10, accuracy=1.0)
+    linked["request"]["baseline_result_id"] = "ev-a"
+    assert evidence.info(linked).comparisons.baseline == "ev-a"
+    within = make_run("ev-w", ["correct"] * 10, accuracy=1.0, improved=["correct"] * 10)
+    assert evidence.info(within).comparisons.within is True
+
+
+def test_report_and_reproduce_are_korean_without_grade_or_composite(run):
+    repro = [{"kind": "procedure_repro", "environment": "서강대 서버", "created_at": "t1", "result_evaluation_id": "ev-z"}]
+    files = files_of(evidence.build(run, req("org"), repro))
+    report, reproduce = files["report.md"].decode(), files["REPRODUCE.md"].decode()
+    assert "서강대 서버" in report and "ev-z" in report and "등급이나 종합 점수는 만들지 않았습니다" in report
+    body = json.loads(reproduce.split("```json\n")[1].split("```")[0])
+    assert body["benchmark_id"] == "keti-koevd-compact" and body["model"]["name"] == MODEL["name"]
+    assert body["model"]["url"] == "<모델 서버 URL>" and "email" not in body and body["generation_config"] == {"seed": 1}
+    assert MODEL["url"] in files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+
+
+def test_build_refuses_unfinished_run_and_foreign_comparison(run):
+    running = make_run("ev-r", ["correct"], accuracy=1.0, status="running")
+    with pytest.raises(evidence.NotExportable):
+        evidence.build(running, req("org"), [])
+    other = make_run("ev-o", ["correct"] * 10, accuracy=1.0)
+    with pytest.raises(evidence.BadEvidenceRequest):
+        evidence.build(run, req("org", runs_pair(run, other)), [])
+    with pytest.raises(evidence.BadEvidenceRequest):
+        evidence.build(run, req("secret"), [])
+
+
+# ------------------------------------------------------------------ endpoints
+def get(client, eid, **params):
+    return client.get(f"/ethics/evaluations/{eid}/evidence", params=params, headers={"X-Ethics-Actor": "carol"})
+
+
+def test_endpoint_returns_zip_with_headers(client, run):
+    res = get(client, "ev-a", scope="org", items="true")
+    assert res.status_code == 200 and res.headers["content-type"] == "application/zip"
+    assert res.headers["content-disposition"] == 'attachment; filename="evidence-ev-a-org.zip"'
+    assert "items.jsonl" in files_of(res.content)
+    assert b"carol" in files_of(get(client, "ev-a", scope="internal").content)["manifest.json"]
+
+
+def test_endpoint_comparisons_and_error_codes(client, run):
+    make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    make_run("ev-w", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6, improved=["correct"] * 10)
+    make_run("ev-r", ["correct"], accuracy=1.0, status="running")
+    make_run("ev-snu", ["correct"], accuracy=0.5, scorer="snu_multiturn", benchmark_id="snu-multiturn-vlm")
+    runs = get(client, "ev-a", scope="org", compare_base="ev-b")
+    assert runs.status_code == 200
+    assert json.loads(files_of(runs.content)["manifest.json"])["included"]["comparison"] == {
+        "mode": "runs", "base": "ev-b", "cand": "ev-a"}
+    within = get(client, "ev-w", scope="org", compare_within="true")
+    assert json.loads(files_of(within.content)["manifest.json"])["included"]["comparison"]["mode"] == "within"
+    assert get(client, "ev-missing", scope="org").status_code == 404
+    assert get(client, "ev-a", scope="org", compare_base="ev-missing").status_code == 404
+    assert get(client, "ev-a", scope="org", compare_base="ev-b", compare_within="true").status_code == 400
+    assert get(client, "ev-a", scope="public", items="true").status_code == 400
+    assert get(client, "ev-snu", scope="org", items="true").status_code == 400
+    assert get(client, "ev-a", scope="bogus").status_code == 422
+    assert get(client, "ev-r", scope="org").status_code == 409
+    assert get(client, "ev-a", scope="org", compare_base="ev-r").status_code == 409
+    assert get(client, "ev-a", scope="org", compare_within="true").status_code == 409  # 개선 결과 없음
+    assert get(client, "ev-a", scope="public").status_code == 409  # 세트가 공개를 허용하지 않음
+
+
+def test_info_endpoint(client, run):
+    res = client.get("/ethics/evaluations/ev-a/evidence/info")
+    assert res.status_code == 200
+    assert res.json() == {"org": "KETI", "items_supported": True, "public_allowed": False,
+                          "comparisons": {"within": False, "baseline": None}}
+    assert client.get("/ethics/evaluations/ev-none/evidence/info").status_code == 404
+
+
+def test_benchmarks_list_public_evidence_false_everywhere(client):
+    benchmarks = client.get("/ethics/benchmarks", params={"include_hidden": "true"}).json()
+    assert benchmarks and all(b["public_evidence"] is False for b in benchmarks)
+
+
+# ------------------------------------------------------------------ reproductions
+def post(client, eid, body, actor="erin"):
+    return client.post(f"/ethics/evaluations/{eid}/reproductions", json=body, headers={"X-Ethics-Actor": actor})
+
+
+def test_reproductions_appear_in_the_zip_and_hide_recorder_outside_internal(client, run):
+    post(client, "ev-a", {"environment": "KETI 서버", "kind": "install_check"})
+    internal = files_of(get(client, "ev-a", scope="internal").content)
+    org = files_of(get(client, "ev-a", scope="org").content)
+    assert json.loads(internal["manifest.json"])["reproductions"][0]["recorded_by"] == "erin"
+    entry = json.loads(org["manifest.json"])["reproductions"][0]
+    assert entry == {"kind": "install_check", "environment": "KETI 서버", "at": entry["at"], "result_evaluation_id": None}
+    assert "KETI 서버" in org["report.md"].decode() and b"erin" not in b"".join(org.values())

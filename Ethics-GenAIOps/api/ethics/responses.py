@@ -42,6 +42,7 @@ class BenchmarkInfo(_Open):
     input_modalities: List[str]
     metric_sources: Dict[str, MetricSource]
     hidden: bool = False
+    public_evidence: bool = Field(False, description="공개용 증빙 zip을 허용하는 세트 (기관 허용을 확인한 세트만 true)")
     note: Optional[str] = None
     expected_items: Optional[int] = None
     conditions: Optional[List[str]] = Field(None, description="입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)")

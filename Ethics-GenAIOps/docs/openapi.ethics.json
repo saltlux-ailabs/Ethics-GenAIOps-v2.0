@@ -132,6 +132,12 @@
             "title": "Org",
             "type": "string"
           },
+          "public_evidence": {
+            "default": false,
+            "description": "공개용 증빙 zip을 허용하는 세트 (기관 허용을 확인한 세트만 true)",
+            "title": "Public Evidence",
+            "type": "boolean"
+          },
           "review_status": {
             "anyOf": [
               {
@@ -481,6 +487,32 @@
           "change"
         ],
         "title": "CompareRow",
+        "type": "object"
+      },
+      "Comparisons": {
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 실행이 기준선으로 이은 평가 ID(이 저장소에 있을 때)",
+            "title": "Baseline"
+          },
+          "within": {
+            "description": "이 실행에 기준선과 개선 출력이 둘 다 있다",
+            "title": "Within",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "within"
+        ],
+        "title": "Comparisons",
         "type": "object"
       },
       "ConditionRow": {
@@ -1163,6 +1195,42 @@
           "updated_at"
         ],
         "title": "EvaluationStatus",
+        "type": "object"
+      },
+      "EvidenceInfo": {
+        "properties": {
+          "comparisons": {
+            "$ref": "#/components/schemas/Comparisons"
+          },
+          "items_supported": {
+            "description": "문항별 결과(items.jsonl)를 만들 수 있는 채점 방식",
+            "title": "Items Supported",
+            "type": "boolean"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "평가 세트를 가진 기관",
+            "title": "Org"
+          },
+          "public_allowed": {
+            "description": "세트가 공개용 증빙을 허용한다(registry public_evidence)",
+            "title": "Public Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items_supported",
+          "public_allowed",
+          "comparisons"
+        ],
+        "title": "EvidenceInfo",
         "type": "object"
       },
       "GenerationConfig": {
@@ -3750,6 +3818,206 @@
           }
         },
         "summary": "이력에서 삭제",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/evidence": {
+      "get": {
+        "description": "scope: internal(모델 주소·사람 포함) | org(주소·사람 뺌) | public(문항별 결과·비교 행도 뺌, 세트가 공개를 허용해야 함). compare_base는 이 평가와 비교할 다른 평가 ID, compare_within은 이 평가의 기준선·개선 출력 비교(둘을 함께 쓸 수 없음). items는 문항별 결과(응답 원문 제외). 없는 평가·비교 평가 404, 미완료·공개 불허·비교 불가 409, 요청 조합 오류(비교 둘 함께, public에 items, 문항 결과 미지원 채점) 400. 응답 원문·정답은 어느 범위에도 넣지 않는다. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "internal",
+                "org",
+                "public"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "description": "비교할 다른 평가 ID",
+            "in": "query",
+            "name": "compare_base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "비교할 다른 평가 ID",
+              "title": "Compare Base"
+            }
+          },
+          {
+            "description": "이 평가의 기준선과 개선 출력을 비교",
+            "in": "query",
+            "name": "compare_within",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "이 평가의 기준선과 개선 출력을 비교",
+              "title": "Compare Within",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "문항별 결과(items.jsonl)",
+            "in": "query",
+            "name": "items",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "문항별 결과(items.jsonl)",
+              "title": "Items",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "증빙 zip (conditions·scores·comparison·items·report·REPRODUCE·manifest)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "증빙 zip 내려받기 (범위별 내용, 파일마다 sha256을 manifest.json에 기록)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/evidence/info": {
+      "get": {
+        "description": "없는 평가 404. 누가 어느 범위를 받을 수 있는지는 Node.js 화면 API가 정한다.",
+        "operationId": "evidence_info_ethics_evaluations__evaluation_id__evidence_info_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "증빙 내보내기에서 고를 수 있는 것 (세트 기관·문항별 결과 지원·공개 허용·비교 후보)",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]
