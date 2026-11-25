@@ -205,6 +205,18 @@
       },
       "ChangeCount": {
         "properties": {
+          "base_invalid": {
+            "default": 0,
+            "description": "기준 실행에서 형식 오류(invalid)인 문항 수",
+            "title": "Base Invalid",
+            "type": "integer"
+          },
+          "cand_invalid": {
+            "default": 0,
+            "description": "비교 실행에서 형식 오류(invalid)인 문항 수",
+            "title": "Cand Invalid",
+            "type": "integer"
+          },
           "category": {
             "anyOf": [
               {

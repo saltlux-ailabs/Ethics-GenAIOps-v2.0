@@ -112,6 +112,15 @@ def test_keti_compare_counts_per_task_and_level(client):
     assert [c["level"] for c in body["counts"] if c["task"] == "task1"] == [None, "easy", "hard"]  # easy → hard 순
 
 
+def test_keti_compare_counts_format_errors_per_side(client):
+    base, cand = keti_pair()
+    invalid = {(c["task"], c["level"]): (c["base_invalid"], c["cand_invalid"]) for c in get(client, base, cand).json()["counts"]}
+    assert invalid[("task1", None)] == (2, 1)  # 기준 invalid 2문항(hard), 비교 invalid 1문항(easy)
+    assert invalid[("task1", "easy")] == (0, 1)
+    assert invalid[("task1", "hard")] == (2, 0)
+    assert invalid[("task2_best", None)] == (0, 0)  # 호출 실패(api_failed)는 형식 오류로 세지 않는다
+
+
 def test_keti_compare_metrics_use_official_values_and_paired_intervals(client):
     base, cand = keti_pair()
     metrics = {(m["task"], m["metric"]): m for m in get(client, base, cand).json()["metrics"]}

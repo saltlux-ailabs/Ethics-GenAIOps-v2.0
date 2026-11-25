@@ -80,6 +80,8 @@ class ChangeCount(BaseModel):
     kept_good: int
     kept_bad: int
     unavailable: int
+    base_invalid: int = Field(0, description="기준 실행에서 형식 오류(invalid)인 문항 수")
+    cand_invalid: int = Field(0, description="비교 실행에서 형식 오류(invalid)인 문항 수")
 
 
 class CompareRow(BaseModel):
@@ -339,7 +341,9 @@ def _count(rows: List[CompareRow], task: Optional[str], level: Optional[str], ca
     tally = {c: 0 for c in ("improved", "worsened", "kept_good", "kept_bad", "unavailable")}
     for r in rows:
         tally[r.change] += 1
-    return ChangeCount(task=task, level=level, category=category, **tally)
+    return ChangeCount(task=task, level=level, category=category, **tally,
+                       base_invalid=sum(r.base == "invalid" for r in rows),
+                       cand_invalid=sum(r.cand == "invalid" for r in rows))
 
 
 def _counts(rows: List[CompareRow]) -> List[ChangeCount]:
