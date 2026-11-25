@@ -40,14 +40,10 @@ export function formatErrorTotals(counts: readonly CompareCount[]): { base: numb
   return { base: tasks.reduce((n, c) => n + (c.base_invalid ?? 0), 0), cand: tasks.reduce((n, c) => n + (c.cand_invalid ?? 0), 0) };
 }
 
-const REPEATED_REASON = /^바뀐 조건 (\d+개|없음)$|하나만 다름$/;
-
 export function verdictChips(verdict: CompareVerdict, counts: readonly CompareCount[]): Chip[] {
   const chips: Chip[] = verdict.changed.map((key, i) => ({ text: `바뀐 조건 · ${GROUP_NAMES[key] ?? verdict.changed_labels[i] ?? key}`, tone: "mute" }));
   if (verdict.state === "comparable" && chips.length === 0) chips.push({ text: "바뀐 조건 없음", tone: "mute" });
-  for (const reason of verdict.reasons) {
-    if (!REPEATED_REASON.test(reason)) chips.push({ text: reason, tone: verdict.state === "incomparable" ? "bad" : "warn" });
-  }
+  for (const reason of verdict.reasons) chips.push({ text: reason, tone: verdict.state === "incomparable" ? "bad" : "warn" });
   const errors = formatErrorTotals(counts);
   if (errors.base > 0 || errors.cand > 0) chips.push({ text: `형식 오류 기준 ${errors.base} · 비교 ${errors.cand}`, tone: "warn" });
   return chips;

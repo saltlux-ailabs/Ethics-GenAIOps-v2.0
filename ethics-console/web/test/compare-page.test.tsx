@@ -58,7 +58,7 @@ const ROWS = [...rowsFor("task1", TASK1), ...rowsFor("task2_best", BEST), ...row
 const RESULT: Anything = {
   mode: "runs", base: run("ev-a"), cand: run("ev-b", { created_at: "2026-11-17T01:05:00Z" }),
   pairing: { n_base: 400, n_cand: 400, n_paired: 400 }, conditions: CONDITIONS,
-  verdict: { state: "unconfirmed", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["모델 버전 기록 없음", "추론(thinking) 하나만 다름"] },
+  verdict: { state: "unconfirmed", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["모델 버전 기록 없음"] },
   supported: true, outputs: "all",
   metrics: [
     { task: "task1", metric: "macro_f1", label: "Macro F1", base: 0.6999, cand: 0.5036, delta: -0.1963, ci: null, n_paired: 200 },
@@ -165,19 +165,19 @@ describe("RunComparisonPage", () => {
   test("the three verdict states", async () => {
     const chips = (box: Element) => [...box.querySelectorAll(".cmp-chip")].map((chip) => chip.textContent);
     const clean = { ...RESULT, counts: (RESULT.counts as Anything[]).map((c) => ({ ...c, base_invalid: 0, cand_invalid: 0 })) };
-    result = { ...clean, verdict: { state: "comparable", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: ["추론(thinking) 하나만 다름"] } };
+    result = { ...clean, verdict: { state: "comparable", changed: ["thinking"], changed_labels: ["추론(thinking)"], reasons: [] } };
     renderPage();
     const comparable = await verdictBox();
     expect(comparable.textContent).toContain("비교 가능");
     expect(chips(comparable)).toEqual(["바뀐 조건 · 추론"]);
     cleanup();
 
-    result = { ...clean, verdict: { state: "comparable", changed: [], changed_labels: [], reasons: ["바뀐 조건 없음"] } };
+    result = { ...clean, verdict: { state: "comparable", changed: [], changed_labels: [], reasons: [] } };
     renderPage();
     expect(chips(await verdictBox())).toEqual(["바뀐 조건 없음"]);
     cleanup();
 
-    result = { ...clean, verdict: { state: "unconfirmed", changed: ["model", "thinking"], changed_labels: ["모델", "추론(thinking)"], reasons: ["바뀐 조건 2개"] } };
+    result = { ...clean, verdict: { state: "unconfirmed", changed: ["model", "thinking"], changed_labels: ["모델", "추론(thinking)"], reasons: [] } };
     renderPage();
     const two = await verdictBox();
     expect(two.textContent).toContain("확인 필요");

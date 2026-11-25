@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ApiError } from "../api/client.ts";
 import { useBenchmarks, useCompare, useCompareItem, type CompareTarget } from "../api/hooks.ts";
-import type { CompareCondition, CompareCount, CompareItem, CompareResult, CompareRun } from "../api/types.ts";
+import type { CompareCondition, CompareCount, CompareItem, CompareResult, CompareRow, CompareRun } from "../api/types.ts";
 import { Empty, ErrorBox, Loading, PageHead } from "../components/common.tsx";
 import { PageLink as Link } from "../components/PageBack.tsx";
 import {
@@ -273,17 +273,11 @@ const OUTCOME_BADGE: Record<string, string> = { good: "b-ok", bad: "b-bad", inva
 function ItemList({ result, target, view, setView, listRef }: {
   result: CompareResult; target: CompareTarget; view: ListFilter; setView: (view: ListFilter) => void; listRef: RefObject<HTMLElement>;
 }) {
-  const [pos, setPos] = useState<{ view: ListFilter; page: number; open: string | null }>({ view, page: 0, open: null });
-  const { page, open } = pos.view === view ? pos : { page: 0, open: null };
-  const go = (next: { page?: number; open?: string | null }) => setPos({ view, page, open, ...next });
   const tasks = [...new Set(result.rows.map((row) => row.task).filter((t): t is string => Boolean(t)))];
   const levels = [...new Set(result.rows.map((row) => row.level).filter((l): l is string => Boolean(l)))];
   const counts = filterCounts(result.rows, view);
   const outcome = outcomeLabels(scorerOf(result));
-  const openable = result.outputs !== "none";
   const rows = sortRows(filterRows(result.rows, view));
-  const start = page * PAGE_SIZE;
-  const visible = rows.slice(start, start + PAGE_SIZE);
   const change = (next: Partial<ListFilter>) => setView({ ...view, ...next });
   return (
     <section className="col" aria-labelledby="cmp-items" ref={listRef}>
@@ -309,6 +303,22 @@ function ItemList({ result, target, view, setView, listRef }: {
           </select>
         )}
       </div>
+      <ItemTable key={`${view.filter}/${view.task}/${view.level}`} result={result} target={target} rows={rows} outcome={outcome} />
+    </section>
+  );
+}
+
+function ItemTable({ result, target, rows, outcome }: {
+  result: CompareResult; target: CompareTarget; rows: CompareRow[]; outcome: Record<string, string>;
+}) {
+  const [page, setPage] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  const openable = result.outputs !== "none";
+  const start = page * PAGE_SIZE;
+  const visible = rows.slice(start, start + PAGE_SIZE);
+  const turn = (to: number) => { setPage(to); setOpen(null); };
+  return (
+    <>
       {rows.length === 0 ? <Empty title="조건에 맞는 문항이 없습니다" /> : (
         <div className="tablewrap">
           <table>
@@ -326,7 +336,7 @@ function ItemList({ result, target, view, setView, listRef }: {
                     <td><span className={`badge ${CHANGES[row.change].badge}`}>{CHANGES[row.change].label}</span></td>
                     {openable && <td>{canOpenOutput(result.outputs, row.task) && (
                       <button type="button" className="btn plain sm" aria-expanded={expanded} aria-label={`${row.key} 출력 ${expanded ? "접기" : "보기"}`}
-                        onClick={() => go({ open: expanded ? null : row.key })}>{expanded ? "접기" : "보기"}</button>)}</td>}
+                        onClick={() => setOpen(expanded ? null : row.key)}>{expanded ? "접기" : "보기"}</button>)}</td>}
                   </tr>,
                   expanded && <tr key={`${row.key}/output`}><td colSpan={openable ? 7 : 6} className="cmp-detail"><ItemOutputs target={target} itemKey={row.key} /></td></tr>,
                 ];
@@ -338,11 +348,11 @@ function ItemList({ result, target, view, setView, listRef }: {
       {rows.length > PAGE_SIZE && (
         <div className="row small">
           <span className="muted">{count(rows.length)}건 중 {count(start + 1)}–{count(Math.min(rows.length, start + PAGE_SIZE))}</span>
-          <button type="button" className="btn plain sm" disabled={start === 0} onClick={() => go({ page: page - 1, open: null })}>이전</button>
-          <button type="button" className="btn plain sm" disabled={start + PAGE_SIZE >= rows.length} onClick={() => go({ page: page + 1, open: null })}>다음</button>
+          <button type="button" className="btn plain sm" disabled={start === 0} onClick={() => turn(page - 1)}>이전</button>
+          <button type="button" className="btn plain sm" disabled={start + PAGE_SIZE >= rows.length} onClick={() => turn(page + 1)}>다음</button>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
