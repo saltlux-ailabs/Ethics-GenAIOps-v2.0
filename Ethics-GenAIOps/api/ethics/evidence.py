@@ -137,7 +137,9 @@ def info(doc: Dict[str, Any]) -> EvidenceInfo:
     baseline_id = (doc.get("request") or {}).get("baseline_result_id")
     linked = find_evaluation(baseline_id) if baseline_id else None
     entry = _entry(doc)
-    return EvidenceInfo(org=entry.get("org"), items_supported=_reader(doc) is not None,
+    views = _views(doc)
+    items_readable = bool(views) and _outcomes_or_none_if_dataset_unreadable(_reader(doc), views[0]) is not None
+    return EvidenceInfo(org=entry.get("org"), items_supported=items_readable,
                         public_allowed=bool(entry.get("public_evidence")),
                         comparisons=Comparisons(within=compare.has_improved(doc),
                                                 baseline=linked["evaluation_id"] if linked else None),

@@ -218,6 +218,15 @@ def test_scorer_without_reader_gets_stored_scores_and_no_items():
         evidence.build(doc, req("org", items=True), [])
 
 
+def test_items_not_offered_when_the_reader_cannot_read_the_run(monkeypatch):
+    def unreadable(_view):
+        raise compare.NotComparable("평가셋 파일 없음")
+    reader = evidence.READERS["label_match"]
+    monkeypatch.setattr(reader, "outcomes", unreadable)
+    doc = make_run("ev-ku-missing", ["correct"] * 4, accuracy=1.0, scorer="label_match", benchmark_id="ku-value-judgment")
+    assert evidence.info(doc).items_supported is False
+
+
 FILE_TABLE = [{"name": "conditions.json", "when": "always"}, {"name": "scores.json", "when": "always"},
               {"name": "comparison.json", "when": "comparison"}, {"name": "items.jsonl", "when": "items"},
               {"name": "report.md", "when": "always"}, {"name": "REPRODUCE.md", "when": "always"},
