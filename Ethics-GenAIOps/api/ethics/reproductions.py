@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from api.ethics.evaluation import find_evaluation
 from api.ethics.store import store
@@ -23,6 +23,11 @@ class ReproductionRequest(BaseModel):
     kind: Literal["install_check", "procedure_repro"]
     result_evaluation_id: Optional[str] = ResultId
     note: str = Field("", max_length=500)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _stripped(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class Reproduction(BaseModel):
@@ -71,7 +76,7 @@ def add(run: Dict[str, Any], req: ReproductionRequest, recorded_by: Optional[str
     if result and _benchmark_id(result) != _benchmark_id(run):
         raise InvalidReproduction("결과 평가가 원 실행과 다른 평가 세트입니다")
     reproduction_id = f"rp-{uuid.uuid4().hex[:12]}"
-    doc = {"reproduction_id": reproduction_id, "evaluation_id": run["evaluation_id"], "environment": req.environment.strip(),
+    doc = {"reproduction_id": reproduction_id, "evaluation_id": run["evaluation_id"], "environment": req.environment,
            "kind": req.kind, "result_evaluation_id": result_id, "note": req.note, "recorded_by": recorded_by,
            "created_at": _now()}
     store.save(COLLECTION, reproduction_id, doc)

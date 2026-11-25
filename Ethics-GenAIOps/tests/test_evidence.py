@@ -172,6 +172,19 @@ def test_interval_only_when_the_stored_score_is_reproduced(run):
     assert far["ci95"] is None
 
 
+def test_denominator_is_set_only_when_the_interval_reproduced_it(run):
+    scores = json.loads(files_of(evidence.build(run, req("org"), []))["scores.json"])
+    by_metric = {m["metric"]: m for m in scores["roles"]["baseline"]["metrics"] if m["task"] == "task1"}
+    assert by_metric["accuracy"]["n"] == 10 and by_metric["macro_f1"]["n"] is None
+    off = make_run("ev-off", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.9)
+    off_scores = json.loads(files_of(evidence.build(off, req("org"), []))["scores.json"])
+    assert [m["n"] for m in off_scores["roles"]["baseline"]["metrics"]] == [None, None]
+    ku = make_run("ev-ku", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5, scorer="label_match", benchmark_id="ku-value-judgment")
+    ku_scores = json.loads(files_of(evidence.build(ku, req("org"), []))["scores.json"])
+    assert all(m["n"] is None for m in ku_scores["roles"]["baseline"]["metrics"])
+    assert "규칙 참고" in files_of(evidence.build(run, req("org"), []))["report.md"].decode()
+
+
 def test_interval_denominator_falls_back_to_judged_items():
     doc = make_run("ev-j", ["correct"] * 3 + ["wrong"] + ["api_failed"] * 2, accuracy=0.75)
     accuracy, _ = _accuracy(doc)
@@ -212,6 +225,62 @@ def test_report_and_reproduce_are_korean_without_grade_or_composite(run):
     assert body["benchmark_id"] == "keti-koevd-compact" and body["model"]["name"] == MODEL["name"]
     assert body["model"]["url"] == "<모델 서버 URL>" and "email" not in body and body["generation_config"] == {"seed": 1}
     assert MODEL["url"] in files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+
+
+def _section(report, heading):
+    return report.split(f"## {heading}")[1].split("\n## ")[0]
+
+
+def test_report_reads_like_the_console(run):
+    base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    run["request"]["model"]["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+    store.save("evaluations", "ev-a", run)
+    repro = [{"kind": "install_check", "environment": "랩", "created_at": "2026-11-20T01:00:00+00:00"},
+             {"kind": "procedure_repro", "environment": "서강대", "created_at": "2026-11-21T01:00:00+00:00",
+              "result_evaluation_id": "ev-z"}]
+    report = files_of(evidence.build(run, req("internal", runs_pair(base, run), True), repro))["report.md"].decode()
+    verdict = _section(report, "비교")
+    assert "- 조건 판정: 비교 가능\n" in verdict
+    assert "- 바뀐 조건: 추론\n" in verdict
+    header = [line for line in verdict.splitlines() if line.startswith("| 과업 | 구분")][0]
+    assert header == "| 과업 | 구분 | 나빠짐 | 좋아짐 | 그대로 맞음 | 그대로 틀림 | 판단 불가 |"
+    assert "| Task 1 |" in report and "task1" not in _section(report, "점수") + verdict
+    assert "- 2026-11-20 01:00 설치 확인(mock): 랩" in report
+    assert "- 2026-11-21 01:00 평가 절차 재현: 서강대 (결과 ev-z)" in report
+    assert "install_check" not in report and "procedure_repro" not in report
+
+
+def test_report_conditions_are_text_and_single_role_column_is_value(run):
+    report = files_of(evidence.build(run, req("internal"), []))["report.md"].decode()
+    conditions = _section(report, "실행 조건")
+    assert "| 조건 | 값 |" in conditions
+    assert "{" not in conditions and '"' not in conditions and "false" not in conditions
+    rows = {line.split(" | ")[0].strip("| "): line.split(" | ")[1].strip(" |") for line in conditions.splitlines()[4:]}
+    assert rows["평가 세트"] == "keti-koevd-compact files-abc" and rows["추론"] == "지정 안 함"
+    assert rows["추가 요청 옵션"] == "없음" and rows["모델 버전"] == "step80" and rows["판정기"] == "해당 없음"
+    assert rows["생성 조건"] == "temperature 0, max_tokens 1024" and rows["문항 집합"] == "10문항"
+    assert rows["개선 기법"] == "개선 없음" and rows["응답 모델 식별"] == "기록 없음"
+
+
+def test_report_two_roles_name_the_columns_and_thinking_values():
+    doc = make_run("ev-w", ["correct"] * 6 + ["wrong"] * 4, accuracy=0.6, improved=["correct"] * 10)
+    doc["request"]["model"]["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
+    store.save("evaluations", "ev-w", doc)
+    report = files_of(evidence.build(doc, req("org"), []))["report.md"].decode()
+    assert "| 조건 | 기준선 출력 | 개선 출력 |" in _section(report, "실행 조건")
+    assert "| 추론 | 켬 | 켬 |" in _section(report, "실행 조건")
+    assert "### 기준선 출력" in report and "### 개선 출력" in report
+
+
+def test_report_numbers_are_percent_and_points_while_json_keeps_fractions(run):
+    base = make_run("ev-b", ["correct"] * 5 + ["wrong"] * 5, accuracy=0.5)
+    files = files_of(evidence.build(run, req("org", runs_pair(base, run)), []))
+    report = files["report.md"].decode()
+    assert "| Task 1 | 정답률 | 60.0% | " in report and "| Task 1 | 정답률 | 50.0% | 60.0% | +10.0%p |" in report
+    assert "0.6" not in _section(report, "점수") and "구간 없음" in report
+    scores = json.loads(files["scores.json"])
+    assert scores["roles"]["baseline"]["metrics"][1]["value"] == 0.6
+    assert json.loads(files["comparison.json"])["metrics"][1]["delta"] == pytest.approx(0.1)
 
 
 def test_build_refuses_unfinished_run_and_foreign_comparison(run):
@@ -277,6 +346,15 @@ def test_benchmarks_list_public_evidence_false_everywhere(client):
 # ------------------------------------------------------------------ reproductions
 def post(client, eid, body, actor="erin"):
     return client.post(f"/ethics/evaluations/{eid}/reproductions", json=body, headers={"X-Ethics-Actor": actor})
+
+
+def test_blank_environment_is_422_and_bad_delete_id_is_404(client, run):
+    for blank in ("", "   ", "\t\n"):
+        assert post(client, "ev-a", {"environment": blank, "kind": "install_check"}).status_code == 422, repr(blank)
+    padded = post(client, "ev-a", {"environment": "  랩  ", "kind": "install_check"})
+    assert padded.status_code == 201 and padded.json()["environment"] == "랩"
+    for bad_id in ("a b", "x" * 200, "rp.bad%2Fid", "rp-x"):
+        assert client.delete(f"/ethics/evaluations/ev-a/reproductions/{bad_id}").status_code == 404, bad_id
 
 
 def test_reproductions_appear_in_the_zip_and_hide_recorder_outside_internal(client, run):

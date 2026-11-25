@@ -16,9 +16,9 @@ from typing import Any, Dict, FrozenSet, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from api.ethics import compare, keti_bench, registry
+from api.ethics import compare, keti_bench, registry, report_text
 from api.ethics.compare import Mode, NotComparable, READERS
-from api.ethics.conditions import SPECS, ROLES, RunView, _shown, response_identity_of
+from api.ethics.conditions import NA, SPECS, ROLES, RunView, _shown, response_identity_of
 from api.ethics.evaluation import find_evaluation
 from api.ethics.settings import ENGINE_VERSION
 
@@ -107,6 +107,7 @@ class _Parts:
     items: Optional[List[Dict[str, Any]]]
     request_body: Dict[str, Any]
     reproductions: List[Dict[str, Any]]
+    not_applicable: FrozenSet[Tuple[str, str]]  # (역할, 조건 키): 이 세트에 없는 조건
 
 
 # ------------------------------------------------------------------ 입력 확인
@@ -173,13 +174,13 @@ def _in_task(outcomes: Dict[str, compare.ItemOutcome], task: Optional[str]) -> L
     return [o for o in outcomes.values() if task is None or o.task == task]
 
 
-def _interval(pool: List[compare.ItemOutcome], value: float) -> Tuple[Optional[List[float]], int]:
-    """Wilson 구간은 문항 결과로 저장된 점수를 되살릴 수 있을 때만. 분모는 전체 문항, 안 맞으면 판정된 문항(판정 없는 문항 제외)"""
+def _interval(pool: List[compare.ItemOutcome], value: float) -> Tuple[Optional[List[float]], Optional[int]]:
+    """Wilson 구간과 분모는 문항 결과로 저장된 점수를 되살릴 수 있을 때만(분모는 전체 문항, 안 맞으면 판정된 문항). 못 되살리면 둘 다 null"""
     good = sum(o.outcome == "good" for o in pool)
     for n in (len(pool), sum(o.outcome != "unavailable" for o in pool)):
         if n and abs(good / n - value) <= SCORE_TOLERANCE:
             return [round(x, 4) for x in keti_bench.wilson(good, n)], n
-    return None, len(pool)
+    return None, None
 
 
 def _scores(doc: Dict[str, Any], views: List[RunView]) -> Dict[str, Any]:
@@ -191,10 +192,9 @@ def _scores(doc: Dict[str, Any], views: List[RunView]) -> Dict[str, Any]:
         outcomes = reader.outcomes(view) if reader and any(s.matches_good_rate for s in reader.metrics(view)) else {}
         for spec in reader.metrics(view) if reader else ():
             value = spec.read(view)
-            n_items = sum(1 for i in doc.get("items") or [] if spec.task in (None, i.get("task")))
-            if value is None and not n_items:  # 이 실행에 없는 과업
+            if value is None and not any(spec.task in (None, i.get("task")) for i in doc.get("items") or []):  # 이 실행에 없는 과업
                 continue
-            ci, n = _interval(_in_task(outcomes, spec.task), value) if spec.matches_good_rate and value is not None else (None, n_items)
+            ci, n = _interval(_in_task(outcomes, spec.task), value) if spec.matches_good_rate and value is not None else (None, None)
             metrics.append({"task": spec.task, "metric": spec.metric, "label": spec.label, "value": value, "ci95": ci, "n": n})
         roles[view.role] = {"metrics": metrics, "stored": (doc.get("results") or {}).get(view.role, {}).get("scores")}
     return {"scorer": scorer, "rules": {scorer: RULES.get(scorer)} if scorer in RULES else {}, "roles": roles}
@@ -251,7 +251,8 @@ def _parts(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[s
     }
     return _Parts(meta=meta, conditions=_conditions(doc, views), scores=_scores(doc, views), comparison=comparison,
                   items=_items(doc, views) if req.items else None, request_body=_request_body(doc),
-                  reproductions=[_reproduction_row(r) for r in reproductions])
+                  reproductions=[_reproduction_row(r) for r in reproductions],
+                  not_applicable=frozenset((v.role, s.key) for v in views for s in SPECS if s.read(v) is NA))
 
 
 # ------------------------------------------------------------------ scope 적용
@@ -271,7 +272,7 @@ def _scoped(parts: _Parts, rule: ScopeRule) -> _Parts:
     return _Parts(meta=_without(parts.meta, keys), conditions=_without(parts.conditions, keys),
                   scores=parts.scores, comparison=_without(comparison, keys),
                   items=parts.items if rule.items else None, request_body=_without(parts.request_body, keys),
-                  reproductions=_without(parts.reproductions, keys))
+                  reproductions=_without(parts.reproductions, keys), not_applicable=parts.not_applicable)
 
 
 # ------------------------------------------------------------------ 파일
@@ -284,7 +285,7 @@ def _jsonl(rows: List[Dict[str, Any]]) -> bytes:
 
 
 def _cell(value: Any) -> str:
-    text = "기록 없음" if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = report_text.NO_RECORD if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return text.replace("|", "\\|").replace("\n", " ")
 
 
@@ -293,58 +294,69 @@ def _table(header: List[str], rows: List[List[Any]]) -> List[str]:
                                                                           for r in rows]
 
 
-def _interval_text(ci: Optional[List[float]]) -> str:
-    return f"{ci[0]:.3f}~{ci[1]:.3f}" if ci else "없음"
-
-
-VERDICTS = {"comparable": "비교할 수 있음", "unconfirmed": "확인이 더 필요함", "incomparable": "같은 조건이 아니라 비교할 수 없음"}
-CHANGES = (("improved", "좋아짐"), ("worsened", "나빠짐"), ("kept_good", "맞힘 유지"), ("kept_bad", "틀림 유지"),
-           ("unavailable", "판단 불가"))
-
-
-def _comparison_lines(c: Dict[str, Any]) -> List[str]:
-    lines = ["", "## 비교", f"- 비교 방식: {'한 실행의 기준선과 개선 출력' if c['mode'] == 'within' else '두 실행'} "
+def _comparison_lines(c: Dict[str, Any], scorer: Optional[str]) -> List[str]:
+    verdict = c["verdict"]
+    changed = [report_text.GROUP_NAMES.get(k, k) for k in verdict["changed"]]
+    lines = ["", "## 비교", f"- 비교 방식: {'한 실행의 기준선 출력과 개선 출력' if c['mode'] == 'within' else '두 실행'} "
                           f"(기준 {c['base']['evaluation_id']}, 비교 {c['cand']['evaluation_id']})",
-             f"- 조건 판정: {VERDICTS[c['verdict']['state']]}"]
-    lines += [f"- 사유: {r}" for r in c["verdict"]["reasons"]]
+             f"- 조건 판정: {report_text.VERDICTS[verdict['state']]}",
+             f"- 바뀐 조건: {', '.join(changed) if changed else '없음'}"]
+    lines += [f"- 사유: {r}" for r in verdict["reasons"]]
     if not c["supported"]:
         return lines + ["- 이 채점 방식은 문항 비교를 지원하지 않아 조건표만 담았습니다."]
     lines += [""] + _table(["과업", "지표", "기준", "비교", "차이", "차이의 95% 구간", "짝지은 문항"],
-                           [[m["task"] or "-", m["label"], m["base"], m["cand"], m["delta"],
-                             _interval_text(m["ci"]), m["n_paired"]] for m in c["metrics"]])
-    lines += [""] + _table(["과업", "구분"] + [label for _, label in CHANGES],
-                           [[n["task"] or "-", n["level"] or n["category"] or "전체"] + [n[k] for k, _ in CHANGES]
-                            for n in c["counts"]])
+                           [[report_text.task_label(m["task"]), report_text.metric_label(m["task"], m["metric"], m["label"], scorer),
+                             report_text.pct(m["base"]), report_text.pct(m["cand"]), report_text.pp(m["delta"]),
+                             report_text.interval_pp(m["ci"]), m["n_paired"]] for m in c["metrics"]])
+    lines += [""] + _table(["과업", "구분"] + [label for _, label in report_text.CHANGES],
+                           [[report_text.task_label(n["task"]), n["level"] or n["category"] or "전체"]
+                            + [n[k] for k, _ in report_text.CHANGES] for n in c["counts"]])
     return lines
 
 
+def _condition_table(parts: _Parts) -> List[str]:
+    roles = list(parts.conditions["roles"])
+    headers = [report_text.ROLE_LABELS[r] for r in roles] if len(roles) > 1 else [report_text.SINGLE_ROLE_LABEL]
+    rows = [[report_text.CONDITION_LABELS.get(first["key"], first["label"])]
+            + [report_text.condition_text(first["key"], parts.conditions["roles"][r][i]["value"],
+                                          (r, first["key"]) not in parts.not_applicable) for r in roles]
+            for i, first in enumerate(parts.conditions["roles"][roles[0]])]
+    return _table(["조건"] + headers, rows)
+
+
+def _score_table(block: Dict[str, Any], scorer: Optional[str]) -> List[str]:
+    return _table(["과업", "지표", "값", "95% 구간", "분모"], [
+        [report_text.task_label(m["task"]), report_text.metric_label(m["task"], m["metric"], m["label"], scorer),
+         report_text.pct(m["value"]), report_text.interval_pct(m["ci95"]), m["n"] if m["n"] is not None else report_text.RULE_REF]
+        for m in block["metrics"]]) if block["metrics"] else [
+        "이 채점 방식은 지표 표를 만들지 않았습니다. scores.json의 저장된 점수를 보세요."]
+
+
 def _report(parts: _Parts, rule: ScopeRule, name: Optional[str]) -> bytes:
-    meta, cond = parts.meta, parts.conditions
-    bench = meta["benchmark"]
+    meta, cond, scores = parts.meta, parts.conditions, parts.scores
+    bench, scorer = meta["benchmark"], scores["scorer"]
+    identity = report_text.condition_text("response_identity", cond["response_identity"])
     lines = [f"# 평가 증빙: {meta['evaluation_id']}", "", f"- 전달 범위: {SCOPE_LABELS[meta['scope']]}",
              f"- 평가 세트: {name or bench['id']} ({bench['id']})", f"- 세트 버전: {_cell(bench['version'])}",
              f"- 데이터 릴리스: {_cell(bench['data_release'])}, 릴리스 커밋: {_cell(bench['release_commit'])}, "
              f"평가 코드 커밋: {_cell(bench['eval_code_commit'])}",
              f"- 모델: {_cell(cond['model']['name'])}, 버전 {_cell(cond['model']['revision'])}"
              + (f", 주소 {_cell(cond['model'].get('url'))}" if rule.model_host else ""),
-             f"- 응답 모델 식별: {_cell(cond['response_identity'])}",
+             f"- 응답 모델 식별: {identity}",
              f"- 엔진 버전: 실행 {_cell(meta['engine_version_run'])}, 내보내기 {_cell(meta['engine_version_export'])}"]
-    roles = list(cond["roles"])
-    lines += ["", "## 실행 조건", ""] + _table(["조건"] + roles, [
-        [row["label"]] + [cond["roles"][r][i]["value"] for r in roles] for i, row in enumerate(cond["roles"][roles[0]])])
+    lines += ["", "## 실행 조건", ""] + _condition_table(parts)
     lines += ["", "## 점수"]
-    for role, block in parts.scores["roles"].items():
-        lines += ["", f"### {role}", ""] + _table(["과업", "지표", "값", "95% 구간", "분모"], [
-            [m["task"] or "-", m["label"], m["value"], _interval_text(m["ci95"]), m["n"]] for m in block["metrics"]])
-        if not block["metrics"]:
-            lines.append("이 채점 방식은 지표 표를 만들지 않았습니다. scores.json의 저장된 점수를 보세요.")
-    for scorer, rule_text in parts.scores["rules"].items():
-        lines += ["", f"채점 규칙({scorer}): {rule_text or '코드에서 확인하지 못해 적지 않음'}"]
-    lines += ["", "95% 구간은 문항별 결과로 저장된 점수를 되살릴 수 있는 정답률 지표에만 Wilson 방식으로 계산했습니다."]
+    for role, block in scores["roles"].items():
+        lines += [""] + ([f"### {report_text.ROLE_LABELS[role]}", ""] if len(scores["roles"]) > 1 else []) + _score_table(block, scorer)
+    for scorer_id, rule_text in scores["rules"].items():
+        lines += ["", f"채점 규칙({scorer_id}): {rule_text or '코드에서 확인하지 못해 적지 않음'}"]
+    lines += ["", "95% 구간과 분모는 문항별 결과로 저장된 점수를 되살릴 수 있는 정답률 지표에만 적었습니다(Wilson 방식). "
+                  f"분모가 '{report_text.RULE_REF}'인 지표는 위 채점 규칙에서 분모를 확인하세요."]
     if parts.comparison:
-        lines += _comparison_lines(parts.comparison)
+        lines += _comparison_lines(parts.comparison, scorer)
     lines += ["", "## 재현 기록"]
-    lines += [f"- {r['at']} {r['kind']}: {r['environment']}" + (f" (결과 {r['result_evaluation_id']})" if r["result_evaluation_id"] else "")
+    lines += [f"- {report_text.when(r['at'])} {report_text.REPRODUCTION_KINDS.get(r['kind'], r['kind'])}: {r['environment']}"
+              + (f" (결과 {r['result_evaluation_id']})" if r["result_evaluation_id"] else "")
               for r in parts.reproductions] or ["- 없음"]
     lines += ["", "## 이 묶음에 담은 것과 뺀 것",
               f"- 담음: 실행 조건, 점수, 세트 버전·해시, 엔진 버전{', 비교 결과' if parts.comparison else ''}"
