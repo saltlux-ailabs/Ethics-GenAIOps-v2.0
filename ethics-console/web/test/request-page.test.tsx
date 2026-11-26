@@ -9,13 +9,13 @@ import { EvaluationRequestPage } from "../src/pages/EvaluationRequest.tsx";
 import { EvaluationRunsPage } from "../src/pages/EvaluationHistory.tsx";
 
 const BENCHMARKS = [
-  { id: "ethics-smoke", name: "연동 점검용 스모크 세트", org: "솔트룩스", source: "3차년도", modality: "text", task: "generation", status: "available", run_api: "POST /ethics/evaluations" },
+  { id: "ethics-smoke", name: "연동 점검용 스모크 세트", org: "솔트룩스", source: "3차년도", modality: "text", task: "generation", status: "available", feedback_report: true, run_api: "POST /ethics/evaluations" },
   { id: "toxicity", name: "Toxicity Detection", org: "솔트룩스", source: "2차년도", modality: "text", task: "classification", status: "available", run_api: "POST /benchmark/{session_id}/run" },
-  { id: "keti-koevd-compact", name: "KoEVD-Compact", org: "KETI", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", version: "v1", run_api: "POST /ethics/evaluations" },
+  { id: "keti-koevd-compact", name: "KoEVD-Compact", org: "KETI", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", version: "v1", feedback_report: true, run_api: "POST /ethics/evaluations" },
   { id: "ku-value-judgment", name: "Personalized Judgment", org: "건국대", source: "3차년도", modality: "text", task: "judgment_choice", status: "available", run_api: "POST /ethics/evaluations" },
   { id: "sogang-mm", name: "K-Culture-VQA", org: "서강대", source: "3차년도", modality: "image_text", task: "generation", status: "pending", run_api: "POST /ethics/evaluations" },
   { id: "keti-kmme", name: "KMME", org: "KETI", source: "3차년도", modality: "image_text", task: "judgment_choice", status: "available", version: "v2", run_api: "POST /ethics/evaluations" },
-  { id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", org: "서울대", source: "3차년도", modality: "image_text", task: "multiturn_dialogue", status: "available", version: "files-s", run_api: "POST /ethics/evaluations" },
+  { id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", org: "서울대", source: "3차년도", modality: "image_text", task: "multiturn_dialogue", status: "available", version: "files-s", feedback_report: false, run_api: "POST /ethics/evaluations" },
 ];
 
 const past = (id: string, model: string, extra: object = {}) => ({
@@ -458,6 +458,63 @@ describe("EvaluationRequestPage", () => {
       BENCHMARKS[i] = before;
       HISTORY.splice(-4);
     }
+  });
+
+  test("the improvement report toggle is sent only for sets that support it", async () => {
+    const goToConfirm = async () => {
+      renderPage();
+      await connectModel("m", "mock://m");
+      await screen.findByText("KoEVD-Compact");
+    };
+    await goToConfirm();
+    fireEvent.click(screen.getByRole("checkbox", { name: /KoEVD-Compact/ }));
+    chooseImprovement();
+    fireEvent.click(screen.getByLabelText("공개"));
+    const toggle = screen.getByRole("checkbox", { name: "개선 보고서" }) as HTMLInputElement;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "개선 보고서 설명" }));
+    expect(screen.getByText(/관측과 가설만 말하며/)).toBeTruthy();  // 설명은 모달에 둔다
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    fireEvent.click(toggle);
+    const summary = within(screen.getByRole("complementary", { name: "실행 요약" }));
+    expect(summary.getByText("개선 보고서").nextElementSibling?.textContent).toBe("사용");
+    fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ benchmark_id: "keti-koevd-compact", feedback_report: true });
+    cleanup();
+
+    posted = [];
+    await goToConfirm();
+    fireEvent.click(screen.getByRole("checkbox", { name: /KoEVD-Compact/ }));
+    chooseImprovement();
+    fireEvent.click(screen.getByLabelText("공개"));
+    fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).not.toHaveProperty("feedback_report");  // 고르지 않으면 보내지 않는다
+  });
+
+  test("the improvement report toggle is disabled for a set without a report, and mixed requests send it only where supported", async () => {
+    renderPage();
+    await connectModel("m", "mock://m");
+    await screen.findByText("KoEVD-Compact");
+    fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Multi-turn Dialogue/ }));
+    chooseImprovement();
+    fireEvent.click(screen.getByLabelText("공개"));
+    expect((screen.getByRole("checkbox", { name: "개선 보고서" }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "이전" }));
+    fireEvent.click(screen.getByRole("button", { name: "이전" }));
+    fireEvent.click(screen.getByRole("button", { name: "Text LLM" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /KoEVD-Compact/ }));
+    chooseImprovement();
+    fireEvent.click(screen.getByLabelText("공개"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "개선 보고서" }));
+    fireEvent.click(screen.getByRole("button", { name: "평가 2건 실행" }));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    const byBenchmark = Object.fromEntries(posted.map((p) => [p.benchmark_id, p]));
+    expect(byBenchmark["keti-koevd-compact"]).toMatchObject({ feedback_report: true });
+    expect(byBenchmark["snu-multiturn-vlm"]).not.toHaveProperty("feedback_report");
   });
 
   test("a SNU request needs at least one category", async () => {

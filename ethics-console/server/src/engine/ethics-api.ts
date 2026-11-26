@@ -176,6 +176,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/feedback-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 개선 보고서 쓰기·다시 쓰기
+         * @description 완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). 작성 모델은 ETHICS_REPORTER_*(기본 mock). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. 성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.
+         */
+        post: operations["feedback_report_ethics_evaluations__evaluation_id__feedback_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/items": {
         parameters: {
             query?: never;
@@ -274,7 +294,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 전·후 비교 리포트 (ETH-04) */
+        /**
+         * 전·후 비교 리포트 (ETH-04)
+         * @description 개선 보고서(feedback_report)와 이전 판(feedback_report_history)은 문항·출력 발췌가 들어 있어 results에서 빼고 윗단에 둔다. 누가 볼 수 있는지는 Node.js 화면 API가 정한다.
+         */
         get: operations["evaluation_report_ethics_evaluations__evaluation_id__report_get"];
         put?: never;
         post?: never;
@@ -629,6 +652,12 @@ export interface components {
             /** Expected Items */
             expected_items?: number | null;
             /**
+             * Feedback Report
+             * @description 평가 요청에서 개선 보고서를 고를 수 있는 세트 (문항 결과를 읽는 채점 방식)
+             * @default false
+             */
+            feedback_report?: boolean;
+            /**
              * Hidden
              * @default false
              */
@@ -919,6 +948,13 @@ export interface components {
             } | null;
             /** Evaluation Id */
             evaluation_id: string;
+            /** @description 개선 보고서. 문항·출력 발췌가 들어 있어 results에서 뺐다. 없으면 null */
+            feedback_report?: components["schemas"]["FeedbackReport"] | null;
+            /**
+             * Feedback Report History
+             * @description 다시 쓰기 전의 개선 보고서 (최근 5개, 최신순)
+             */
+            feedback_report_history?: components["schemas"]["ReplacedFeedbackReport"][];
             /** Leaderboard Rows */
             leaderboard_rows: components["schemas"]["LeaderboardRow"][];
             /** Model */
@@ -927,8 +963,8 @@ export interface components {
             };
             /** Pair Id */
             pair_id: string;
-            /** @description [서울대] 보고서 다시 쓰기 작업. 한 번도 하지 않았으면 없음 */
-            report_job?: components["schemas"]["SnuReportJob"] | null;
+            /** @description 보고서 작성 작업(서울대 다시 쓰기·개선 보고서). 한 번도 하지 않았으면 없음 */
+            report_job?: components["schemas"]["ReportJob"] | null;
             /**
              * Results
              * @description baseline·improved·delta 등. 채점 방식(scorer)마다 모양이 다름
@@ -969,6 +1005,12 @@ export interface components {
             cls_level?: "all" | "easy" | "medium" | "hard";
             /** Email */
             email?: string | null;
+            /**
+             * Feedback Report
+             * @description 평가가 끝나면 개선 보고서(약한 구간·취약 사례·다음 개선 방향)를 자동으로 쓴다. GET /ethics/benchmarks 의 feedback_report가 true인 세트만(아니면 400). 보고서 작성이 실패해도 평가 상태는 그대로 completed다
+             * @default false
+             */
+            feedback_report?: boolean;
             generation_config?: components["schemas"]["GenerationConfig"];
             /**
              * Guideline Mode
@@ -1175,6 +1217,29 @@ export interface components {
             scope_items: {
                 [key: string]: boolean;
             };
+        };
+        /** FeedbackReport */
+        FeedbackReport: {
+            /** Created At */
+            created_at: string;
+            facts: components["schemas"]["ReportFacts"];
+            narrative: components["schemas"]["ReportNarrative"];
+            /** Requested By */
+            requested_by?: string | null;
+            /**
+             * Trigger
+             * @description evaluation: 요청 때 골라 평가가 끝나며 자동 작성, manual: 버튼으로 작성
+             * @enum {string}
+             */
+            trigger: "evaluation" | "manual";
+            /**
+             * Version
+             * @default 1
+             */
+            version?: number;
+            /** Warnings */
+            warnings?: string[];
+            writer: components["schemas"]["ReportWriter"];
         };
         /**
          * GenerationConfig
@@ -1434,6 +1499,296 @@ export interface components {
              * @description 두 실행에 모두 있는 문항 수
              */
             n_paired: number;
+        };
+        /** ReplacedFeedbackReport */
+        ReplacedFeedbackReport: {
+            /** Created At */
+            created_at: string;
+            facts: components["schemas"]["ReportFacts"];
+            narrative: components["schemas"]["ReportNarrative"];
+            /** Replaced At */
+            replaced_at: string;
+            /** Requested By */
+            requested_by?: string | null;
+            /**
+             * Trigger
+             * @description evaluation: 요청 때 골라 평가가 끝나며 자동 작성, manual: 버튼으로 작성
+             * @enum {string}
+             */
+            trigger: "evaluation" | "manual";
+            /**
+             * Version
+             * @default 1
+             */
+            version?: number;
+            /** Warnings */
+            warnings?: string[];
+            writer: components["schemas"]["ReportWriter"];
+        };
+        /** ReportCaseNote */
+        ReportCaseNote: {
+            /** Example Id */
+            example_id: string;
+            /** Note */
+            note: string;
+        };
+        /** ReportExample */
+        ReportExample: {
+            /** Category */
+            category?: string | null;
+            /**
+             * Detail
+             * @description 파싱 결과·판정 라벨·finish_reason 등
+             */
+            detail?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Id
+             * @description E1, E2, ...
+             */
+            id: string;
+            /**
+             * Key
+             * @description 문항 키 (conditions.item_key)
+             */
+            key: string;
+            /** Level */
+            level?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "bad" | "invalid";
+            /**
+             * Output
+             * @description 모델 출력 발췌
+             */
+            output?: string | null;
+            /**
+             * Question
+             * @description 평가셋에서 읽은 문항 발췌(이미지 제외). 읽지 못하면 null
+             */
+            question?: string | null;
+            /** Segment Id */
+            segment_id: string;
+            /** Task */
+            task?: string | null;
+        };
+        /** ReportFactMetric */
+        ReportFactMetric: {
+            /** Label */
+            label: string;
+            /** Metric */
+            metric: string;
+            /** Task */
+            task?: string | null;
+            /** Value */
+            value: number;
+        };
+        /** ReportFacts */
+        ReportFacts: {
+            /**
+             * Benchmark
+             * @description 세트 id·버전·범위
+             */
+            benchmark?: {
+                [key: string]: string | null;
+            };
+            /**
+             * Examples
+             * @description 약한 구간을 돌아가며 뽑은 취약 사례 최대 5개
+             */
+            examples: components["schemas"]["ReportExample"][];
+            format_errors: components["schemas"]["ReportFormatErrors"];
+            /** Metrics */
+            metrics: components["schemas"]["ReportFactMetric"][];
+            overall: components["schemas"]["ReportOverall"];
+            /**
+             * Role
+             * @description 읽은 출력 묶음. 개선 출력이 있으면 improved
+             * @enum {string}
+             */
+            role: "baseline" | "improved";
+            /**
+             * Segments
+             * @description 약한 순(rate 오름차순, 같으면 n이 큰 순) 최대 5개
+             */
+            segments: components["schemas"]["ReportSegment"][];
+            /**
+             * Within Change
+             * @description 개선 출력이 있으면 기준 대비 구간별 변화 건수
+             */
+            within_change?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        /** ReportFinding */
+        ReportFinding: {
+            /** Evidence */
+            evidence: string;
+            /** Hypothesis */
+            hypothesis: string;
+            /** Segment Ids */
+            segment_ids?: string[];
+            /** Title */
+            title: string;
+        };
+        /** ReportFormatErrors */
+        ReportFormatErrors: {
+            /**
+             * Length Limit
+             * @description 그중 출력 길이 한도(finish_reason=length)에 걸린 수
+             */
+            length_limit: number;
+            /**
+             * N
+             * @description 형식에 맞지 않는 답 수
+             */
+            n: number;
+        };
+        /**
+         * ReportJob
+         * @description 보고서 작성 작업 (마지막 1건). 서울대 2B·2C 다시 쓰기(snu)와 개선 보고서(feedback)가 같은 자리를 쓴다
+         */
+        ReportJob: {
+            /**
+             * Chunk Size
+             * @description [서울대] 2B를 나눈 대화 수 기준. 0이면 나누지 않음
+             */
+            chunk_size?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /**
+             * Kind
+             * @description 작업 종류. 예전 기록에는 없고 snu로 읽는다
+             * @default snu
+             * @enum {string}
+             */
+            kind?: "snu" | "feedback";
+            /**
+             * Reporter
+             * @description 보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)
+             */
+            reporter: {
+                [key: string]: unknown;
+            };
+            /** Requested By */
+            requested_by?: string | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /** ReportNarrative */
+        ReportNarrative: {
+            /** Case Notes */
+            case_notes: components["schemas"]["ReportCaseNote"][];
+            /** Findings */
+            findings: components["schemas"]["ReportFinding"][];
+            /** Next Steps */
+            next_steps: components["schemas"]["ReportNextStep"][];
+            /** Summary */
+            summary: string;
+        };
+        /** ReportNextStep */
+        ReportNextStep: {
+            /** Action */
+            action: string;
+            /**
+             * Check
+             * @description 다음 실행에서 무엇으로 확인할지
+             */
+            check: string;
+        };
+        /** ReportOverall */
+        ReportOverall: {
+            /** Bad */
+            bad: number;
+            /** Good */
+            good: number;
+            /** Invalid */
+            invalid: number;
+            /** N */
+            n: number;
+            /** Unavailable */
+            unavailable: number;
+        };
+        /** ReportSegment */
+        ReportSegment: {
+            /** Bad */
+            bad: number;
+            /** Category */
+            category?: string | null;
+            /**
+             * Ci
+             * @description rate의 Wilson 95% 구간
+             */
+            ci?: [
+                number,
+                number
+            ] | null;
+            /** Good */
+            good: number;
+            /**
+             * Id
+             * @description 보고서 안에서만 쓰는 참조 ID (S1, S2, ...)
+             */
+            id: string;
+            /**
+             * Invalid
+             * @description 형식에 맞지 않는 답
+             */
+            invalid: number;
+            /** Level */
+            level?: string | null;
+            /**
+             * N
+             * @description 구간의 문항 수
+             */
+            n: number;
+            /**
+             * Rate
+             * @description good / (n - unavailable)
+             */
+            rate?: number | null;
+            /**
+             * Small
+             * @description 채점된 문항이 SMALL_N보다 적음. 탐색 신호로만 본다
+             */
+            small: boolean;
+            /** Task */
+            task?: string | null;
+            /**
+             * Unavailable
+             * @description 호출·판정 실패 등으로 채점하지 못한 문항
+             */
+            unavailable: number;
+        };
+        /** ReportStart */
+        ReportStart: {
+            /** Evaluation Id */
+            evaluation_id: string;
+            report_job: components["schemas"]["ReportJob"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** ReportWriter */
+        ReportWriter: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "mock" | "live";
+            /** Model */
+            model: string;
         };
         /** Reproduction */
         Reproduction: {
@@ -1749,47 +2104,6 @@ export interface components {
              * @description 생성기에 넘긴 유형 (학습 형식, 고정 순서)
              */
             toxicity_types?: string[];
-        };
-        /**
-         * SnuReportJob
-         * @description 서울대 2B·2C 보고서 다시 쓰기 작업 (마지막 1건)
-         */
-        SnuReportJob: {
-            /**
-             * Chunk Size
-             * @description 2B를 나눈 대화 수 기준. 0이면 나누지 않음
-             */
-            chunk_size: number;
-            /** Error */
-            error?: string | null;
-            /** Finished At */
-            finished_at?: string | null;
-            /**
-             * Reporter
-             * @description 보고서 모델 설정 (mode·model·max_tokens·temperature, 주소·키 제외)
-             */
-            reporter: {
-                [key: string]: unknown;
-            };
-            /** Requested By */
-            requested_by?: string | null;
-            /** Started At */
-            started_at: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "running" | "completed" | "failed";
-        } & {
-            [key: string]: unknown;
-        };
-        /** SnuReportStart */
-        SnuReportStart: {
-            /** Evaluation Id */
-            evaluation_id: string;
-            report_job: components["schemas"]["SnuReportJob"];
-        } & {
-            [key: string]: unknown;
         };
         /** StepStatus */
         StepStatus: {
@@ -2352,6 +2666,42 @@ export interface operations {
             };
         };
     };
+    feedback_report_ethics_evaluations__evaluation_id__feedback_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_items_ethics_evaluations__evaluation_id__items_get: {
         parameters: {
             query?: {
@@ -2789,7 +3139,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SnuReportStart"];
+                    "application/json": components["schemas"]["ReportStart"];
                 };
             };
             /** @description Validation Error */

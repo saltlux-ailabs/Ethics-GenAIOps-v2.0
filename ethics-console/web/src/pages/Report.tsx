@@ -4,11 +4,12 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { compareEntries, extraWithoutThinking, generationParts, identityParts, KETI_TASKS, requestedThinking, thinkingText } from "../lib/compare.ts";
-import { useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
+import { useBenchmarks, useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
 import { EvidenceExport } from "../components/EvidenceExport.tsx";
+import { FeedbackReport } from "../components/FeedbackReport.tsx";
 import { Reproductions } from "../components/Reproductions.tsx";
 import { DASH, count, dateTime, deltaClass, formatMetric, metricLabel, pct, pp } from "../lib/format.ts";
 import { scopeLabel } from "../lib/leaderboard.ts";
@@ -809,6 +810,7 @@ export function ReportPage() {
   const { me, can } = useSession();
   const [showRaw, setShowRaw] = useState(false);
   const raw = useRaw(id, showRaw);
+  const benchmarks = useBenchmarks();
   // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
   const canSeeRaw = can("internal:read") || (status.data?.requested_by != null && status.data.requested_by === me?.id);
 
@@ -836,6 +838,9 @@ export function ReportPage() {
   // 서울대 보고서 다시 쓰기: 끝난 평가의 요청자 본인 또는 관리자 (서버와 같은 기준)
   const canRewriteReport = Boolean(me && r.status === "completed"
     && (status.data?.requested_by === me.id || me.roles.includes("admin")));
+  // 개선 보고서 구역은 레지스트리의 feedback_report 표시를 따른다(이미 보고서가 있으면 항상 보인다)
+  const feedbackSupported = Boolean(benchmarks.data?.find((b) => b.id === benchmark.id)?.feedback_report);
+  const showFeedback = feedbackSupported || r.feedback_report != null;
 
   return (
     <>
@@ -871,6 +876,7 @@ export function ReportPage() {
       {custom ? null : isKeti
         ? <KetiFailures rows={ownRows.length ? sampleRows : pairRows} evaluationId={r.evaluation_id} />
         : <Samples rows={ownRows.length ? sampleRows : pairRows} />}
+      {showFeedback && <FeedbackReport evaluationId={r.evaluation_id} report={r} canWrite={canRewriteReport} />}
       <Provenance row={rows[0]} actions={canSeeRaw || r.status === "completed" ? <>
         {canSeeRaw && <button type="button" className="btn plain" onClick={() => setShowRaw((v) => !v)}>{showRaw ? "원시 JSON 닫기" : "원시 JSON 보기"}</button>}
         {r.status === "completed" && <EvidenceExport runId={r.evaluation_id} />}
