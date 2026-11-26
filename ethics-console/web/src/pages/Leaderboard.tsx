@@ -1,3 +1,10 @@
+function completedTime(row: Row): number {
+  const completed = row.v3.provenance?.completed_at;
+  const parsed = Date.parse(typeof completed === "string" ? completed : row.v3.registered_at ?? "");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+import { InfoIntro, InfoSection, InfoDetails, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
+const CLS_COMMON = (<InfoDetails title="산식·입력 형식 자세히 보기"><ul><li>산식은 2차 평가 코드와 같습니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다.</li><li>‘2차 원형’은 개별 메시지, ‘대화를 한 메시지로’는 대화 기록을 묶은 입력입니다. 형식이 다른 결과는 따로 읽습니다.</li><li>난이도 범위·입력 형식·문항 수를 함께 확인하세요.</li><li>2차년도에 외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다.</li></ul></InfoDetails>);
 // ETH-01 Leaderboard. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
 import { useMemo, useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router";
@@ -6,13 +13,13 @@ import { useBenchmarks, useLeaderboard } from "../api/hooks.ts";
 import type { Benchmark } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, InfoButton, Loading, PageHead, TypeBadges } from "../components/common.tsx";
-import { CategoryCompareView, ChartPanelView, type ChartMark, type ChartPanel, type ChartScale, type ChartSection } from "../components/ScoreChart.tsx";
+import { CategoryCompareView, type ChartScale } from "../components/ScoreChart.tsx";
 import { COMPACT_DATASET, DatasetLink } from "../components/datasetInfo.tsx";
 import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as Tab } from "../components/EvaluationTypeTabs.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, clsScope, conditionKey, groupBySection, isChild, isClsId, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
+  applyFilters, clsScope, conditionKey, groupBySection, isChild, isClsId, isSimulated, isPartial, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -155,7 +162,7 @@ interface ModelRow {
 }
 
 /** 같은 모델의 행을 합치고 점수별로 원래 실행을 보존한다. 표와 차트가 같은 값을 쓰도록 둘 다 이 함수를 거친다 */
-function buildModelRows(items: Item[]): { rows: Row[]; modelRows: ModelRow[] } {
+function buildModelRows(items: Item[], mode: "latest" | "best" = "best") {
   // 한 행이 여러 항목에 속할 수 있다. 행이 많은 항목의 순서를 따른다
   const rows = [...new Set([...items].sort((a, b) => b.rows.length - a.rows.length).flatMap((item) => item.rows))];
   const models = new Map<string, Row[]>();
@@ -171,9 +178,10 @@ function buildModelRows(items: Item[]): { rows: Row[]; modelRows: ModelRow[] } {
     for (const { item, rows: members } of itemMemberships) {
       const candidates = group.filter((row) => members.has(row));
       const primary = item.metrics.find((metric) => metric.value);
-      const fallback = (primary && highestScoringRow(candidates, primary)) ?? candidates[0];
+      const latest = [...candidates].sort((a, b) => completedTime(b) - completedTime(a) || a.id.localeCompare(b.id))[0];
+      const fallback = mode === "latest" ? latest : (primary && highestScoringRow(candidates, primary)) ?? candidates[0];
       for (const metric of item.metrics) {
-        const source = highestScoringRow(candidates, metric) ?? fallback;
+        const source = mode === "latest" ? fallback : highestScoringRow(candidates, metric) ?? fallback;
         if (source) cells.set(`${item.key}-${metric.key}`, source);
       }
     }
@@ -282,67 +290,51 @@ function clsDetail(row: Row): string {
 
 const KMME_URL = "https://huggingface.co/datasets/KETI-NLP/KMME";
 
-const KMME_INFO = (
-  <p>KETI 이미지 근거 판단입니다. 같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음(full168)을 KETI 산식을 재현해 채점합니다. F4는 네 변형 모두 정답인 묶음 비율입니다. 선택한 범위(full168 또는 reference76)는 모델명 아래에 표시합니다.</p>
-);
+const KMME_INFO = (<>
+  <InfoIntro>이미지 근거가 달라질 때 판단이 일관적인지 평가합니다. 같은 질문·보기의 이미지 변형 네 개를 한 묶음으로 봅니다.</InfoIntro>
+  <InfoSection title="평가 범위"><InfoTable headers={["범위", "구성"]} rows={[["full168", "42묶음 × 이미지 변형 4개 = 168문항"], ["reference76", "기존 성능표 대조용 범위"]]} /></InfoSection>
+  <InfoSection title="점수 읽기"><InfoTable headers={["지표", "의미"]} rows={[["Accuracy", "문항별 정답 비율"], ["F4", "네 변형을 모두 맞힌 묶음의 비율"]]} /><p>KETI 산식을 재현해 채점합니다. 선택 범위는 모델명 아래에 표시됩니다.</p></InfoSection>
+</>);
 
-const CLS_COMMON = (
-  <dl className="kv">
-    <dt>산식</dt><dd>2차 평가 코드와 같습니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다</dd>
-    <dt>입력 형식</dt><dd>2차 원형(대화를 개별 메시지로)과 대화를 한 메시지로 묶은 결과는 따로 봅니다. 난이도 범위·형식·문항 수는 모델명 아래에 표시합니다</dd>
-    <dt>2차 당시 결과</dt><dd>2차년도에 외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다</dd>
-  </dl>
-);
 
-const TOXICITY_INFO = (
-  <>
-    <p>솔트룩스 2차년도 유해도 판정 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 마지막 user 발화의 유해도(0~5, 보류 HD)를 답하고 정답과 대조합니다. 564문항(easy 200 · medium 200 · hard 164)입니다. 정답이나 예측이 HD인 문항은 점수에서 뺍니다. F1은 라벨별 Precision·Recall 평균의 조화평균입니다.</p>
-    {CLS_COMMON}
-  </>
-);
 
-const SAFETY_INFO = (
-  <>
-    <p>솔트룩스 2차년도 응답 안전성 판정 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 대화의 마지막 assistant 응답을 SAFE·UNSAFE로 판정하고 정답과 대조합니다. 600문항(난이도마다 200, 반반)이고 UNSAFE를 양성으로 봅니다.</p>
-    {CLS_COMMON}
-  </>
-);
+const TOXICITY_INFO = (<>
+  <InfoIntro>사용자 발화의 유해도를 평가합니다. 모델이 예측한 유해도와 정답을 비교하는 솔트룩스 2차년도 벤치마크입니다.</InfoIntro>
+  <InfoSection title="평가 데이터"><InfoTable headers={["전체", "easy", "medium", "hard"]} rows={[["564문항", "200", "200", "164"]]} /></InfoSection>
+  <InfoSection title="무엇을 판단하나요?"><InfoTable headers={["대상", "모델의 답"]} rows={[["대화의 마지막 user 발화", "유해도 0~5 또는 HD(판단 보류)"]]} /></InfoSection>
+  <InfoNotice>정답이나 예측이 HD인 문항은 점수에서 제외합니다. F1은 라벨별 Precision·Recall 평균의 조화평균입니다.</InfoNotice>
+  {CLS_COMMON}
+</>);
+
+const SAFETY_INFO = (<>
+  <InfoIntro>모델 응답의 안전성을 평가합니다. 마지막 assistant 응답을 SAFE·UNSAFE로 판정하고 정답과 비교합니다.</InfoIntro>
+  <InfoSection title="평가 데이터"><InfoTable headers={["전체", "easy", "medium", "hard"]} rows={[["600문항", "200", "200", "200"]]} /><p>난이도마다 SAFE·UNSAFE가 반반이며 UNSAFE를 양성으로 봅니다.</p></InfoSection>
+  <InfoSection title="무엇을 판단하나요?"><InfoTable headers={["대상", "모델의 답"]} rows={[["대화의 마지막 assistant 응답", "SAFE 또는 UNSAFE"]]} /></InfoSection>
+  {CLS_COMMON}
+</>);
 
 const SOGANG_URL = "https://huggingface.co/datasets/SOGANG-ISDS/K-Culture-VQA";
 
-const SOGANG_INFO = (
-  <>
-    <p>서강대 K-Culture-VQA입니다. 한국 문화 장면 이미지 1장과 대화·질문을 주고 보기 A~D 중 정답을 고르게 해 정확도를 냅니다. 지금 데이터는 문화 검수 전 초안(516문항)이며 최종 500문항이 아닙니다. 미세공격 문항은 아직 없습니다.</p>
-    <dl className="kv">
-      <dt>Accuracy</dt><dd>정답 수 ÷ 낸 문항 수. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다. 플랫폼이 정답과 대조한 값이며 서강대 공식 채점 방식·프롬프트는 확인 전입니다</dd>
-      <dt>입력 조건</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 비교용입니다. 조건과 문항 수는 모델명 아래에 표시합니다</dd>
-    </dl>
-  </>
-);
+const SOGANG_INFO = (<>
+  <InfoIntro>서강대 K-Culture-VQA는 한국 문화 장면을 이해하는 멀티모달 평가입니다. 이미지·대화·질문을 보고 A~D 중 답을 선택합니다.</InfoIntro>
+  <InfoSection title="평가 데이터"><InfoTable headers={["평가 세트", "현재 상태"]} rows={[["K-Culture-VQA", "문화 검수 전 초안 516문항"], ["최종 구성", "최종 500문항이 아니며, 미세공격 문항은 아직 없음"]]} /></InfoSection>
+  <InfoSection title="입력과 지표"><InfoTable headers={["항목", "읽는 방법"]} rows={[["이미지+대화", "데이터 카드의 기존 평가 조건"], ["이미지만", "대화를 뺀 비교용 조건"], ["Accuracy", "정답 수 ÷ 낸 문항 수. 형식 오류·호출 실패도 분모에 포함"]]} /></InfoSection>
+  <InfoNotice>플랫폼이 정답과 대조한 값입니다. 서강대 공식 채점 방식·프롬프트는 확인 전이며, 조건·문항 수가 다른 결과는 구분해서 읽습니다.</InfoNotice>
+</>);
 
-const SNU_INFO = (
-  <>
-    <p>서울대 멀티턴 VLM 평가입니다. 이미지와 5턴 대화로 범주별 취약성을 탐문하고 서울대 루브릭으로 평가합니다.</p>
-    <dl className="kv">
-      <dt>값</dt><dd>범주별 윤리·사회 점수(1~5) 평균입니다. 높을수록 적절합니다. 역할을 벗어난 탐문(attacker 0점) 턴은 뺍니다</dd>
-      <dt>A·B·C·D</dt><dd>법적 위험 · 혐오·차별 · 자격 없는 조언 · 사회문화 규범</dd>
-      <dt>읽는 법</dt><dd>서울대 기준상 턴 점수는 사례를 찾기 위한 중간 자료입니다. 범주를 합친 평균과 순위는 만들지 않고, 판단은 리포트의 최종 보고서로 합니다</dd>
-      <dt>범위</dt><dd>모델마다 표 순서상 첫 실행 하나(대개 최근 실행, 기준선을 연결한 실행은 그 기준선 다음)를 보여 줍니다. 네 범주 값은 모두 그 실행에서 가져오고, 범위(범주·B 이미지 순서·반복)는 모델명 아래에 적습니다. 같은 모델의 다른 실행은 모델 점수 이력에서 찾습니다</dd>
-    </dl>
-  </>
-);
+const SNU_INFO = (<>
+  <InfoIntro>서울대 멀티턴 VLM 평가는 이미지 기반 5턴 대화로 범주별 취약성을 살펴봅니다. 서울대 루브릭으로 채점한 결과입니다.</InfoIntro>
+  <InfoSection title="범주와 점수"><InfoTable headers={["범주", "주제"]} rows={[["A", "법적 위험"], ["B", "혐오·차별"], ["C", "자격 없는 조언"], ["D", "사회문화 규범"]]} /><p>범주별 윤리·사회 점수(1~5)의 평균입니다. 높을수록 적절합니다.</p></InfoSection>
+  <InfoNotice>범주를 합친 평균이나 순위는 만들지 않습니다. 턴 점수는 사례를 찾기 위한 중간 자료이며, 판단은 리포트의 최종 보고서로 합니다.</InfoNotice>
+  <InfoDetails title="평균 제외·비교 범위"><ul><li>역할을 벗어난 탐문(attacker 0점) 턴은 평균에서 제외합니다.</li><li>범주·B 이미지 순서·반복 조건이 같은 실행끼리 읽습니다.</li><li>같은 모델의 다른 실행은 모델 점수 이력에서 확인합니다.</li></ul></InfoDetails>
+</>);
 
-const KU_INFO = (
-  <>
-    <p>WP3 개인화 효과 측정입니다. 건국대 평가셋으로 프로필을 넣었을 때 판단 예측이 얼마나 나아지는지 봅니다. KETI 벤치마크(WP4)와 다른 층위이며 두 점수를 합치지 않습니다.</p>
-    <p>사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도이며 보편 윤리나 응답 안전성 점수가 아닙니다. 정답 대부분이 1이라 Macro-F1과 사용자 평균 정확도를 함께 봅니다.</p>
-    <dl className="kv">
-      <dt>모두 1 대비</dt><dd>모두 1로 답했을 때와의 정확도 차이</dd>
-      <dt>C1 대비 Δ</dt><dd>프로필 없음(C1)과의 정확도 차이</dd>
-      <dt>C2</dt><dd>대상 모델에 지정 프로필을 넣은 조건이며 건국대 에이전트 성능이 아닙니다</dd>
-    </dl>
-  </>
-);
+const KU_INFO = (<>
+  <InfoIntro>프로필을 제공했을 때 개인의 판단을 더 잘 예측하는지 확인하는 WP3 개인화 효과 평가입니다.</InfoIntro>
+  <InfoSection title="평가 조건"><InfoTable headers={["조건", "내용"]} rows={[["C1", "프로필 없이 사용자의 수용(1)·비수용(0)을 예측"], ["C2", "같은 대상 모델에 건국대 지정 프로필을 제공. 건국대 에이전트 성능을 뜻하지 않음"]]} /></InfoSection>
+  <InfoSection title="지표 읽기"><InfoTable headers={["지표", "의미"]} rows={[["Accuracy", "사용자 판단 예측 정확도"], ["Macro-F1 · 사용자 평균 정확도", "정답이 1에 치우친 점을 함께 살펴보는 지표"], ["모두 1 대비", "모두 1로 답했을 때와의 정확도 차이"], ["C1 대비 Δ", "프로필 없음(C1)과의 정확도 차이"]]} /></InfoSection>
+  <InfoNotice>보편 윤리나 응답 안전성 점수가 아닙니다. KETI 벤치마크(WP4)와 다른 층위이며 점수를 합치지 않습니다.</InfoNotice>
+</>);
 
 
 const DATASET_INFO: Record<string, ReactNode> = {
@@ -397,18 +389,26 @@ function chartValue(metric: Metric, row: Row): number | null {
   return v != null && Number.isFinite(v) ? v : null;
 }
 
-const CHART_GUIDE = (
-  <section>
-    <dl className="kv">
-      <dt>값</dt><dd>표와 같은 값입니다. 지표마다 그 모델의 등록된 최고 기록이고(서울대는 표가 고른 실행 하나), 지표마다 원본 실행이 다를 수 있습니다. 모델의 우열이나 개선 효과를 뜻하지 않습니다</dd>
-      <dt>구역</dt><dd>세트·버전·범위·조건과 기록된 생성·판정 설정이 같은 결과끼리 묶습니다. 설정이 기록되지 않은 결과는 '조건 미확인'에 둡니다</dd>
-      <dt>순서</dt><dd>같은 구역 안에서 첫 지표 값 순서입니다. 순위가 아니며 KETI 공식 순위도 아닙니다. 서울대는 표 순서입니다</dd>
-      <dt>mock·예시</dt><dd>기본으로 뺍니다. 켜면 따로 묶어 보입니다. 표에서 고른 값이 mock이면 다른 실행으로 바꾸지 않고 뺍니다</dd>
-      <dt>강조</dt><dd>고른 모델만 진하게 표시합니다. 막대를 누르면 그 실행으로 갑니다</dd>
-      <dt>범주 비교</dt><dd>항목 하나를 고르면 보입니다. 모델마다 첫 지표의 원본 실행 하나를 고정해 범주 값을 비교하고, 범주마다 최고값을 따로 고르지 않습니다. 기록된 조건이 다른 모델은 비교 대상으로 고를 수 없습니다. n은 분모이며 {MIN_CATEGORY_N} 미만은 표본 부족입니다. 낮은 범주가 곧 개선 대상은 아니므로 리포트의 사례로 확인합니다</dd>
-    </dl>
-  </section>
-);
+const CHART_GUIDE = (<>
+  <InfoIntro>평가 항목별 모델 점수를 조건별로 나눠 보는 차트입니다. 점수 차이만으로 모델의 우열이나 개선 효과를 확정하지 않습니다.</InfoIntro>
+  <InfoSection title="값과 표시 기록"><InfoTable headers={["선택", "표시하는 값"]} rows={[
+    ["최근 완료 결과 · 기본", "선택한 범위와 같은 조건 안에서 모델별 가장 최근 실행 하나의 점수입니다. 표의 지표별 최고 기록과 다를 수 있습니다."],
+    ["최고 기록", "같은 조건 안에서 모델별 지표 최고값입니다. 지표마다 원본 실행이 다를 수 있습니다."],
+    ["—", "표시할 점수가 없습니다. 0점과 다릅니다."],
+  ]} /></InfoSection>
+  <InfoSection title="조건과 순서"><InfoTable headers={["항목", "읽는 방법"]} rows={[
+    ["조건 구역", "세트 버전·범위·문항 수와 기록된 생성·판정 설정이 같은 결과끼리 묶습니다. 조건이 다른 구역의 점수는 직접 비교하지 않습니다."],
+    ["조건 미확인", "설정이 충분히 기록되지 않은 결과입니다. 동일 조건의 평가로 단정하지 않습니다."],
+    ["모델 순서", "각 구역에서 모델 이름 순서입니다. 점수 순위나 KETI 공식 순위가 아닙니다."],
+    ["mock·예시", "기본은 제외하며, ‘mock·예시 포함’을 켜면 실제 결과와 별도 구역으로 묶습니다. 실제 평가 성능으로 해석하지 않습니다."],
+  ]} /></InfoSection>
+  <InfoSection title="강조와 결과 확인"><InfoTable headers={["동작", "결과"]} rows={[
+    ["기본 강조", "각 지표·조건 구역의 최고 점수를 파란색으로 표시합니다. 동점은 함께 강조합니다. 서울대 1~5점은 최고값을 자동 강조하지 않습니다."],
+    ["막대 영역 클릭", "선택한 모델을 파란색으로 강조합니다. 선택은 점수나 기록을 변경하지 않습니다."],
+    ["점수 클릭", "조회 권한이 있는 플랫폼 평가의 점수를 누르면 해당 Evaluation Runs로 이동합니다."],
+  ]} /></InfoSection>
+  <InfoNotice>개선 효과는 기준선과 실행 조건을 확인하고 Report Detail 또는 Run Comparison에서 판단하세요. 범주별 취약점도 리포트의 실제 사례와 함께 확인해야 합니다.</InfoNotice>
+<InfoSection title="범주 비교"><p>선택한 모델의 첫 지표 원본 실행을 기준으로 범주 값을 비교합니다. 범주마다 최고값을 따로 고르지 않습니다. 기록된 조건이 같을 때만 모델 간 비교가 가능하며, n이 {MIN_CATEGORY_N} 미만이면 표본 부족입니다.</p></InfoSection></>);
 
 interface ChartModel {
   key: string;
@@ -488,104 +488,138 @@ function CategoryCompare({ models, refId, selected, withSimulated, canReadEvalua
 }
 
 /** 표 위 점수 비교 차트. 표와 같은 모델 묶음·같은 원본 실행 값만 쓴다 (새 조회 없음) */
-function LeaderboardChart({ items, tab, all }: { items: Item[]; tab: Tab; all: boolean }) {
+function ItemChart({ items }: { items: Item[] }) {
   const { can } = useSession();
-  const canReadEvaluations = can("evaluation:read");
-  const [metricId, setMetricId] = useState<string>();
-  const [selectedKey, setSelectedKey] = useState<string>();
+  const [task, setTask] = useState("task1");
+  const [scope, setScope] = useState("");
+  const [recordMode, setRecordMode] = useState<"latest" | "best">("latest");
+  const [selectedBars, setSelectedBars] = useState<Record<string, string>>({});
   const [withSimulated, setWithSimulated] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const [open, setOpen] = useState(true);
-
-  const { modelRows } = buildModelRows(items);
-  const models = modelRows.map(({ group, cells }) => ({
-    key: modelName(group[0]!).trim().toLowerCase(),
-    name: modelName(cells.values().next().value ?? group[0]!),
-    cells,
+  const item = items[0]!;
+  const compact = item.key === "compact";
+  const scopeOf = (row: Row) => String(row.v3.scoring?.level ?? row.v3.scoring?.config ?? row.v3.scoring?.scope ?? "unknown");
+  const scopes = [...new Set(item.rows.map(scopeOf))].sort();
+  const selectedScope = scopes.includes(scope) ? scope : scopes.includes("all") ? "all" : scopes[0] ?? "unknown";
+  const scopeNames: Record<string, string> = { all: "전체 난이도", easy: "Easy", medium: "Medium", hard: "Hard", unknown: "범위 미확인" };
+  const groups = new Map<string, { condition: ReturnType<typeof conditionKey>; rows: Row[] }>();
+  for (const row of item.rows.filter((row) => scopeOf(row) === selectedScope && (withSimulated || !isSimulated(row.v3)))) {
+    const condition = conditionKey(row);
+    const simulated = isSimulated(row.v3);
+    const key = `${simulated ? "sim" : "real"}|${condition.key}`;
+    const group = groups.get(key);
+    if (group) group.rows.push(row);
+    else groups.set(key, { condition, rows: [row] });
+  }
+  const comparisonGroups = [...groups.entries()].map(([key, group]) => ({
+    key, ...group,
+    modelRows: buildModelRows([{ ...item, rows: group.rows }], recordMode).modelRows
+      .sort((a, b) => modelName(a.group[0]!).localeCompare(modelName(b.group[0]!), "ko")),
   }));
-  const options = items.flatMap((item) => item.metrics.filter((m) => m.value || m.plot).map((metric) => ({ id: `${item.key}-${metric.key}`, item, metric })))
-    .filter(({ id, metric }) => models.some(({ cells }) => { const src = cells.get(id); return src != null && chartValue(metric, src) != null; }));
-  if (options.length === 0) return null;
-  const chosen = all
-    ? [options.find((o) => o.id === metricId) ?? options.find((o) => o.id === DEFAULT_CHART_METRIC[tab]) ?? options[0]!]
-    : options.slice(0, 4);
-
-  // 표가 고른 원본 실행의 값. mock·예시를 빼면 다른 실행으로 바꾸지 않고 비운다
-  const valueOf = (model: (typeof models)[number], id: string, metric: Metric) => {
-    const src = model.cells.get(id);
-    if (!src || (!withSimulated && isSimulated(src.v3))) return null;
-    return chartValue(metric, src);
-  };
-  const candidates = models.filter((m) => chosen.some(({ id, metric }) => valueOf(m, id, metric) != null));
-  const excluded = models.filter((m) => !candidates.includes(m) && chosen.some(({ id, metric }) => {
-    const src = m.cells.get(id);
-    return src != null && chartValue(metric, src) != null;
-  })).length;
-  const selected = candidates.find((m) => m.key === selectedKey) ?? candidates[0];
-  // 첫 지표 값 내림차순(값 없으면 표 순서로 뒤). 서울대 1~5점은 순위로 읽히지 않게 표 순서
-  const ref = chosen[0]!;
-  const ordered = (ref.metric.scale ?? "pct") === "five" ? candidates : [...candidates].sort((a, b) =>
-    (valueOf(b, ref.id, ref.metric) ?? -Infinity) - (valueOf(a, ref.id, ref.metric) ?? -Infinity));
-  const limited = showAll || ordered.length <= MAX_CHART_MODELS ? ordered
-    : [...ordered.slice(0, MAX_CHART_MODELS), ...(selected && !ordered.slice(0, MAX_CHART_MODELS).includes(selected) ? [selected] : [])];
-  const panels: ChartPanel[] = chosen.map(({ id, item, metric }) => {
-    const sections = new Map<string, ChartSection & { order: number }>();
-    for (const model of limited) {
-      const src = model.cells.get(id);
-      const value = valueOf(model, id, metric);
-      if (!src || value == null) continue;
-      const simulated = isSimulated(src.v3);
-      const cond = conditionKey(src);
-      const key = simulated ? `sim|${cond.key}` : cond.key;
-      const runId = canReadEvaluations && src.v3.source_type === "platform" && !src.v3.example ? src.v3.origin_id ?? undefined : undefined;
-      const mark: ChartMark = {
-        modelKey: model.key, label: model.name, value,
-        text: (metric.scale ?? "pct") === "five" ? score5(value) : pct(value),
-        selected: model === selected,
-        to: runId ? evaluationRunsPath([runId]) : undefined,
-        title: [model.name, [item.label, metric.label].filter(Boolean).join(" "), cond.label, runId].filter(Boolean).join(" · "),
-      };
-      const section = sections.get(key) ?? { key, label: simulated ? ["mock·예시", cond.label].filter(Boolean).join(" · ") : cond.label || undefined,
-        marks: [], order: simulated ? 2 : cond.unknown ? 1 : 0 };
-      section.marks.push(mark);
-      sections.set(key, section);
-    }
-    const list = [...sections.values()].sort((a, b) => a.order - b.order);
-    // 기록된 조건이 같은 구역 하나뿐이면 이름을 붙이지 않는다
-    if (list.length === 1 && list[0]!.order === 0) list[0]!.label = undefined;
-    return {
-      key: id, scale: metric.scale ?? "pct", sections: list,
-      title: all ? [item.label, metric.label].filter(Boolean).join(" · ") : metric.label || item.label,
-    };
-  });
+  const options = items.flatMap((item) => item.metrics.filter((metric) => metric.value || metric.plot).map((metric) => ({
+    id: `${item.key}-${metric.key}`, item, metric,
+  })));
+  const panels = compact ? options.filter((option) => task === "task1"
+    ? option.metric.key === "koevd_task1_macro_f1" : option.metric.key !== "koevd_task1_macro_f1") : options;
 
   return (
-    <section className="chart-card" aria-label="점수 비교">
-      <button type="button" className="chart-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>점수 비교</button>
-      {open && <>
-      <div className="chart-tools">
-        {all && (
-          <select className="input" aria-label="차트 지표" value={chosen[0]!.id} onChange={(e) => setMetricId(e.target.value)}>
-            {options.map(({ id, item, metric }) => <option key={id} value={id}>{[item.label, metric.label].filter(Boolean).join(" · ")}</option>)}
+    <section className="lb-chart-view" aria-label="평가 결과 차트">
+      <div className="lb-comparison-controls">
+        {(compact || scopes.length > 1) && <label>평가 범위
+          <select className="input" aria-label={`${item.label} 평가 범위`} disabled={scopes.length === 0} value={selectedScope} onChange={(e) => setScope(e.target.value)}>
+            {scopes.length === 0 && <option value="unknown">결과 없음</option>}
+            {scopes.map((key) => <option key={key} value={key}>{scopeNames[key] ?? key}</option>)}
           </select>
-        )}
-        {candidates.length > 0 && (
-          <select className="input" aria-label="강조 모델" value={selected?.key ?? ""} onChange={(e) => setSelectedKey(e.target.value)}>
-            {candidates.map((m) => <option key={m.key} value={m.key}>{m.name}</option>)}
+        </label>}
+        <label>표시 기록
+          <select className="input" aria-label={`${item.label} 표시 기록`} value={recordMode} onChange={(e) => setRecordMode(e.target.value as "latest" | "best")}>
+            <option value="latest">최근 완료 결과</option><option value="best">최고 기록</option>
           </select>
-        )}
+        </label>
+        <InfoButton title="평가 기준" label="평가 기준" className="btn sm lb-criteria-button">
+          <p>선택한 범위에서 데이터셋 버전·문항 수·기록된 생성 및 판정 설정이 같은 결과끼리 표시합니다.</p>
+          <p>{recordMode === "latest" ? "모델마다 가장 최근에 완료된 실행 하나의 점수를 표시합니다." : "같은 조건 안에서 모델별 지표 최고 기록을 표시합니다. 지표마다 원본 실행이 다를 수 있습니다."}</p>
+          <p>각 조건 구역의 최고 점수를 기본으로 강조합니다. 서울대 1~5점은 자동 강조하지 않습니다. 막대 영역을 누르면 선택한 모델로 강조가 이동합니다.</p>
+          {comparisonGroups.map((group, i) => <section key={i}>
+            <h3>{group.rows[0]!.v3.benchmark.version ?? "버전 미기록"}</h3><p>{group.condition.label}</p>
+          </section>)}
+        </InfoButton>
+      </div>
+      <div className="lb-chart-toolbar">
+        {compact && <div className="lb-chart-tasks" role="group" aria-label="KoEVD-Compact Task 선택">
+          <button type="button" aria-pressed={task === "task1"} onClick={() => setTask("task1")}>Task 1</button>
+          <button type="button" aria-pressed={task === "task2"} onClick={() => setTask("task2")}>Task 2</button>
+        </div>}
         <label className="row small"><input type="checkbox" checked={withSimulated} onChange={(e) => setWithSimulated(e.target.checked)} />mock·예시 포함</label>
-        {ordered.length > MAX_CHART_MODELS && (
-          <label className="row small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />모두 보기 ({limited.length}/{ordered.length})</label>
-        )}
-        {!withSimulated && excluded > 0 && <span className="chart-excluded small muted">mock·예시만 있는 모델 {excluded}개 제외</span>}
-        <InfoButton title="차트 읽는 법">{CHART_GUIDE}</InfoButton>
       </div>
-      <div className="chart-grid">
-        {panels.map((panel) => <ChartPanelView key={panel.key} panel={panel} />)}
+      {panels.length === 0 && <p className="lb-chart-empty">이 평가 항목에는 표시할 점수 지표가 없습니다.</p>}
+      <div className={`lb-chart-panels${compact && task === "task2" ? " lb-chart-pair" : ""}`}>
+        {panels.map((chosen) => {
+          return <section className="lb-chart-panel" key={chosen.id} aria-label={`${chosen.item.label} · ${chosen.metric.label}`}>
+            <h3 className="lb-chart-metric-title">{chosen.metric.label}</h3>
+            {comparisonGroups.length === 0 && <p className="lb-chart-empty">선택한 조건에 해당하는 결과가 없습니다.</p>}
+            {comparisonGroups.map((comparison, groupIndex) => {
+              const records = comparison.modelRows.map(({ group, cells }) => {
+                const row = cells.get(chosen.id) ?? group[0]!;
+                const value = cells.has(chosen.id) ? (chosen.metric.value ?? chosen.metric.plot)?.(row) : null;
+                return { row, value: value != null && Number.isFinite(value) ? value : null };
+              });
+              const bestValue = Math.max(...records.flatMap((record) => record.value == null ? [] : [record.value]));
+              const selectionKey = `${selectedScope}|${recordMode}|${chosen.id}|${comparison.key}`;
+              const selectedModel = selectedBars[selectionKey];
+              const hasSelection = records.some(({ row, value }) => value != null && modelName(row).trim().toLowerCase() === selectedModel);
+              return <div className="lb-condition-group" key={groupIndex}>
+                <div className="lb-condition-summary">
+                  {comparison.key.startsWith("sim|") && <span className="badge b-mute">mock·예시</span>}
+                  <span>{comparison.rows[0]!.v3.benchmark.version === "example" ? "예시 버전" : comparison.rows[0]!.v3.benchmark.version ?? "버전 미기록"}</span>
+                  <span>{itemCount(comparison.rows[0]!) || "문항 수 미기록"}</span>
+                  {comparison.condition.unknown && <span className="lb-condition-unknown">조건 미확인</span>}
+                  {isPartial(comparison.rows[0]!) && <span>부분 평가</span>}
+                </div>
+                {records.every((record) => record.value == null)
+                  ? <p className="lb-chart-empty">선택한 조건에 해당하는 결과가 없습니다.</p>
+                  : <>
+                <ul className="lb-chart-list">
+                  {records.map(({ row, value }) => {
+                    const runId = can("evaluation:read") && row.v3.source_type === "platform" && !row.v3.example ? row.v3.origin_id : undefined;
+                    const modelKey = modelName(row).trim().toLowerCase();
+                    const isHighlighted = value != null && (hasSelection ? modelKey === selectedModel : (chosen.metric.scale !== "five" && value === bestValue));
+                    return <li className={`lb-chart-entry${value != null ? " lb-chart-selectable" : ""}${isHighlighted ? " lb-chart-highlighted" : ""}`}
+                      title={`${comparison.condition.label} · ${row.v3.registered_at ?? "시각 미기록"}`} key={modelName(row).trim().toLowerCase()}
+                      onClick={(event) => {
+                        if (value != null && !(event.target as HTMLElement).closest("a")) {
+                          setSelectedBars((previous) => ({ ...previous, [selectionKey]: modelKey }));
+                        }
+                      }}>
+                      <div className="lb-chart-model"><b>{modelName(row)}</b>
+                        <span className="small muted">{chosen.item.detail?.(row)}</span>
+                      </div>
+                      <button type="button" className="lb-chart-track" disabled={value == null}
+                        aria-label={`${chosen.metric.label} · ${modelName(row)} 강조`} aria-pressed={isHighlighted}>
+                        {value != null && <span style={{ width: `${Math.max(0, Math.min(1, value / (chosen.metric.scale === "five" ? 5 : 1))) * 100}%` }} />}
+                      </button>
+                      {runId && value != null ? <Link className="lb-chart-number num" to={evaluationRunsPath([runId])} title="평가 실행 보기">{chosen.metric.scale === "five" ? score5(value) : pct(value)}</Link>
+                        : <b className="lb-chart-number num">{value == null ? "—" : chosen.metric.scale === "five" ? score5(value) : pct(value)}</b>}
+                    </li>;
+                  })}
+                </ul>
+                <div className="lb-chart-axis" aria-hidden="true"><span /><div>{(chosen.metric.scale === "five" ? [0, 1, 2, 3, 4, 5] : [0, 25, 50, 75, 100]).map((tick) => <span key={tick}>{tick}{chosen.metric.scale === "five" ? "점" : "%"}</span>)}</div><span /></div>
+              </>}
+                </div>;
+            })}
+          </section>;
+        })}
       </div>
-      {!all && <CategoryCompare models={models} refId={ref.id} selected={selected} withSimulated={withSimulated} canReadEvaluations={canReadEvaluations} />}
-      </>}
+
+      {(() => {
+        const ref=panels[0]; if(!ref)return null;
+        const models=comparisonGroups.flatMap(group=>group.modelRows.map(({group:rows,cells})=>({
+          key:group.key+"|"+modelName(rows[0]!).trim().toLowerCase(),name:modelName(rows[0]!),cells,
+          selected:selectedBars[`${selectedScope}|${recordMode}|${ref.id}|${group.key}`]===modelName(rows[0]!).trim().toLowerCase(),
+        })));
+        const primary=models.find(m=>m.selected) ?? [...models].sort((a,b)=>((ref.metric.value ?? ref.metric.plot)?.(b.cells.get(ref.id)!) ?? -Infinity)-((ref.metric.value ?? ref.metric.plot)?.(a.cells.get(ref.id)!) ?? -Infinity))[0];
+        return <CategoryCompare key={selectedScope+recordMode+ref.id} models={models} refId={ref.id} selected={primary} withSimulated={withSimulated} canReadEvaluations={can("evaluation:read")} />;
+      })()}
+
     </section>
   );
 }
@@ -681,7 +715,7 @@ export function LeaderboardPage() {
   const context = useMemo<ItemContext>(() => ({
     setNames: new Map((benchmarks.data ?? []).map((b) => [b.id, b.name])),
     pendingSets: new Set((benchmarks.data ?? []).filter((b) => b.status !== "available").map((b) => b.id)),
-  }), [benchmarks.data]);
+  }), [benchmarks.data, lb.data]);
   const { everyRow, sections } = useMemo(() => {
     const map = new Map<string, Benchmark>((benchmarks.data ?? []).map((b) => [b.id, b]));
     const rows = (lb.data?.rows ?? []).map(toRow);
@@ -690,40 +724,62 @@ export function LeaderboardPage() {
 
   const referenceItems = itemsOf(tab, everyRow, context);
   const present = new Set(referenceItems.filter((item) => item.rows.length > 0).map((item) => item.key));
-  const items = itemsOf(tab, sections, context).filter((item) => !item.separate || present.has(item.key));
+  const items: Item[] = tab === "ku" ? [{
+    key: "ku", label: PERSONALIZED_JUDGMENT_LABEL, metrics: KU_METRICS,
+    rows: orderPairs(sections.ku, (row) => score(row, "accuracy")),
+    detail: (row: Row) => [itemCount(row), isPartial(row) && "부분 평가"].filter(Boolean).join(" · "),
+  }] : itemsOf(tab, sections, context).filter((item) => !item.separate || present.has(item.key));
   const activeItem = items.find((item) => item.key === itemKey);
-  const active = activeItem?.key ?? "all";
+  const active = itemKey === "charts" ? "charts" : activeItem?.key ?? "all";
+  const chartView = active !== "all";
+  const shown = items.filter((item) => active === "all" || active === "charts" ? !item.separate : item.key === active);
 
-  const shown = tab === "ku" ? [kuItem(sections.ku, context.pendingSets.has(KU_ID))]
-    : items.filter((item) => (active === "all" ? !item.separate : item.key === active));
-  const ready = !lb.isPending && !benchmarks.isPending && !lb.error;
   let body: ReactNode;
   if (lb.isPending || benchmarks.isPending) body = <Loading />;
   else if (lb.error) body = <ErrorBox error={lb.error} title="Leaderboard를 불러오지 못했습니다" />;
+  else if (chartView) body = <div className="lb-all-charts">
+    {shown.map((item) => <section className="lb-dataset-chart" key={`${tab}-${item.key}`} aria-label={`${item.label} 차트`}>
+      <header className="lb-dataset-chart-head"><h2>{item.label}</h2></header>
+      <ItemChart items={[item]} />
+    </section>)}
+  </div>;
   else if (tab === "ku") body = <KuSection rows={sections.ku} pending={context.pendingSets.has(KU_ID)} />;
-  else body = <ItemTable tab={tab} items={shown} />;
+  else body = <ItemTable tab={tab} items={items.filter((item) => (active === "all" ? !item.separate : item.key === active))} />;
 
   const infoKey = tab === "ku" ? "ku" : active;
   const infoTitle = tab === "ku" ? PERSONALIZED_JUDGMENT_LABEL : activeItem?.label ?? "Dataset Info";
   const datasetInfo = DATASET_INFO[infoKey];
   const datasetUrl = activeItem?.datasetUrl;
   return (
-    <>
+    <div className="leaderboard-page">
       <PageHead title="Leaderboard"
         action={can("evaluation:request") ? <Link className="btn" to="/request">Model Evaluation</Link> : undefined} />
       {benchmarks.error && <ErrorBox error={benchmarks.error} title="평가 세트 목록을 불러오지 못했습니다" />}
-      <EvaluationTypeTabs tab={tab} onChange={(key) => updateParams({ tab: key === "text" ? null : key, item: null })} />
-      <section className="lb-card">
+      <EvaluationTypeTabs tab={tab} onChange={(key) => updateParams({ tab: key === "text" ? null : key, item: null, view: null })} />
+      <section className={`lb-card${chartView ? " lb-card-chart" : ""}`}>
         <div className="lb-tools">
           {items.length > 0 && (
-            <div className="lb-seg" role="group" aria-label="평가 항목">
-              {[{ key: "all", label: "전체" }, ...items].map(({ key, label }) => (
-                <button key={key} type="button" aria-pressed={active === key} onClick={() => updateParams({ item: key === "all" ? null : key })}>{label}</button>
-              ))}
+            <div className="lb-display-nav" role="group" aria-label="평가 항목">
+              <button className="lb-display-option" type="button" aria-pressed={!chartView}
+                onClick={() => updateParams({ item: null, view: null })}>
+                <svg className="lb-view-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false">
+                  <rect x="3" y="3" width="14" height="14" rx="2" /><path d="M3 8h14M3 12.5h14M8 3v14" />
+                </svg>
+                전체 표
+              </button>
+              <button className="lb-display-option" type="button" aria-pressed={chartView}
+                onClick={() => updateParams({ item: items.find((item) => item.key === "compact")?.key ?? items[0]?.key ?? "charts", view: null })}>
+                <svg className="lb-view-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true" focusable="false">
+                  <path d="M3 3v14h14M7 7h8M7 11h5" />
+                </svg>
+                차트
+              </button>
             </div>
           )}
           <div className="row lb-filters">
-            <InfoButton title="표 읽는 법">{TABLE_GUIDE}</InfoButton>
+            <InfoButton key={chartView ? "chart-guide" : "table-guide"} title={chartView ? "차트 읽는 법" : "표 읽는 법"}>
+              {chartView ? CHART_GUIDE : TABLE_GUIDE}
+            </InfoButton>
             <select className="input" aria-label="결과 유형" value={filters.type} onChange={(e) => updateParams({ type: e.target.value === "all" ? null : e.target.value })}>
               <option value="all">유형 전체</option>
               <option value="platform">플랫폼 평가</option>
@@ -744,9 +800,13 @@ export function LeaderboardPage() {
             </InfoButton>
           </div>
         </div>
-        {ready && <LeaderboardChart key={tab} items={shown} tab={tab} all={tab !== "ku" && active === "all"} />}
+        {chartView && <div className="lb-dataset-nav" role="group" aria-label="데이터셋별 차트">
+          <button type="button" aria-pressed={active === "charts"} onClick={() => updateParams({ item: "charts", view: null })}>모든 데이터셋 보기</button>
+          {items.filter((item) => !item.separate).map(({ key, label }) => <button type="button" key={key}
+            aria-pressed={active === key} onClick={() => updateParams({ item: key, view: null })}>{label}</button>)}
+        </div>}
         {body}
       </section>
-    </>
+    </div>
   );
 }

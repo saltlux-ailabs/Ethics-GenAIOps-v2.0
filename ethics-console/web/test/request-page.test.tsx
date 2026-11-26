@@ -181,9 +181,9 @@ describe("EvaluationRequestPage", () => {
     await screen.findByRole("textbox", { name: "모델 이름" });
     fireEvent.click(screen.getByRole("button", { name: "Model Evaluation 설명" }));
     const dialog = screen.getByRole("dialog", { name: "Model Evaluation" });
-    const entry = [...dialog.querySelectorAll("dt")].find((dt) => dt.textContent === "모델 버전")!;
+    const entry = within(dialog).getByRole("rowheader", { name: "모델 버전" });
     expect(entry.nextElementSibling?.textContent).toContain("Run Comparison");
-    expect(entry.nextElementSibling?.textContent).toContain("모델 버전을 확인");
+    expect(entry.nextElementSibling?.textContent).toContain("모델 버전 미확인");
   });
 
   test("sets that can be requested come first", async () => {

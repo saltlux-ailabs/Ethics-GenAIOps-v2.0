@@ -226,9 +226,9 @@ export const canOpenOutput = (outputs: CompareOutputs, task: string | null | und
 
 const CHANGE_ORDER: Change[] = ["worsened", "improved", "kept_bad", "kept_good", "unavailable"];
 
-export type ChangeFilter = Change | "all";
+export type ChangeFilter = Change | "unchanged" | "all";
 export const FILTERS: [ChangeFilter, string][] = [
-  ["worsened", CHANGES.worsened.label], ["improved", CHANGES.improved.label], ["kept_good", CHANGES.kept_good.label],
+  ["worsened", CHANGES.worsened.label], ["improved", CHANGES.improved.label], ["unchanged", "변화 없음"], ["kept_good", CHANGES.kept_good.label],
   ["kept_bad", CHANGES.kept_bad.label], ["unavailable", CHANGES.unavailable.label], ["all", "전체"],
 ];
 
@@ -236,7 +236,7 @@ export interface ListFilter { filter: ChangeFilter; task: string; level: string 
 
 export function filterRows(rows: readonly CompareRow[], { filter, task, level }: ListFilter): CompareRow[] {
   return rows.filter((row) =>
-    (filter === "all" || row.change === filter) && (!task || row.task === task) && (!level || row.level === level));
+    (filter === "all" || row.change === filter || (filter === "unchanged" && (row.change === "kept_good" || row.change === "kept_bad"))) && (!task || row.task === task) && (!level || row.level === level));
 }
 
 export function sortRows(rows: readonly CompareRow[]): CompareRow[] {
@@ -256,6 +256,7 @@ export function filterCounts(rows: readonly CompareRow[], where: Pick<ListFilter
     kept_good: scoped.filter((row) => row.change === "kept_good").length,
     kept_bad: scoped.filter((row) => row.change === "kept_bad").length,
     unavailable: scoped.filter((row) => row.change === "unavailable").length,
+    unchanged: scoped.filter((row) => row.change === "kept_good" || row.change === "kept_bad").length,
     all: scoped.length,
   };
 }

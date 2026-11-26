@@ -168,7 +168,7 @@ describe("evaluation request", () => {
     const tox = bench("toxicity", { task: "classification" }) as unknown as Parameters<typeof buildRequest>[1];
     const base = { ...selectBenchmark(DEFAULT_DRAFT, tox!), modelName: "m", modelUrl: "mock://m", improvement: "safety_guideline" as const };
     expect(buildRequest(base, tox).body).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "all", cls_input_format: "messages" });
-    expect(buildRequest({ ...base, clsLevel: "hard", clsInputFormat: "transcript", limit: "20" }, tox).body)
+    expect(buildRequest({ ...base, clsLevel: "hard", clsInputFormat: "transcript", clsLimitMode: "custom", limit: "20" }, tox).body)
       .toMatchObject({ cls_level: "hard", cls_input_format: "transcript", limit: 20 });
     expect(buildRequest({ ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" }, smoke).body).not.toHaveProperty("cls_level");
   });

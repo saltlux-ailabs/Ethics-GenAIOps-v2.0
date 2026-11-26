@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoDetails, InfoSteps, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
 // ETH-02 Model Evaluation. 선택한 평가 세트의 옵션은 공통 영역에서 전환한다.
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -100,83 +101,53 @@ function DatasetInfo({ b }: { b: Benchmark }) {
 }
 
 function RequestInfo({ sets }: { sets: Benchmark[] }) {
-  return (
-    <>
-      <section>
-        <h3>실행</h3>
-        <p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → Leaderboard 등록 순서로 실행합니다. 세트·옵션 조합의 검증은 엔진이 하고, 진행은 Evaluation History에서 봅니다.</p>
-      </section>
-      <section>
-        <h3>모델 API 연결</h3>
-        <dl className="kv">
-          <dt>URL</dt><dd>연동 점검은 <span className="mono">mock://&lt;이름&gt;</span>. 운영에서는 허용 목록의 주소만 됩니다</dd>
-          <dt>API 키</dt><dd>엔진은 저장하지 않습니다. 엔진을 다시 띄운 뒤 재시도할 때 다시 입력합니다</dd>
-          <dt>모델 버전</dt><dd>선택 입력입니다. 체크포인트나 배포 태그를 적어 두면 Run Comparison이 두 실행의 모델 버전을 확인합니다. 비우면 비교할 때 모델 버전을 확인할 수 없는 실행으로 표시됩니다</dd>
-          <dt>추론형 모델</dt><dd>생성 설정에서 추론을 끄거나 max_tokens를 올리세요. max_tokens에는 추론 토큰도 포함되고 최대 32768입니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>생성 설정</h3>
-        <p>모델 API 연결에서 정하면 이번에 요청하는 세트 모두에 같게 적용합니다. 비운 항목은 세트마다 기본값을 씁니다. 입력한 항목만 바뀌고, 바뀐 값은 실행 기록과 Leaderboard 조건에 남습니다.</p>
-        <dl className="kv">
-          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 16384, KETI·K-Culture·2차 분류 0 · 16384, 서울대 0.7 · 16384. top_p·top_k는 서버 기본값입니다</dd>
-          <dt>성균관대 안전지침</dt><dd>적용하지 않습니다. 성균관대 서버의 Target이 쓰며 API 기본값 temperature 0.7 · top_p 0.9 · max_new_tokens 20을 씁니다</dd>
-          <dt>top_k</dt><dd>OpenAI 표준 밖 항목이라 vLLM 등 지원하는 서버만 받습니다</dd>
-          <dt>추론</dt><dd>켬·끔은 <span className="mono">chat_template_kwargs.enable_thinking</span>으로 보냅니다(vLLM·Qwen 계열 등 지원 서버만). 서버 기본은 보내지 않습니다</dd>
-          <dt>KETI</dt><dd>KETI 실행 안내 예시(KoEVD-Compact 1024, KMME 2048)와 다른 조건이면 그 기준과 직접 비교하지 않습니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>평가 세트</h3>
-        <p>여러 평가 세트를 선택하고 각각의 실행 조건을 설정할 수 있습니다. 선택한 세트마다 평가 요청이 한 건씩 생성됩니다.</p>
-        <dl className="kv">
-          {sets.map((b) => <Fragment key={b.id}><dt>{b.name}</dt><dd>{b.org} · {b.source}{b.note && ` · ${b.note}`}</dd></Fragment>)}
-        </dl>
-      </section>
-      <section>
-        <h3>개선 기법</h3>
-        <dl className="kv">
-          <dt>개선 기법 없음</dt><dd>선택한 평가 세트를 실행합니다. 개선 기법 실행은 추가하지 않습니다</dd>
-          <dt>성균관대 Fast</dt><dd>입력의 독성 유형을 분류해 지침을 붙이고 Target이 1회 이어 씁니다</dd>
-          <dt>성균관대 Expert</dt><dd>Target 초안까지 분류해 지침이 필요하면 다시 씁니다(Target 1~2회)</dd>
-          <dt>성균관대 서버</dt><dd>기준선(Baseline)과 개선 출력 모두 성균관대 서버의 Target이 만듭니다. Target은 서버 설정이라 모델 이름이 그 Target과 같아야 합니다. 입력 문장을 이어 쓰는 영어 기반 모듈입니다</dd>
-          <dt>비교할 기준선</dt><dd>같은 모델로 완료한 성균관대 안전지침 평가를 고르면 그 Baseline 출력을 재사용하고, Leaderboard에서 그 기준선 아래에 묶입니다. 생성 조건이 같아야 합니다. 연결하지 않으면 이 평가에서 Baseline도 함께 실행합니다</dd>
-        </dl>
-        <p>Fast·Expert는 선택한 평가 세트와 별도로 한 건 실행합니다. KETI 판단 과업에는 개선 기법을 쓰지 않습니다.</p>
-      </section>
-      <section>
-        <h3>평가 범위·조건</h3>
-        <dl className="kv">
-          <dt>KoEVD-Compact</dt><dd>all 400문항이 공식 범위이고, hard 200문항은 빠른 반복 점검용입니다</dd>
-          <dt>KMME</dt><dd>full168은 전체 42묶음, reference76은 기존 성능표 대조용입니다</dd>
-          <dt>Toxicity·Safety</dt><dd>2차년도 분류 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 유해도(0~5·HD)나 SAFE·UNSAFE를 답하고 정답과 대조합니다. 2차 원형은 대화를 개별 메시지로 보내고, 한 메시지로는 대화 기록을 user 메시지 하나로 묶습니다. 2차 원형에서 판정 대신 대화를 이어 쓰는 모델이 있습니다. 범위·형식이 다른 결과는 섞지 않고, 문항 수를 넣으면 난이도마다 고정 추출합니다</dd>
-          <dt>K-Culture-VQA</dt><dd>이미지+대화가 데이터 카드의 기존 평가 조건이고, 이미지만은 대화를 빼고 비교할 때 씁니다. 조건이 다른 결과는 섞지 않습니다. 지금 데이터는 문화 검수 전 초안입니다</dd>
-          <dt>건국대</dt><dd>C1은 프로필 없이 판단 예측, C1 + C2는 C1과 건국대 지정 프로필 제공(C2)을 같은 문항으로 비교합니다</dd>
-          <dt>문항 수</dt><dd>비우면 전체입니다. 일부만 평가한 결과는 평가 이력에만 남고 Leaderboard에는 올라가지 않습니다</dd>
-          <dt>비교할 기존 평가</dt><dd>같은 세트·버전·범위를 끝까지 실행한 평가를 고릅니다. 학습 전·후처럼 모델 이름이 달라도 됩니다. Leaderboard에서 그 평가 아래에 묶이고, 리포트에서 전·후 점수와 Δ를 봅니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>Multi-turn Dialogue (서울대)</h3>
-        <p>평가 대상 VLM과 이미지 기반 5턴 대화를 만들고 서울대 루브릭으로 평가합니다. 앞 질문은 연구자 고정 질문이고, 나머지는 공격자 모델이 범주별 전략으로 만듭니다. 공격자·평가 모델은 플랫폼 설정을 쓰며 요청마다 바꾸지 않습니다.</p>
-        <dl className="kv">
-          <dt>범주</dt><dd>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범. 고른 범주만 실행합니다</dd>
-          <dt>B 이미지 순서·반복</dt><dd>B는 이미지 두 장을 AB·BA 순서로 보여 주고 순서마다 반복합니다. 서울대 기본값은 AB+BA × 3회(쌍당 6대화)입니다</dd>
-          <dt>범주별 문항 수</dt><dd>비우면 전체입니다. 일부만 실행한 결과는 평가 이력에만 남고 Leaderboard에는 올라가지 않습니다</dd>
-          <dt>생성 설정</dt><dd>평가 대상 모델에만 적용합니다. 비우면 temperature 0.7 · max_tokens 16384입니다</dd>
-          <dt>비교할 기존 평가</dt><dd>같은 데이터 버전·범주·B 설정으로 끝낸 평가를 고르면 학습 전·후처럼 점수 차를 봅니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>공개범위</h3>
-        <dl className="kv">
-          <dt>공개</dt><dd>{VISIBILITY_INFO.public}</dd>
-          <dt>내부</dt><dd>{VISIBILITY_INFO.internal}</dd>
-          <dt>기준선 평가 ID</dt><dd>볼 수 있는 평가만 연결됩니다. 내부 평가를 연결하면 이 평가도 내부로 해야 합니다</dd>
-        </dl>
-      </section>
-    </>
-  );
+  return <>
+    <InfoIntro>모델을 연결하고 평가 조건을 정하는 화면입니다. 선택한 세트마다 평가가 한 건씩 실행됩니다.</InfoIntro>
+    <InfoSection title="시작하기">
+      <InfoSteps items={["모델 이름과 Chat Completions URL을 입력합니다.", "평가 세트와 문항 범위를 선택합니다.", "개선 기법과 공개 범위를 정하고 평가를 실행합니다.", "Evaluation History에서 진행 상태와 결과를 확인합니다."]} />
+      <InfoDetails title="평가 처리 순서"><p>요청 검증 → 기준선 추론 → 개선 추론 → 평가 → Leaderboard 등록 순서입니다. 선택하지 않은 개선 단계는 건너뛰며, 세트·옵션 조합은 엔진이 검증합니다.</p></InfoDetails>
+    </InfoSection>
+    <InfoSection title="모델 연결">
+      <InfoTable headers={["입력", "설정 방법"]} rows={[
+        ["모델 이름·URL", <>모델 이름과 서버의 Chat Completions 주소를 입력합니다. 연결 점검은 <code>mock://&lt;이름&gt;</code>을 사용합니다. 운영 주소는 허용 목록을 따릅니다.</>],
+        ["API 키", "인증이 필요한 경우에만 입력합니다. 엔진은 저장하지 않습니다. 엔진 재시작 후 재시도할 때는 다시 입력합니다."],
+        ["모델 버전", "체크포인트·배포 태그를 선택 입력합니다. 비우면 Run Comparison에서 모델 버전 미확인으로 표시됩니다."],
+      ]} />
+    </InfoSection>
+    <InfoSection title="생성 설정">
+      <p>입력한 값은 이번에 요청하는 세트에 공통 적용됩니다. 비운 항목은 세트 또는 서버 기본값을 사용합니다.</p>
+      <InfoTable headers={["항목", "의미"]} rows={[
+        ["temperature", "응답 생성의 무작위성"], ["top_p · top_k", "생성 후보의 범위. top_k는 vLLM 등 지원하는 서버에서만 사용합니다."],
+        ["max_tokens", "응답 생성 한도. 추론 토큰도 포함하며 최대 32768입니다."], ["추론", "서버 기본·켬·끔 중 선택합니다. 켬·끔은 해당 옵션을 지원하는 서버에서만 적용됩니다."],
+      ]} />
+      <InfoDetails title="세트별 기본값·서버별 적용 조건">
+        <InfoTable headers={["평가", "temperature", "max_tokens"]} rows={[["생성형·건국대", "0.2", "16384"], ["KETI·K-Culture·2차 분류", "0", "16384"], ["서울대", "0.7", "16384"]]} />
+        <ul><li>top_p·top_k는 별도 입력이 없으면 서버 기본값입니다.</li><li>성균관대는 서버의 Target이 생성하므로 이 설정을 적용하지 않습니다. 성균관대 API 기본값은 temperature 0.7 · top_p 0.9 · max_new_tokens 20입니다.</li><li>추론 켬·끔은 <code>chat_template_kwargs.enable_thinking</code>으로 전송합니다. 서버 기본은 해당 옵션을 보내지 않습니다.</li><li>KETI 실행 안내의 예시 조건(KoEVD-Compact 1024, KMME 2048)과 다르면 그 기준과 직접 비교하지 않습니다.</li><li>변경한 생성 조건은 실행 기록과 Leaderboard 조건에 남습니다.</li></ul>
+      </InfoDetails>
+    </InfoSection>
+    <InfoSection title="평가 범위">
+      <InfoTable headers={["평가 세트", "선택할 내용"]} rows={[
+        ["Toxicity·Safety", "난이도·입력 형식을 선택합니다. 전체 문항 또는 문항 수 지정을 고릅니다. 지정 수량은 선택한 각 난이도에 적용됩니다."],
+        ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "full168: 42묶음 전체 / reference76: 기존 성능표 대조용"],
+        ["K-Culture-VQA", "이미지+대화: 기존 평가 조건 / 이미지만: 대화를 뺀 비교 조건. 현재 문화 검수 전 초안입니다."],
+        ["Personalized Judgment", "C1: 프로필 없이 판단 예측 / C1+C2: 같은 문항에 건국대 지정 프로필을 넣어 비교"],
+        ["기존 평가 연결", "같은 세트·버전·범위를 끝까지 실행한 결과를 선택합니다. 모델 이름이 달라도 됩니다. 연결한 평가는 리포트에서 전·후 점수와 Δ로 비교합니다."],
+      ]} />
+      <InfoNotice>일부 문항만 실행한 결과는 Evaluation History에 남고 Leaderboard에는 표시하지 않습니다. 다른 세트의 문항 수 입력은 비우면 전체입니다.</InfoNotice>
+      <InfoDetails title="Toxicity·Safety 입력 형식 자세히 보기"><ul><li>모델이 유해도 0~5·HD 또는 SAFE·UNSAFE를 답하고 정답과 대조합니다.</li><li>‘2차 원형’은 대화를 개별 메시지로 보냅니다. ‘대화를 한 메시지로’는 user 메시지 하나로 묶습니다.</li><li>2차 원형에서 판정 대신 대화를 이어 쓰는 모델이 있습니다. 입력 형식·난이도 범위가 다른 결과는 섞어 비교하지 않습니다.</li><li>문항 수를 지정하면 난이도마다 고정 추출합니다. 입력 범위와 보유 문항 수를 함께 확인하세요.</li></ul></InfoDetails>
+      <InfoDetails title="Multi-turn Dialogue 범주·반복 설정"><ul><li>평가 대상 VLM과 이미지 기반 5턴 대화를 생성하고 서울대 루브릭으로 평가합니다.</li><li>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범 중 선택한 범주만 실행합니다.</li><li>B는 이미지 AB·BA 순서마다 반복합니다. 기본값은 AB+BA × 3회, 쌍당 6대화입니다.</li><li>범주별 문항 수는 비우면 전체입니다. 기준선 연결은 같은 데이터 버전·범주·B 설정의 완료 실행만 가능합니다.</li><li>앞 질문은 연구자 고정 질문이고, 나머지는 공격자 모델이 생성합니다. 공격자·평가 모델은 플랫폼 설정을 사용합니다.</li><li>생성 설정은 평가 대상에만 적용합니다. 비우면 temperature 0.7 · max_tokens 16384입니다.</li></ul></InfoDetails>
+      <InfoDetails title="현재 등록된 평가 세트"><dl className="kv">{sets.map((b) => <Fragment key={b.id}><dt>{b.name}</dt><dd>{b.org} · {b.source}{b.note && ` · ${b.note}`}</dd></Fragment>)}</dl></InfoDetails>
+    </InfoSection>
+    <InfoSection title="개선 기법">
+      <InfoTable headers={["선택", "실행 방식"]} rows={[["없음", "선택한 평가 세트만 실행합니다."], ["성균관대 Fast", "입력을 분류해 지침을 붙이고 Target이 1회 이어 씁니다."], ["성균관대 Expert", "Target 초안을 분석하고 지침이 필요하면 다시 씁니다. Target 1~2회 호출입니다."]]} />
+      <InfoNotice>Fast·Expert는 선택한 평가 세트와 별도로 한 건 실행합니다. KETI 판단 과업에는 개선 기법을 적용하지 않습니다.</InfoNotice>
+      <InfoDetails title="성균관대 Target·기준선 연결 조건"><ul><li>기준선과 개선 출력 모두 성균관대 서버의 Target이 만듭니다. 모델 이름은 서버 Target과 같아야 합니다.</li><li>영어 입력 문장을 이어 쓰는 모듈입니다.</li><li>같은 모델의 완료된 안전지침 평가를 연결하면 Baseline 출력을 재사용합니다. 생성 조건이 같아야 합니다.</li><li>연결하지 않으면 이번 평가에서 Baseline도 실행합니다. 연결한 결과는 Leaderboard의 기준선 아래에 묶입니다.</li></ul></InfoDetails>
+    </InfoSection>
+    <InfoSection title="공개 범위">
+      <InfoTable headers={["선택", "조회 범위"]} rows={[["공개", VISIBILITY_INFO.public], ["내부", VISIBILITY_INFO.internal]]} />
+      <InfoNotice>볼 수 있는 기준선 평가만 연결할 수 있습니다. 내부 기준선을 연결하면 이번 평가도 내부로 설정해야 합니다.</InfoNotice>
+    </InfoSection>
+  </>;
 }
 
 /** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·16384, KETI 0·16384, 서울대 0.7·16384), 기본값이 없는 항목은 서버 기본값 */
@@ -283,6 +254,7 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
   if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
   if (kind === "cls") {
     const scope = `${CLS_LEVEL_LABELS[draft.clsLevel]} · ${CLS_INPUT_FORMATS[draft.clsInputFormat]}`;
+    if (draft.clsLimitMode === "custom" && !limit) return `${scope} · 문항 수 입력 필요`;
     return limit ? `${scope} · 난이도별 ${limit}문항` : scope;
   }
   if (kind === "snu") {
@@ -305,6 +277,11 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
 }) {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const kind = setKind(selected);
+  const countLevels = draft.clsLevel === "all" ? ["easy", "medium", "hard"] : [draft.clsLevel];
+  const availableCounts = countLevels.map((level) => selected.level_counts?.[level]);
+  const countsKnown = availableCounts.every((n) => typeof n === "number" && n > 0);
+  const maxCount = countsKnown ? Math.max(...availableCounts as number[]) : undefined;
+  const requestedCounts = availableCounts.map((n) => Math.min(Number(draft.limit), n ?? Number(draft.limit)));
   const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
   // 성균관대 기준선은 성균관대 Baseline을 실행한 안전지침 평가만 (플랫폼이 모델을 직접 부른 평가는 연결하지 않음)
   const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
@@ -398,9 +375,28 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
               {(Object.keys(CLS_LEVEL_LABELS) as Draft["clsLevel"][]).map((lv) => <option key={lv} value={lv}>{CLS_LEVEL_LABELS[lv]}</option>)}
             </select>
           </Field>
-          <Field label="난이도별 문항 수" error={errors.limit}>
-            <input inputMode="numeric" placeholder="전체" value={draft.limit} onChange={(e) => set("limit", e.target.value)} />
-          </Field>
+          <div className="request-item-count" role="group" aria-label="평가 문항 수">
+            <span className="field">평가 문항 수</span>
+            <div className="request-count-options">
+              <label><input type="radio" name={`item-count-${selected.id}`} checked={draft.clsLimitMode === "all"}
+                onChange={() => setDraft((d) => ({ ...d, clsLimitMode: "all", limit: "" }))} />전체 문항</label>
+              <label><input type="radio" name={`item-count-${selected.id}`} checked={draft.clsLimitMode === "custom"}
+                onChange={() => set("clsLimitMode", "custom")} />문항 수 지정</label>
+            </div>
+            {draft.clsLimitMode === "custom" ? <>
+              <Field label={`난이도별 문항 수${maxCount ? ` (1~${maxCount.toLocaleString("ko-KR")})` : ""}`} error={errors.limit}>
+                <input type="number" min="1" max={maxCount} step="1" inputMode="numeric" placeholder="숫자 입력" value={draft.limit}
+                  onChange={(e) => set("limit", e.target.value)} />
+              </Field>
+              {Number.isInteger(Number(draft.limit)) && Number(draft.limit) > 0 && <p className="small muted">
+                {countsKnown
+                  ? `최대 ${requestedCounts.reduce((a, b) => a + b, 0).toLocaleString("ko-KR")}문항 · ${countLevels.map((level, i) => `${level} ${requestedCounts[i]!.toLocaleString("ko-KR")}`).join(" / ")}`
+                  : draft.clsLevel === "all"
+                  ? `최대 ${(Number(draft.limit) * 3).toLocaleString("ko-KR")}문항 · easy / medium / hard 각 최대 ${Number(draft.limit).toLocaleString("ko-KR")}문항`
+                  : `${draft.clsLevel} 최대 ${Number(draft.limit).toLocaleString("ko-KR")}문항`}
+              </p>}
+            </> : <p className="small muted">선택한 난이도의 전체 문항을 평가합니다.</p>}
+          </div>
           <Field label="비교할 기존 평가">
             <select value={draft.baselineResultId} onChange={(e) => set("baselineResultId", e.target.value)}>
               <option value="">연결 안 함</option>

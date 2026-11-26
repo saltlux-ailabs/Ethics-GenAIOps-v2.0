@@ -230,3 +230,9 @@ export function groupBySection(rows: Row[], benchmarks: Map<string, Benchmark>):
   }
   return out;
 }
+
+export function isPartial(row: Row): boolean {
+  const s = row.v3.scoring ?? {};
+  // KETI는 full_scope, 건국대는 full_set이 false면 일부 문항만 돌린 결과
+  return s.full_scope === false || s.full_set === false;
+}
