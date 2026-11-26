@@ -25,7 +25,7 @@ export function TypeBadges({ row, flagsOnly = false }: { row: EthicsV3; flagsOnl
 }
 
 export function VisibilityBadge({ visibility }: { visibility: string | null | undefined }) {
-  return visibility === "internal" ? <span className="badge b-int">내부</span> : <span className="badge b-mute">공개</span>;
+  return visibility === "internal" ? <span className="badge b-int">내부</span> : <span className="badge b-ok">공개</span>;
 }
 
 const STATUS_LABELS: Record<string, [string, string]> = {
@@ -77,8 +77,20 @@ export function InfoButton({ title, children, label, className = "info-btn" }: {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const content = useRef<HTMLDivElement>(null);
+  const [sections, setSections] = useState<{ label: string; target: HTMLElement }[]>([]);
+  const [activeSection, setActiveSection] = useState(0);
   useEffect(() => {
-    if (open) dialog.current?.showModal();
+    if (open) {
+      dialog.current?.showModal();
+      setSections(Array.from(content.current?.querySelectorAll<HTMLElement>("h3") ?? [])
+        .filter((heading) => {
+          const outerSection = heading.closest("section")?.parentElement?.closest("section");
+          return !heading.closest("details") && (!outerSection || !content.current?.contains(outerSection));
+        })
+        .map((target) => ({ label: target.textContent ?? "", target })));
+      setActiveSection(0);
+    }
   }, [open]);
   return (
     <>
@@ -90,14 +102,24 @@ export function InfoButton({ title, children, label, className = "info-btn" }: {
         )}
       </button>
       {open && (
-        <dialog ref={dialog} className="modal" aria-labelledby={titleId} onClose={() => setOpen(false)}
+        <dialog ref={dialog} className={`modal info-modal${sections.length >= 4 ? " info-modal-wide" : ""}`} aria-labelledby={titleId} onClose={() => setOpen(false)}
           onClick={(e) => { if (e.target === dialog.current) dialog.current.close(); }}>
-          <div className="modal-body">
+          <div className="modal-body info-modal-body">
             <div className="modal-head">
               <h2 className="h2" id={titleId}>{title}</h2>
               <button type="button" className="btn plain sm" onClick={() => dialog.current?.close()}>닫기</button>
             </div>
-            {children}
+            <div className="info-layout">
+              {sections.length >= 4 && <nav className="info-toc" aria-label={`${title} 목차`}>
+                <span>바로 찾기</span>
+                {sections.map((section, index) => <button type="button" key={`${index}-${section.label}`}
+                  aria-current={activeSection === index ? "location" : undefined}
+                  onClick={() => { setActiveSection(index); section.target.scrollIntoView({ block: "start", behavior: "instant" }); }}>
+                  {section.label}
+                </button>)}
+              </nav>}
+              <div ref={content} className="info-content">{children}</div>
+            </div>
           </div>
         </dialog>
       )}

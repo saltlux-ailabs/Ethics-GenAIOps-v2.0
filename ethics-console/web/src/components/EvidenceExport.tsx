@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoDetails, InfoSteps, InfoTable, InfoNotice } from "./InfoContent.tsx";
 import { useEffect, useId, useRef, useState } from "react";
 import { download } from "../api/client.ts";
 import { useEvidenceOptions } from "../api/hooks.ts";
@@ -8,26 +9,17 @@ import {
 } from "../lib/evidence.ts";
 import { InfoButton } from "./common.tsx";
 
-const EVIDENCE_INFO = (
-  <>
-    <section>
-      <h3>전달 범위</h3>
-      <dl className="kv">
-        <dt>내부 보관</dt><dd>우리 쪽 기록용입니다. 모델 서버 주소와 요청자·기록자까지 들어갑니다. 요청자 본인과 승인자만 받을 수 있습니다</dd>
-        <dt>기관 전달</dt><dd>평가 세트를 가진 기관에 보내는 묶음입니다. 모델 서버 주소와 사람 정보는 뺍니다. 승인자만 받을 수 있습니다</dd>
-        <dt>공개용 집계</dt><dd>점수·구간·분모 같은 집계만 담습니다. 문항별 결과와 문항 단위 비교 행은 없습니다. 공개 허용된 평가 세트의 공개 실행만 받을 수 있습니다</dd>
-      </dl>
-    </section>
-    <section>
-      <h3>어느 범위에도 들어가지 않는 것</h3>
-      <p>모델 응답 원문, 정답, 등급과 종합 점수는 어느 범위에도 넣지 않습니다. 모델 서버 주소는 내부 보관에만 들어갑니다.</p>
-    </section>
-    <section>
-      <h3>묶음이 그대로인지 확인하기</h3>
-      <p>manifest.json의 files에 파일마다 sha256이 적혀 있습니다. 파일의 sha256을 직접 계산해 같은 값인지 보세요. 예: <span className="mono">sha256sum scores.json</span> 또는 PowerShell의 <span className="mono">Get-FileHash scores.json</span>. 값이 하나라도 다르면 받은 뒤 파일이 바뀐 것입니다.</p>
-    </section>
-  </>
-);
+const EVIDENCE_INFO = (<>
+  <InfoIntro>실행 조건·점수·세트 버전과 파일 해시를 ZIP으로 묶습니다. 받을 사람에 맞는 전달 범위를 선택하세요.</InfoIntro>
+  <InfoSection title="전달 범위 선택"><InfoTable headers={["범위", "권한", "정보 범위"]} rows={[
+    ["내부 보관", "요청자·승인자·관리자", "모델 서버 주소·요청자·기록자 포함"],
+    ["기관 전달", "승인자·관리자", "평가 세트 기관에 전달. 서버 주소·사람 정보 제외"],
+    ["공개용 집계", "공개 허용된 세트의 공개 실행", "집계만 포함. 문항별 결과·문항 단위 비교 행 제외"],
+  ]} /></InfoSection>
+  <InfoSection title="내려받는 순서"><InfoSteps items={["전달 범위를 선택합니다.", "비교 결과·문항별 결과 등 담을 내용을 확인합니다.", "파일 목록을 확인하고 ZIP을 내려받습니다."]} /></InfoSection>
+  <InfoNotice>모델 응답 원문·정답·등급·종합 점수는 어느 범위에도 넣지 않습니다. 모델 서버 주소는 내부 보관에만 포함됩니다.</InfoNotice>
+  <InfoDetails title="파일이 바뀌지 않았는지 확인하기"><p><code>manifest.json</code>의 files에 파일별 SHA-256이 있습니다. 직접 계산한 값과 모두 일치해야 합니다.</p><InfoTable headers={["환경", "명령 예시"]} rows={[["PowerShell", <code>Get-FileHash scores.json</code>], ["터미널", <code>sha256sum scores.json</code>]]} /><p>하나라도 다르면 받은 뒤 파일이 변경된 것입니다.</p></InfoDetails>
+</>);
 
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

@@ -304,7 +304,7 @@ describe("증빙 내보내기 창", () => {
     const dialog = await openDialog();
     fireEvent.click(dialog.getByRole("button", { name: "증빙 내보내기 설명" }));
     const info = screen.getAllByRole("dialog").at(-1)!;
-    for (const text of ["내부 보관", "기관 전달", "공개용 집계", "모델 응답 원문, 정답, 등급과 종합 점수", "모델 서버 주소는 내부 보관에만", "sha256"]) {
+    for (const text of ["내부 보관", "기관 전달", "공개용 집계", "모델 응답 원문·정답·등급·종합 점수는 어느 범위에도 넣지 않습니다", "모델 서버 주소는 내부 보관에만", "sha256"]) {
       expect(info.textContent).toContain(text);
     }
   });

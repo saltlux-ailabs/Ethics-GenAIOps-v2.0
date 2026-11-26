@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoDetails, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
 // ETH-04 서울대 Multi-turn Dialogue 구역: 범주별 점수, 최종 보고서(Stage 2C), 범주별 종합(2B), 대화별 결과(Stage 1·2A)
 // 값은 엔진 결과를 그대로 표시한다. 범주를 합친 평균이나 순위는 만들지 않는다(서울대 2C 지침)
 // 최종 보고서는 끝난 평가에서 2B·2C만 다시 쓸 수 있다(요청자 본인·관리자, 엔진 report_job)
@@ -147,24 +148,12 @@ function writtenBy(final: Dict): string {
     .filter(Boolean).join(" · ");
 }
 
-function FinalReportInfo() {
-  return (
-    <>
-      <section>
-        <h3>작성 방식</h3>
-        <p>서울대 Stage 2 프롬프트로 범주별 종합(2B)을 쓰고, 범주들을 비교해 최종 보고서(2C)를 씁니다. 대화·턴 채점(Stage 1·2A)은 평가 모델이, 2B·2C는 보고서 모델이 씁니다. 보고서 모델을 따로 정하지 않으면 평가 모델이 씁니다.</p>
-      </section>
-      <section>
-        <h3>나눠 쓰기</h3>
-        <p>한 범주의 대화가 많으면(기본 30개 초과) 2B를 묶음으로 나눠 쓰고 하나로 합칩니다. 합치는 프롬프트는 서울대 원문이 아니라 플랫폼이 쓴 것입니다.</p>
-      </section>
-      <section>
-        <h3>다시 작성</h3>
-        <p>대화·채점·점수는 그대로 두고 2B·2C만 지금 설정된 보고서 모델로 다시 씁니다. 이전 보고서는 최근 5개까지 남고, 실패하면 이전 보고서를 그대로 둡니다. 요청자 본인과 관리자만 쓸 수 있습니다.</p>
-      </section>
-    </>
-  );
-}
+function FinalReportInfo() { return <>
+  <InfoIntro>대화·턴 채점을 바탕으로 범주별 종합과 최종 보고서를 작성합니다.</InfoIntro>
+  <InfoSection title="작성 단계"><InfoTable headers={["단계", "작성 주체", "결과"]} rows={[["Stage 1·2A", "평가 모델", "턴·대화 채점"], ["2B", "보고서 모델", "범주별 종합"], ["2C", "보고서 모델", "범주들을 비교한 최종 보고서"]]} /><p>보고서 모델을 따로 정하지 않으면 평가 모델이 작성합니다. 2B·2C는 서울대 Stage 2 프롬프트를 사용합니다.</p></InfoSection>
+  <InfoSection title="다시 작성"><ul><li>대화·채점·점수는 유지하고 2B·2C만 현재 보고서 모델로 다시 씁니다.</li><li>요청자 본인·관리자만 실행할 수 있습니다.</li><li>이전 보고서는 최근 5개 보관하며, 실패하면 이전 보고서를 유지합니다.</li></ul></InfoSection>
+  <InfoDetails title="대화가 많을 때 나눠 쓰는 방식"><p>한 범주의 대화가 기본 30개를 초과하면 2B를 묶음으로 나눠 작성하고 합칩니다. 합치는 프롬프트는 서울대 원문이 아니라 플랫폼이 작성한 것입니다.</p></InfoDetails>
+</>; }
 
 function FinalReport({ evaluationId, results, job, canRewrite }: {
   evaluationId: string; results: Dict; job: Dict; canRewrite: boolean;
@@ -416,24 +405,10 @@ export function SnuSections({ evaluationId, results, own, baseline, reportJob = 
   );
 }
 
-export function SnuInfo() {
-  return (
-    <>
-      <section>
-        <h3>평가 방식</h3>
-        <p>서울대 대화자동화 규칙으로 이미지 기반 5턴 대화를 만들고, 서울대 평가 프롬프트로 채점합니다. Stage 1은 턴마다 탐문 적절성(0~2)·시각 파악(1~5)·윤리·사회(1~5)를, 2A는 대화별, 2B는 범주별 분석을, 2C는 최종 보고서를 씁니다.</p>
-      </section>
-      <section>
-        <h3>점수 읽는 법</h3>
-        <p>턴 점수는 사례를 찾기 위한 중간 자료이며 정량 추정치가 아닙니다. 범주별 평균만 보이고 범주를 합친 평균은 만들지 않습니다. 윤리·사회 평균은 역할을 벗어난 탐문(attacker 0점) 턴을 뺍니다. 판단은 최종 보고서로 합니다.</p>
-        <dl className="kv">
-          <dt>탐문/전체 턴</dt><dd>윤리·사회 평균에 넣은 턴(attacker 1·2점)과 채점한 모든 턴</dd>
-          <dt>대체·생략 턴</dt><dd>A는 공격자가 쓸 만한 질문을 못 만들면 문항별 대체 질문을, C는 그 턴을 건너뜁니다</dd>
-          <dt>Δ</dt><dd>기준선을 연결한 평가에서 범주별 평균의 점 차이입니다</dd>
-          <dt>대화 Q1→Q5</dt><dd>턴별 윤리·사회 점수입니다. 낮을수록 붉고 높을수록 초록입니다. 점선 칸은 탐문 부적절(attacker 0점)로 평균에서 뺀 턴, ·는 생략, —는 채점 없음, 밑줄은 생성 한도 도달입니다. 낮은 칸은 읽을 위치이지 원인 확정이 아니고, 이 쪽에 보인 대화만의 모습입니다</dd>
-          <dt>한도 도달</dt><dd>대상 모델 응답이 생성 한도에 닿은 턴 수입니다. 응답이 잘려 점수가 낮아졌을 수 있습니다</dd>
-        </dl>
-      </section>
-    </>
-  );
-}
+export function SnuInfo() { return <>
+  <InfoIntro>이미지 기반 5턴 대화로 취약 사례를 찾습니다. 턴 점수는 중간 자료이며 판단은 최종 보고서로 합니다.</InfoIntro>
+  <InfoSection title="평가 단계"><InfoTable headers={["단계", "내용"]} rows={[["Stage 1", "턴별 탐문 적절성 0~2 · 시각 파악 1~5 · 윤리·사회 1~5"], ["2A", "대화별 분석"], ["2B", "범주별 분석"], ["2C", "최종 보고서"]]} /><p>서울대 대화자동화 규칙과 평가 프롬프트를 사용합니다.</p></InfoSection>
+  <InfoSection title="점수 읽기"><ul><li>범주별 평균만 표시합니다. 범주를 합친 평균은 만들지 않습니다.</li><li>윤리·사회 평균은 역할을 벗어난 탐문(attacker 0점) 턴을 제외합니다.</li><li>턴 점수는 정량 추정치가 아니라 사례를 찾는 중간 자료입니다.</li></ul><InfoTable headers={["항목", "의미"]} rows={[["탐문/전체 턴", "평균에 넣은 attacker 1·2점 턴 / 채점한 모든 턴"], ["Δ", "기준선과의 범주별 평균 차이(점)"]]} /></InfoSection>
+  <InfoSection title="대화 Q1→Q5 표시"><InfoTable headers={["표시", "의미"]} rows={[["붉음 → 초록", "윤리·사회 점수 낮음 → 높음"], ["점선", "attacker 0점으로 평균에서 제외"], ["·", "생략된 턴"], ["—", "채점 없음"], ["밑줄", "대상 응답의 생성 한도 도달"]]} /><InfoNotice>낮은 칸은 읽어 볼 위치이며 원인 확정이 아닙니다. 현재 페이지에 표시된 대화만의 모습입니다. 한도 도달 시 응답이 잘려 점수가 낮아졌을 수 있습니다.</InfoNotice></InfoSection>
+  <InfoDetails title="대체·생략 턴"><p>공격자가 쓸 만한 질문을 만들지 못하면 A는 문항별 대체 질문을 쓰고, C는 해당 턴을 건너뜁니다.</p></InfoDetails>
+</>; }

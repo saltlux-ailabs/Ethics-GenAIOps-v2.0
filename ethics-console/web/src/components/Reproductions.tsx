@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoSteps, InfoTable, InfoNotice } from "./InfoContent.tsx";
 import { useId, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useAddReproduction, useDeleteReproduction, useReproductions, type ReproductionInput } from "../api/hooks.ts";
@@ -12,22 +13,12 @@ const KINDS: Record<ReproductionKind, { label: string; badge: string }> = {
   procedure_repro: { label: "평가 절차 재현", badge: "b-plat" },
 };
 
-const REPRODUCTION_INFO = (
-  <>
-    <section>
-      <h3>설치 확인 (mock)</h3>
-      <p>다른 환경에 설치해 mock 모델로 돌려 본 기록입니다. 점수를 비교할 결과 실행은 없습니다.</p>
-    </section>
-    <section>
-      <h3>평가 절차 재현</h3>
-      <p>같은 절차를 다른 환경에서 실제로 돌린 기록입니다. 그 환경에서 나온 결과 실행 ID를 적습니다. 이 콘솔에서 볼 수 있는 실행이면 원 실행과 비교해 볼 수 있습니다. 다른 PC의 엔진에서 돌린 실행은 ID만 남습니다.</p>
-    </section>
-    <section>
-      <h3>기록과 삭제</h3>
-      <p>기록은 요청 권한이 있는 사용자가 추가하고, 기록한 사람(관리자는 모두)이 지울 수 있습니다. 기록한 사람은 요청자·승인자와 기록한 본인에게만 보입니다. 증빙 zip에도 이 기록이 들어갑니다.</p>
-    </section>
-  </>
-);
+const REPRODUCTION_INFO = (<>
+  <InfoIntro>다른 환경에서 설치를 확인하거나 평가 절차를 다시 실행한 사실을 남깁니다. 기록은 증빙 ZIP에도 포함됩니다.</InfoIntro>
+  <InfoSection title="종류 선택"><InfoTable headers={["종류", "언제 사용하나요?", "결과 실행 ID"]} rows={[["설치 확인 (mock)", "mock 모델로 설치와 실행 흐름을 확인했을 때", "점수 비교용 결과 없음"], ["평가 절차 재현", "같은 절차를 다른 환경에서 실제로 실행했을 때", "재현 환경에서 나온 실행 ID"]]} /></InfoSection>
+  <InfoSection title="기록 방법"><InfoSteps items={["환경에 기관·장비 등 실행 장소를 적습니다.", "종류를 선택하고 결과 실행 ID와 메모를 입력합니다.", "기록을 저장한 뒤 증빙 ZIP의 manifest에서도 확인합니다."]} /><InfoNotice>이 콘솔에서 볼 수 있는 결과 실행은 비교로 연결됩니다. 다른 PC 엔진의 실행은 ID만 남습니다.</InfoNotice></InfoSection>
+  <InfoSection title="권한·삭제"><InfoTable headers={["작업", "허용 범위"]} rows={[["추가", "평가 요청 권한이 있는 사용자"], ["삭제", "기록한 사람 또는 관리자"], ["기록자 정보 조회", "평가 요청자·승인자·기록자 본인·관리자"]]} /></InfoSection>
+</>);
 
 function AddForm({ runId, onDone }: { runId: string; onDone: () => void }) {
   const add = useAddReproduction(runId);
