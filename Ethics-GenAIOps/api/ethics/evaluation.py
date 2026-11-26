@@ -1658,12 +1658,11 @@ class EvaluationRunner:
         return f"판정 실패 {failed}건. {_judge_hint(doc)}" if failed else None
 
     def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
-        suffix = ""
-        if is_partial_run(doc):  # 앞 N건만 돌린 실행은 행을 남겨 리포트에 쓰되 외부 Leaderboard에는 보내지 않는다
+        partial = is_partial_run(doc)
+        if partial:  # 앞 N건만 돌린 실행은 행을 남겨 리포트에 쓰되 외부 Leaderboard에는 보내지 않는다
             req = req.model_copy(update={"push_leaderboard": False})
-            suffix = " " + PARTIAL_NOTE
-        note = self._register(doc, req)
-        return f"{note}{suffix}" if note else suffix.strip() or None
+        notes = [self._register(doc, req), PARTIAL_NOTE if partial else None]
+        return " · ".join(n for n in notes if n) or None
 
     def _register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
