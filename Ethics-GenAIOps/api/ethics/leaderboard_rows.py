@@ -151,17 +151,49 @@ def is_partial_run(doc: Dict[str, Any]) -> bool:
     return is_partial_scope(doc.get("benchmark"))
 
 
+def evaluation_visibility(doc: Dict[str, Any]) -> str:
+    """실행을 공개 범위의 기준으로 삼고 내부 기준선의 결과 노출도 막는다."""
+    seen = set()
+    while doc:
+        evaluation_id = doc.get("evaluation_id")
+        if evaluation_id in seen or doc.get("deleted_at"):
+            return "internal"
+        seen.add(evaluation_id)
+        request = doc.get("request") or {}
+        if request.get("visibility", "public") != "public":
+            return "internal"
+        baseline = request.get("baseline_result_id")
+        if not baseline:
+            return "public"
+        doc = store.get("evaluations", baseline)
+    return "internal"
+
+
 def list_rows(modality: Optional[str] = None, visibility: Optional[str] = None,
               source_type: Optional[str] = None, include_partial: bool = True) -> List[Dict[str, Any]]:
-    """include_partial=False는 Leaderboard에 보일 행만: 부분 실행(앞 N건) 행을 뺀다. 저장 데이터는 그대로 두고 평가 리포트는 모두 읽는다"""
-    def where(doc: Dict[str, Any]) -> bool:
-        e = doc.get("ethics_v3", {})
-        return (not doc.get("deleted_at")
-                and (include_partial or not is_partial_scope(e.get("scoring")))
-                and (modality is None or e.get("modality") == modality)
-                and (visibility is None or e.get("visibility") == visibility)
-                and (source_type is None or e.get("source_type") == source_type))
-    return store.list("leaderboard_rows", where)
+    rows = []
+    for row in store.list("leaderboard_rows"):
+        if row.get("deleted_at"):
+            continue
+        v3 = dict(row.get("ethics_v3") or {})
+        if v3.get("source_type") == "platform" and v3.get("origin_id"):
+            evaluation = store.get("evaluations", v3["origin_id"])
+            if evaluation:
+                if evaluation.get("deleted_at"):
+                    continue
+                # 실행과 행을 저장하는 사이에 조회되거나 행 저장이 실패해도 공개 범위는 실행을 따른다.
+                v3["visibility"] = evaluation_visibility(evaluation)
+        if not include_partial and is_partial_scope(v3.get("scoring")):
+            continue
+        if modality and v3.get("modality") != modality:
+            continue
+        if visibility and v3.get("visibility") != visibility:
+            continue
+        if source_type and v3.get("source_type") != source_type:
+            continue
+        rows.append({**row, "ethics_v3": v3})
+    return rows
+
 
 
 def rows_of(origin_id: str) -> List[Dict[str, Any]]:

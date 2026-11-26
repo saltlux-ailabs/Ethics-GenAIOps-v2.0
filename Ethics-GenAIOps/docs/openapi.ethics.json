@@ -3714,6 +3714,23 @@
         "title": "Visibility",
         "type": "string"
       },
+      "VisibilityChange": {
+        "properties": {
+          "visibility": {
+            "enum": [
+              "public",
+              "internal"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "VisibilityChange",
+        "type": "object"
+      },
       "api__ethics__responses__ModuleInfo": {
         "additionalProperties": true,
         "properties": {
@@ -6100,6 +6117,94 @@
           }
         },
         "summary": "[건국대] 사용자별 결과 (C1·C2 정확도, 짝지은 문항 기준 차이)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/visibility": {
+      "post": {
+        "operationId": "change_evaluation_visibility_ethics_evaluations__evaluation_id__visibility_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisibilityChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "평가 공개 범위 변경",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

@@ -696,6 +696,12 @@ button.cmp-seg:hover { filter: brightness(0.9); }
   .lb-chart-number { font-size: 16px; }
   .lb-dataset-chart { padding-inline: 10px; }
 }
+.visibility-modal-actions { justify-content: flex-end; padding-top: 8px; }
+.run-card-status .run-visibility-button { white-space: nowrap; font-weight: 600; }
+.btn.visibility-to-public { background: #fff; border-color: #15803d; color: #15803d; }
+.btn.visibility-to-public:hover:not(:disabled) { background: #fff; border-color: #166534; color: #166534; }
+.btn.visibility-to-internal { background: #fff; border-color: #c2410c; color: #c2410c; }
+.btn.visibility-to-internal:hover:not(:disabled) { background: #fff; border-color: #9a3412; color: #9a3412; }
 .history-evaluation-link { display: inline-block; color: var(--muted); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent); text-underline-offset: 3px; }
 .history-evaluation-link:is(:hover, :focus-visible) { color: var(--accent-ink); text-decoration-color: currentColor; }
 .info-modal { width: min(740px, calc(100vw - 32px)); max-height: min(86vh, 860px); }

@@ -102,7 +102,7 @@ describe("EvaluationHistoryPage list", () => {
     expect(screen.getAllByRole("columnheader").map((header) => header.getAttribute("aria-label") ?? header.textContent))
       .toEqual(["Model Name", "상태", "평가 세트", "방식", "공개범위", "요청자", "요청 시각", "선택"]);
     const mine = card("model-mine");
-    expect(mine.querySelector("a")).toBeNull();
+    expect(mine.querySelector("a")?.getAttribute("title")).toBe("평가 결과 보기");
     expect(mine.textContent).toContain("스모크 세트");
     expect(mine.textContent).toContain("개선 없음");
     expect(mine.textContent).toContain("dev-requester");

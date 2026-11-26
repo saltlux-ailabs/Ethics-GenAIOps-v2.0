@@ -43,7 +43,7 @@ from api.ethics import (
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
-from api.ethics.leaderboard_rows import build_row, hide_rows, is_partial_run, register_rows, rows_of
+from api.ethics.leaderboard_rows import build_row, evaluation_visibility, hide_rows, is_partial_run, register_rows, rows_of
 from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     EvaluationRequest,
@@ -426,6 +426,46 @@ class EvaluationRunner:
         hide_rows([r["row_id"] for r in rows if not r.get("deleted_at")], now)
         store.update(COLLECTION, evaluation_id, lambda d: d.update(deleted_at=now, deleted_by=deleted_by))
 
+    def change_visibility(self, evaluation_id: str, visibility: str, changed_by: Optional[str] = None) -> EvaluationStatus:
+        if visibility not in {"public", "internal"}:
+            raise ValueError("공개 범위는 public 또는 internal이어야 합니다")
+
+        def change(doc: Dict[str, Any]) -> None:
+            if doc.get("deleted_at"):
+                raise KeyError(evaluation_id)
+            thread = self._running.get(evaluation_id)
+            if doc.get("status") in ACTIVE_STATES or (thread is not None and thread.is_alive()):
+                raise RuntimeError("평가 실행이 끝난 뒤 공개 범위를 변경할 수 있습니다")
+            request = doc["request"]
+            baseline_id = request.get("baseline_result_id")
+            if visibility == "public" and baseline_id:
+                baseline = find_evaluation(baseline_id)
+                if baseline is None or evaluation_visibility(baseline) != "public":
+                    raise RuntimeError("연결된 기준선 평가를 먼저 공개로 전환하세요")
+            if visibility == "internal" and request.get("visibility", "public") != visibility:
+                children = store.list(COLLECTION, lambda child: not child.get("deleted_at")
+                                      and (child.get("request") or {}).get("baseline_result_id") == evaluation_id
+                                      and (child.get("request") or {}).get("visibility", "public") == "public")
+                if children:
+                    raise RuntimeError("공개된 연결 평가를 먼저 내부로 전환하세요")
+            previous = request.get("visibility", "public")
+            if previous != visibility:
+                now = _now()
+                request["visibility"] = visibility
+                doc["updated_at"] = now
+                doc.setdefault("visibility_history", []).append({
+                    "from": previous, "to": visibility, "changed_at": now, "changed_by": changed_by,
+                })
+
+        # 한 실행의 변경은 store.update의 잠금/CAS로 직렬화한다. 같은 요청을 재전송하면 행 동기화도 복구한다.
+        store.update(COLLECTION, evaluation_id, change)
+        for row in rows_of(evaluation_id):
+            if not row.get("deleted_at"):
+                store.update("leaderboard_rows", row["row_id"],
+                             lambda current: current["ethics_v3"].update(visibility=visibility))
+        return self.status(evaluation_id)
+
+
     def recover_interrupted(self) -> List[str]:
         """엔진 재시작으로 멈춘 평가(queued·running)를 실패 단계로 바꿔 재실행할 수 있게 한다
 
@@ -613,7 +653,7 @@ class EvaluationRunner:
         return EvaluationStatus(**{k: doc[k] for k in
                                    ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")},
                                 requested_by=doc.get("requested_by"), interrupted_at=doc.get("interrupted_at"),
-                                visibility=request.get("visibility", "public"),
+                                visibility=evaluation_visibility(doc),
                                 benchmark_id=request.get("benchmark_id"), benchmark_version=bench.get("version"),
                                 scope=bench.get("level") or bench.get("config"), full_scope=bench.get("full_scope"),
                                 input_format=bench.get("input_format"),

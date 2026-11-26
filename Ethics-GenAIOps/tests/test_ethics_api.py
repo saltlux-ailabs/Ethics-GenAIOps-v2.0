@@ -1083,3 +1083,78 @@ def test_failed_evaluation_can_be_deleted(client):
     done = wait_for(client, f"/ethics/evaluations/{bad['evaluation_id']}/status", lambda b: b["status"] in ("completed", "failed"))
     assert done["status"] == "failed"
     assert client.delete(f"/ethics/evaluations/{bad['evaluation_id']}").status_code == 204
+
+
+def visibility_fixture(evaluation_id, visibility="internal", baseline=None, state="completed"):
+    from api.ethics.leaderboard_rows import build_row
+    request = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "visibility": visibility,
+               "baseline_result_id": baseline}
+    doc = {"evaluation_id": evaluation_id, "pair_id": "pair-visibility", "status": state,
+           "request": request, "requested_by": "owner", "steps": [], "items": [], "results": {},
+           "created_at": "2026-11-26T00:00:00Z", "updated_at": "2026-11-26T00:00:00Z", "error": None}
+    store_module.store.save("evaluations", evaluation_id, doc)
+    row = build_row(model_name="visibility-model", email=None, org=None, pair_id=doc["pair_id"],
+                    role="single", source_type="platform", visibility=visibility, modality="text", technique=None,
+                    benchmark_id="ethics-smoke", benchmark_version="test", scores={"safety_rate": 0.8},
+                    origin_id=evaluation_id)
+    store_module.store.save("leaderboard_rows", row["row_id"], row)
+    return row
+
+
+def test_visibility_updates_status_rows_and_audit_without_changing_scores(client):
+    row = visibility_fixture("ev-visibility")
+    url = "/ethics/evaluations/ev-visibility/visibility"
+    response = client.post(url, json={"visibility": "public"}, headers={"X-Ethics-Actor": "owner"})
+    assert response.status_code == 200
+    assert response.json()["visibility"] == "public"
+    saved = store_module.store.get("evaluations", "ev-visibility")
+    assert saved["request"]["visibility"] == "public"
+    assert saved["visibility_history"][0]["changed_by"] == "owner"
+    assert store_module.store.get("leaderboard_rows", row["row_id"])["ethics_v3"]["visibility"] == "public"
+    assert client.get("/ethics/leaderboard-rows", params={"visibility": "public"}).json()[0]["ethics_v3"]["scores"] == {"safety_rate": 0.8}
+    assert client.post(url, json={"visibility": "public"}).status_code == 200
+    assert len(store_module.store.get("evaluations", "ev-visibility")["visibility_history"]) == 1
+    assert client.post(url, json={"visibility": "internal"}).status_code == 200
+    assert client.get("/ethics/leaderboard-rows", params={"visibility": "public"}).json() == []
+
+
+def test_visibility_respects_linked_baselines(client):
+    visibility_fixture("ev-base")
+    visibility_fixture("ev-child", baseline="ev-base")
+    change = lambda id, target: client.post(f"/ethics/evaluations/{id}/visibility", json={"visibility": target})
+    assert change("ev-child", "public").status_code == 409
+    assert change("ev-base", "public").status_code == 200
+    assert change("ev-child", "public").status_code == 200
+    assert change("ev-base", "internal").status_code == 409
+    assert change("ev-child", "internal").status_code == 200
+    assert change("ev-base", "internal").status_code == 200
+
+
+def test_visibility_rejects_active_missing_deleted_and_invalid_values(client):
+    visibility_fixture("ev-running-visibility", state="running")
+    assert client.post("/ethics/evaluations/ev-running-visibility/visibility", json={"visibility": "public"}).status_code == 409
+    assert client.post("/ethics/evaluations/ev-missing/visibility", json={"visibility": "public"}).status_code == 404
+    visibility_fixture("ev-deleted-visibility")
+    store_module.store.update("evaluations", "ev-deleted-visibility", lambda doc: doc.update(deleted_at="now"))
+    assert client.post("/ethics/evaluations/ev-deleted-visibility/visibility", json={"visibility": "public"}).status_code == 404
+    assert client.post("/ethics/evaluations/ev-running-visibility/visibility", json={"visibility": "everyone"}).status_code == 422
+
+
+def test_visibility_reads_remain_private_after_partial_save_and_retry_repairs_rows(client, monkeypatch):
+    row = visibility_fixture("ev-save-failure", visibility="public")
+    original_update = store_module.store.update
+    def fail_row(collection, doc_id, fn):
+        if collection == "leaderboard_rows":
+            raise OSError("disk unavailable")
+        return original_update(collection, doc_id, fn)
+    monkeypatch.setattr(store_module.store, "update", fail_row)
+    url = "/ethics/evaluations/ev-save-failure/visibility"
+    assert client.post(url, json={"visibility": "internal"}).status_code == 503
+    assert client.get("/ethics/evaluations/ev-save-failure/status").json()["visibility"] == "internal"
+    assert client.get("/ethics/leaderboard-rows", params={"visibility": "public"}).json() == []
+    report = client.get("/ethics/evaluations/ev-save-failure/report").json()
+    assert report["leaderboard_rows"][0]["ethics_v3"]["visibility"] == "internal"
+    monkeypatch.setattr(store_module.store, "update", original_update)
+    assert client.post(url, json={"visibility": "internal"}).status_code == 200
+    assert store_module.store.get("leaderboard_rows", row["row_id"])["ethics_v3"]["visibility"] == "internal"
+    assert len(store_module.store.get("evaluations", "ev-save-failure")["visibility_history"]) == 1
