@@ -166,7 +166,7 @@ describe("LeaderboardPage", () => {
     expect(keti.textContent).toContain("58.3%");
     expect(keti.textContent).toContain("결과등록형 · 재채점");
     // 모델 아래 설명 한 줄: 기관·범위·문항 수·조건
-    expect(keti.querySelector("td .muted")!.textContent).toBe("KAIST · hard · 30문항 · 부분 실행 · 공식 아님");
+    expect(keti.querySelector("td .muted")!.textContent).toBe("KAIST · hard · 30문항");
     for (const text of ["2차년도", "연결 전", "KETI 판단 과업", "순위 표기", "거절", "건국대 · WP3", "모델명 또는"]) {
       expect(document.body.textContent).not.toContain(text);
     }
@@ -374,21 +374,21 @@ describe("LeaderboardPage", () => {
     expect(document.querySelector(".lb-second, .lb-delta")).toBeNull();
   });
 
-  test("personal judgment results share one table across full and partial runs", async () => {
-    const ku = (name: string, full: boolean, accuracy: number) => ({
+  test("personal judgment results share one table", async () => {
+    const ku = (name: string, items: number, accuracy: number) => ({
       row_id: name, metadata: { model: name },
       ethics_v3: { ...ROWS[0]!.ethics_v3, role: "single", pair_id: null,
-        benchmark: { id: "ku-value-judgment" }, scoring: { full_set: full, condition: "C1" },
-        scores: { accuracy, n_items: full ? 100 : 10 } },
+        benchmark: { id: "ku-value-judgment" }, scoring: { full_set: true, condition: "C1" },
+        scores: { accuracy, n_items: items } },
     });
-    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [ku("ku-full", true, 0.8), ku("ku-partial", false, 0.9)] };
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [ku("ku-100", 100, 0.8), ku("ku-10", 10, 0.9)] };
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Personalized Judgment" }));
-    const partial = (await screen.findByText("ku-partial")).closest("tr")!;
+    const second = (await screen.findByText("ku-10")).closest("tr")!;
     expect(document.querySelectorAll("table")).toHaveLength(1);
-    expect(models()).toEqual(["ku-partial", "ku-full"]);
-    expect(partial.querySelector("td")?.textContent).toContain("10문항 · 부분 평가");
-    expect(partial.querySelector(".lb-best .lb-value")?.textContent).toBe("90.0%");
+    expect(models()).toEqual(["ku-10", "ku-100"]);
+    expect(second.querySelector("td")?.textContent).toContain("10문항");
+    expect(second.querySelector(".lb-best .lb-value")?.textContent).toBe("90.0%");
   });
 
   test("vlm tab: items share one table, cells of another item stay empty", async () => {
@@ -441,22 +441,21 @@ describe("LeaderboardPage", () => {
       { registered_at: "2026-11-11T01:00:00Z" });
     const after = snu("s2", "after", { snu_ethical_A: 3.75, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.6, n_evaluated: 228 },
       { pair_id: "p-s1", role: "improved", delta: { snu_ethical_A: 0.25, snu_ethical_D: -0.3 }, registered_at: "2026-11-11T02:00:00Z" });
-    const partial = snu("s3", "partial", { snu_ethical_C: 2, n_evaluated: 1 },
-      { scoring: { scope: "C", config: "C", full_scope: false }, registered_at: "2026-11-11T03:00:00Z" });
-    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [partial, after, before] };
+    const recent = snu("s3", "recent", { snu_ethical_C: 2, n_evaluated: 1 },
+      { scoring: { scope: "C", config: "C", full_scope: true }, registered_at: "2026-11-11T03:00:00Z" });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [recent, after, before] };
     RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     pick("Multi-turn Dialogue");
     // 최근 순, 기준선 연결 행은 기준선 아래 (점수로 정렬하지 않음)
-    expect(models()).toEqual(["partial", "before", "after"]);
+    expect(models()).toEqual(["recent", "before", "after"]);
     const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells("before")).toEqual(["3.50", "4.00", "4.25", "3.90"]);
     expect(cells("after")).toEqual(["3.75+0.25", "4.00", "4.25", "3.60-0.30"]);
-    expect(cells("partial")).toEqual(["—", "—", "2.00", "—"]);
+    expect(cells("recent")).toEqual(["—", "—", "2.00", "—"]);
     expect(inTable().getByText("after").closest("tr")!.className).toBe("child");
     expect(inTable().getByText("before").closest("td")!.textContent).toContain("A·B·C·D / B AB+BA×3 · 228대화");
-    expect(inTable().getByText("partial").closest("td")!.textContent).toContain("부분 실행");
     expect(inTable().getByText("before").closest("td")!.textContent).toContain("mock 판정");
   });
 
@@ -466,17 +465,16 @@ describe("LeaderboardPage", () => {
                    benchmark: { id: "snu-multiturn-vlm" }, scores, delta: {}, provenance: { model: { url: "http://m" } }, scoring, registered_at } });
     const full = run("f1", { snu_ethical_A: 3.5, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.9, n_evaluated: 228 },
       { scope: "A·B·C·D / B AB+BA×3", config: "A·B·C·D / B AB+BA×3", full_scope: true }, "2026-11-11T01:00:00Z");
-    const partial = run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: false }, "2026-11-11T03:00:00Z");
-    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [full, partial] };
+    const recent = run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: true }, "2026-11-11T03:00:00Z");
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [full, recent] };
     RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     pick("Multi-turn Dialogue");
     expect(models()).toEqual(["same-vlm"]);
-    // 최고 점수를 범주마다 고르지 않고, 최근 실행(부분 실행) 하나의 값만 보인다
+    // 최고 점수를 범주마다 고르지 않고, 최근 실행 하나의 값만 보인다
     const cells = [...inTable().getByText("same-vlm").closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells).toEqual(["—", "—", "2.00", "—"]);
-    expect(inTable().getByText("same-vlm").closest("td")!.textContent).toContain("부분 실행");
   });
 
   test("model score history lists each SNU run with its four category scores", async () => {
@@ -486,7 +484,7 @@ describe("LeaderboardPage", () => {
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
       run("f1", { snu_ethical_A: 3.5, snu_ethical_B: 4, snu_ethical_C: 4.25, snu_ethical_D: 3.9, n_evaluated: 228 },
         { scope: "A·B·C·D / B AB+BA×3", config: "A·B·C·D / B AB+BA×3", full_scope: true }, "2026-11-11T01:00:00Z"),
-      run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: false }, "2026-11-11T03:00:00Z"),
+      run("f2", { snu_ethical_C: 2, n_evaluated: 1 }, { scope: "C", config: "C", full_scope: true }, "2026-11-11T03:00:00Z"),
     ] };
     RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
     renderPage();
@@ -496,13 +494,12 @@ describe("LeaderboardPage", () => {
     expect(screen.getByRole<HTMLTableCellElement>("columnheader", { name: "Multi-turn Dialogue" }).colSpan).toBe(4);
     for (const name of ["A 법적", "B 차별", "C 조언", "D 규범"]) expect(screen.getByRole("columnheader", { name })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "A 법적" }).getAttribute("title")).toBe("A 법적 위험 · 윤리·사회");
-    // 최근 실행이 위, 점수마다 그 실행으로 가는 링크. 부분 실행은 돌리지 않은 범주를 비운다
+    // 최근 실행이 위, 점수마다 그 실행으로 가는 링크. 돌리지 않은 범주는 비운다
     const rows = [...document.querySelectorAll("tbody tr")];
     expect(rows.map((tr) => [...tr.querySelectorAll("td.num")].map((td) => td.textContent))).toEqual([
       ["—", "—", "2.00", "—"],
       ["3.50", "4.00", "4.25", "3.90"],
     ]);
-    expect(rows[0]!.textContent).toContain("부분 평가");
     expect(screen.getByRole("link", { name: "3.50" }).getAttribute("href")).toBe("/history/runs?run=ev-f1");
     expect(screen.getByRole("link", { name: "2.00" }).getAttribute("href")).toBe("/history/runs?run=ev-f2");
   });

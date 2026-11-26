@@ -149,7 +149,7 @@ def test_push_needs_an_approved_submission(client, monkeypatch):
     assert client.post("/ethics/results/none/push").status_code == 404
 
 
-def test_evaluation_register_retry_does_not_duplicate_rows(client, monkeypatch):
+def test_evaluation_register_retry_does_not_duplicate_rows(client, monkeypatch, small_smoke):
     calls = []
 
     def create(body):
@@ -159,7 +159,7 @@ def test_evaluation_register_retry_does_not_duplicate_rows(client, monkeypatch):
         return {"_id": f"remote-{len(calls)}"}
 
     enable_push(monkeypatch, create)
-    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2,
+    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke",
                                                    "push_leaderboard": True}).json()["evaluation_id"]
     wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] == "failed")
     assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 200

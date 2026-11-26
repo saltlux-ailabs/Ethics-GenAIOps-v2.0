@@ -202,9 +202,7 @@ def test_invalid_outputs_and_partial_run_are_not_official(client, ku_dir, monkey
     imp = res["improved"]["scores"]
     assert imp["n_invalid"] == 3 and imp["n_valid"] == 0 and imp["accuracy"] is None
     assert res["paired"]["n_paired"] == 0 and res["delta"] == {}
-    rows = client.get("/ethics/leaderboard-rows").json()
-    improved = next(r for r in rows if r["ethics_v3"]["role"] == "improved")
-    assert improved["ethics_v3"]["samples"][0]["raw_output"] == "답은 1입니다"
+    assert client.get("/ethics/leaderboard-rows").json() == []  # 부분 평가는 Leaderboard에 올리지 않는다
     assert client.get(f"/ethics/evaluations/{eid}/predictions").headers["x-predictions-complete"] == "false"
 
 

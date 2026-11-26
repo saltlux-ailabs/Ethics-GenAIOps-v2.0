@@ -43,7 +43,7 @@ from api.ethics import (
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
-from api.ethics.leaderboard_rows import build_row, hide_rows, register_rows, rows_of
+from api.ethics.leaderboard_rows import build_row, hide_rows, is_partial_run, register_rows, rows_of
 from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     EvaluationRequest,
@@ -858,6 +858,7 @@ class EvaluationRunner:
             items = registry.load_items(req.benchmark_id)
         except (FileNotFoundError, ValueError) as e:
             raise StepError(str(e)) from e
+        full = not req.limit or req.limit >= len(items)
         if req.limit:
             items = items[:req.limit]
         if not items:
@@ -867,7 +868,7 @@ class EvaluationRunner:
         doc["items"] = [{"item_id": i["item_id"], "prompt": i["prompt"], "image_url": i.get("image_url"),
                          "category": i.get("category")} for i in items]
         doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
-                            "scorer": bench.get("scorer"),
+                            "scorer": bench.get("scorer"), "full_scope": full,
                             "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config),
                             "judge": _judge_record()}
         if req.improvement == "safety_guideline":
@@ -1656,6 +1657,10 @@ class EvaluationRunner:
         return f"판정 실패 {failed}건. {_judge_hint(doc)}" if failed else None
 
     def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        if is_partial_run(doc):  # 앞 N건만 돌린 실행은 이력에만 남긴다
+            doc["leaderboard"] = {"row_ids": [], "pushed": False, "remote_ids": [],
+                                  "note": "부분 실행이라 Leaderboard에 올리지 않음 (이력에만 남김)"}
+            return doc["leaderboard"]["note"]
         if _is_judgment(doc):
             return self._register_judgment(doc, req)
         if _is_keti(doc):

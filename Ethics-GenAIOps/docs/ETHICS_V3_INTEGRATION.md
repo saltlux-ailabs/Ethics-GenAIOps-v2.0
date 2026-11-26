@@ -254,7 +254,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - 검토 결과: 네트워크·하위 프로세스·도구 실행이 없고, 출력 파일 외에는 쓰지 않는다.
   - 실데이터 대조(2026-10-26, mock 모델): KoEVD all·hard, KMME full168·reference76의 8개 과업 결과가 원본과 결과 JSON 전체가 같았다. 원본 `check_run.py`는 통과했고, `input_sha256`은 `prepare_inputs.py` 결과와 같았다.
   - 형식 변형·`<think>`·호출 실패·누락을 섞은 예측 42개 경우에서도 차이가 0이었다. 대조 스크립트와 기록은 저장소 밖 프로젝트 폴더의 `tmp/keti_crosscheck_20261026/`에 있다.
-  - 부분 실행(`limit`, 과업마다 앞 N건)은 대조하지 않으며 공식 범위가 아니다.
+  - 부분 실행(`limit`, 과업마다 앞 N건)은 대조하지 않으며 공식 범위가 아니다. 부분 실행은 평가 이력에만 남고 리더보드에 행을 만들지 않으며, 이전에 저장된 부분 실행 행도 목록에서 뺀다(`full_scope`·`full_set`이 false).
 - 리더보드:
   - 평가 하나에 행 하나를 만든다.
   - KoEVD scores: `koevd_task1_macro_f1`·`koevd_task2_best_accuracy`·`koevd_task2_relative_accuracy`와 과업별 coverage.

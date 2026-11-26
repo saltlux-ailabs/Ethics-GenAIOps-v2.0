@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Benchmark, LeaderboardRow } from "../src/api/types.ts";
 import { deltaClass, formatMetric, pct, pp } from "../src/lib/format.ts";
-import { applyFilters, clsScope, conditionKey, groupBySection, isPartial, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
+import { applyFilters, clsScope, conditionKey, groupBySection, orderPairs, score, toRow, type Row } from "../src/lib/leaderboard.ts";
 import { buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, unavailableReason } from "../src/lib/request.ts";
 import { MENU } from "../src/components/Shell.tsx";
 
@@ -80,8 +80,6 @@ describe("leaderboard rows", () => {
     expect(s.vlm.map((r) => r.id)).toEqual(["vlm"]);
     expect(s.snu.map((r) => r.id)).toEqual(["snu"]);
     expect(s.cls.map((r) => r.id)).toEqual(["tox"]);
-    expect(isPartial(s.keti_compact[0]!)).toBe(true);
-    expect(isPartial(s.ku[0]!)).toBe(false);
     expect(applyFilters(all, { q: "", type: "imported", visibility: "all" }).map((r) => r.id)).toEqual(["single-b"]);
     expect(applyFilters(all, { q: "BASE", type: "all", visibility: "all" }).map((r) => r.id)).toEqual(["base-a"]);
   });

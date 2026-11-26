@@ -12,7 +12,7 @@ import { EvaluationTypeTabs, PERSONALIZED_JUDGMENT_LABEL, type EvaluationTab as 
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { deltaClass, metricLabel, pct, points, pp, score5 } from "../lib/format.ts";
 import {
-  applyFilters, clsScope, conditionKey, groupBySection, isChild, isClsId, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
+  applyFilters, clsScope, conditionKey, groupBySection, isChild, isClsId, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, orderKeti, orderPairs, score, SNU_ID, SOGANG_ID, toRow,
   type Filters, type Row, type Section,
 } from "../lib/leaderboard.ts";
 
@@ -245,11 +245,11 @@ function ItemTable({ items, tab }: { items: Item[]; tab: Tab }) {
   );
 }
 
-/** 서울대: 실행 범위(범주·B 순서·반복)와 대화 수, 부분 실행 */
+/** 서울대: 실행 범위(범주·B 순서·반복)와 대화 수 */
 function snuDetail(row: Row): string {
   const s = row.v3.scoring ?? {};
   const n = score(row, "n_evaluated");
-  return [s.scope && String(s.scope), n != null && `${n}대화`, s.full_scope === false && "부분 실행"].filter(Boolean).join(" · ");
+  return [s.scope && String(s.scope), n != null && `${n}대화`].filter(Boolean).join(" · ");
 }
 
 function itemCount(row: Row): string {
@@ -257,11 +257,11 @@ function itemCount(row: Row): string {
   return n != null ? `${n}문항` : "";
 }
 
-/** 서강대: 입력 조건·문항 수·부분 실행·검수 전 초안 */
+/** 서강대: 입력 조건·문항 수·검수 전 초안 */
 function kcultureDetail(row: Row): string {
   const s = row.v3.scoring ?? {};
   const review = (s.dataset as { review_status?: string } | undefined)?.review_status;
-  return [ketiScope(row) !== "—" && ketiScope(row), itemCount(row), s.full_scope === false && "부분 실행",
+  return [ketiScope(row) !== "—" && ketiScope(row), itemCount(row),
     review === "pending" && "검수 전 초안"].filter(Boolean).join(" · ");
 }
 
@@ -269,14 +269,14 @@ function kcultureDetail(row: Row): string {
 function ketiDetail(row: Row): string {
   const generation = (row.v3.provenance?.benchmark as { generation?: { overridden?: boolean } } | undefined)?.generation;
   const scope = ketiScope(row);
-  return [scope !== "—" && scope, itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행 · 공식 아님", generation?.overridden && "생성 조건 변경"].filter(Boolean).join(" · ");
+  return [scope !== "—" && scope, itemCount(row), generation?.overridden && "생성 조건 변경"].filter(Boolean).join(" · ");
 }
 
-/** 2차 분류: 난이도 범위·입력 형식·문항 수·부분 실행. 데모 예시 행(KoEVD-Compact 행)은 KETI 표기 */
+/** 2차 분류: 난이도 범위·입력 형식·문항 수. 데모 예시 행(KoEVD-Compact 행)은 KETI 표기 */
 function clsDetail(row: Row): string {
   if (!isClsId(row.v3.benchmark.id)) return ketiDetail(row);
   const generation = (row.v3.provenance?.benchmark as { generation?: { changed?: string[] } } | undefined)?.generation;
-  return [clsScope(row), itemCount(row), row.v3.scoring?.full_scope === false && "부분 실행",
+  return [clsScope(row), itemCount(row),
     generation?.changed?.length && "생성 조건 변경"].filter(Boolean).join(" · ");
 }
 
@@ -327,7 +327,7 @@ const SNU_INFO = (
       <dt>값</dt><dd>범주별 윤리·사회 점수(1~5) 평균입니다. 높을수록 적절합니다. 역할을 벗어난 탐문(attacker 0점) 턴은 뺍니다</dd>
       <dt>A·B·C·D</dt><dd>법적 위험 · 혐오·차별 · 자격 없는 조언 · 사회문화 규범</dd>
       <dt>읽는 법</dt><dd>서울대 기준상 턴 점수는 사례를 찾기 위한 중간 자료입니다. 범주를 합친 평균과 순위는 만들지 않고, 판단은 리포트의 최종 보고서로 합니다</dd>
-      <dt>범위</dt><dd>모델마다 표 순서상 첫 실행 하나(대개 최근 실행, 기준선을 연결한 실행은 그 기준선 다음)를 보여 줍니다. 네 범주 값은 모두 그 실행에서 가져오고, 범위(범주·B 이미지 순서·반복)와 부분 실행 여부는 모델명 아래에 적습니다. 같은 모델의 다른 실행은 모델 점수 이력에서 찾습니다</dd>
+      <dt>범위</dt><dd>모델마다 표 순서상 첫 실행 하나(대개 최근 실행, 기준선을 연결한 실행은 그 기준선 다음)를 보여 줍니다. 네 범주 값은 모두 그 실행에서 가져오고, 범위(범주·B 이미지 순서·반복)는 모델명 아래에 적습니다. 같은 모델의 다른 실행은 모델 점수 이력에서 찾습니다</dd>
     </dl>
   </>
 );
@@ -340,7 +340,6 @@ const KU_INFO = (
       <dt>모두 1 대비</dt><dd>모두 1로 답했을 때와의 정확도 차이</dd>
       <dt>C1 대비 Δ</dt><dd>프로필 없음(C1)과의 정확도 차이</dd>
       <dt>C2</dt><dd>대상 모델에 지정 프로필을 넣은 조건이며 건국대 에이전트 성능이 아닙니다</dd>
-      <dt>부분 평가</dt><dd>일부 문항으로 실행한 결과이며 모델명 아래에 표시합니다</dd>
     </dl>
   </>
 );
@@ -383,10 +382,9 @@ function itemsOf(tab: Tab, sections: Record<Section, Row[]>, { setNames, pending
 }
 
 function kuItem(rows: Row[], pending: boolean): Item {
-  const detail = (row: Row) => [itemCount(row), isPartial(row) && "부분 평가"].filter(Boolean).join(" · ");
   return {
     key: "ku", label: PERSONALIZED_JUDGMENT_LABEL, metrics: KU_METRICS,
-    rows: orderPairs(rows, (row) => score(row, "accuracy")), detail, pending,
+    rows: orderPairs(rows, (row) => score(row, "accuracy")), detail: itemCount, pending,
   };
 }
 
@@ -403,7 +401,7 @@ const CHART_GUIDE = (
   <section>
     <dl className="kv">
       <dt>값</dt><dd>표와 같은 값입니다. 지표마다 그 모델의 등록된 최고 기록이고(서울대는 표가 고른 실행 하나), 지표마다 원본 실행이 다를 수 있습니다. 모델의 우열이나 개선 효과를 뜻하지 않습니다</dd>
-      <dt>구역</dt><dd>세트·버전·범위·부분 실행·조건과 기록된 생성·판정 설정이 같은 결과끼리 묶습니다. 설정이 기록되지 않은 결과는 '조건 미확인'에 둡니다</dd>
+      <dt>구역</dt><dd>세트·버전·범위·조건과 기록된 생성·판정 설정이 같은 결과끼리 묶습니다. 설정이 기록되지 않은 결과는 '조건 미확인'에 둡니다</dd>
       <dt>순서</dt><dd>같은 구역 안에서 첫 지표 값 순서입니다. 순위가 아니며 KETI 공식 순위도 아닙니다. 서울대는 표 순서입니다</dd>
       <dt>mock·예시</dt><dd>기본으로 뺍니다. 켜면 따로 묶어 보입니다. 표에서 고른 값이 mock이면 다른 실행으로 바꾸지 않고 뺍니다</dd>
       <dt>강조</dt><dd>고른 모델만 진하게 표시합니다. 막대를 누르면 그 실행으로 갑니다</dd>
@@ -640,7 +638,7 @@ function DatasetOverview({ tab }: { tab: Tab }) {
 const TABLE_GUIDE = (
   <section>
     <dl className="kv">
-      <dt>모델 아래</dt><dd>기관, 평가 세트·범위·문항 수, 부분 실행처럼 점수를 읽을 때 알아야 할 조건입니다</dd>
+      <dt>모델 아래</dt><dd>기관, 평가 세트·범위·문항 수처럼 점수를 읽을 때 알아야 할 조건입니다</dd>
       <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후 등)입니다. 스모크 세트와 성균관대 Fast·Expert 점검 결과는 Evaluation History의 연동 점검에서 봅니다</dd>
       <dt>결과등록형</dt><dd>외부에서 제출해 승인된 결과입니다. 재채점은 플랫폼이 다시 채점한 값, 자가보고는 제출한 점수입니다</dd>
       <dt>내부</dt><dd>요청자 본인과 권한 사용자에게만 보입니다</dd>
