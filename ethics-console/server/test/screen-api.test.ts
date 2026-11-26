@@ -64,6 +64,11 @@ function engineHandler(evaluations: Map<string, Status>) {
       const found = evaluations.get(decodeURIComponent(id ?? ""));
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
+      if (action === "visibility" && req.method === "POST") {
+        found.visibility = JSON.parse(req.body).visibility;
+        return json(res, 200, found);
+      }
+      if (action === "status" || action === "retry") return json(res, 200, found);
       if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [],
         report_job: found.evaluation_id === "ev-fb"
           ? { status: "failed", kind: "feedback", requested_by: found.requested_by, started_at: "t", reporter: { mode: "live", model: "reporter-x" }, error: "보고서 모델 호출 실패: reporter-x: request failed (host='10.0.0.9', port=8000)" }
@@ -146,6 +151,20 @@ describe("screen API", () => {
     const snu = (await as("dev-viewer", "GET", "/api/evaluations/ev-pub/snu-dialogues?category=B&status=complete&limit=5&evil=1")).json();
     assert.deepEqual(snu, { evaluation_id: "ev-pub", action: "snu-dialogues", query: { category: "B", status: "complete", limit: "5" } });
   });
+  test("visibility changes require owner or admin and forward the actor", async () => {
+    assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/visibility", { visibility: "internal" })).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/visibility", { visibility: "internal" })).statusCode, 403);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-other/visibility", { visibility: "public" })).statusCode, 404);
+    assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-int/visibility", { visibility: "everyone" })).statusCode, 400);
+    assert.equal(engine.requests.filter((r) => r.method === "POST").length, 0);
+    const changed = await as("dev-requester", "POST", "/api/evaluations/ev-int/visibility", { visibility: "public" });
+    assert.equal(changed.statusCode, 200);
+    assert.equal(changed.json().visibility, "public");
+    assert.equal(engine.requests.at(-1)?.headers["x-ethics-actor"], "dev-requester");
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/visibility", { visibility: "public" })).statusCode, 200);
+    assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-int/visibility", { visibility: "internal" })).json().visibility, "internal");
+  });
+
 
   test("evaluation requests carry the actor and respect permissions", async () => {
     const body = { model: { name: "m", url: "mock://m" }, benchmark_id: "ethics-smoke", visibility: "internal" };

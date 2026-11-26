@@ -183,6 +183,24 @@ def delete_evaluation(evaluation_id: str, deleted_by: Optional[str] = Depends(ac
         raise HTTPException(status_code=409, detail=str(e))
 
 
+class VisibilityChange(BaseModel):
+    visibility: Literal["public", "internal"]
+
+
+@router.post("/evaluations/{evaluation_id}/visibility", response_model=EvaluationStatus,
+             summary="평가 공개 범위 변경")
+def change_evaluation_visibility(evaluation_id: str, req: VisibilityChange,
+                                 changed_by: Optional[str] = Depends(actor)) -> EvaluationStatus:
+    try:
+        return evaluation_runner.change_visibility(evaluation_id, req.visibility, changed_by)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    except OSError:
+        raise HTTPException(status_code=503, detail="결과 행 저장을 완료하지 못했습니다. 공개 범위를 확인하고 다시 시도하세요")
+
+
 @router.post("/evaluations/{evaluation_id}/retry", response_model=EvaluationStatus, summary="실패 단계부터 재실행")
 def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
     try:

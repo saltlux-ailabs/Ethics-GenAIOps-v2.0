@@ -186,6 +186,22 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
         { path: { evaluation_id: status.evaluation_id }, body: request.body, actor: user.id });
     });
 
+  app.post<{ Params: { id: string }; Body: EnginePostBody<"/ethics/evaluations/{evaluation_id}/visibility"> }>(
+    "/api/evaluations/:id/visibility", {
+      ...write,
+      schema: { body: { type: "object", required: ["visibility"], additionalProperties: false,
+        properties: { visibility: { type: "string", enum: ["public", "internal"] } } } },
+    }, async (request) => {
+      const user = currentUser(request);
+      const status = await load(request);
+      if (status.requested_by !== user.id && !user.roles.includes("admin")) {
+        throw new AppError(403, "forbidden", "요청자 본인 또는 관리자만 공개 범위를 변경할 수 있습니다");
+      }
+      return engine.post("/ethics/evaluations/{evaluation_id}/visibility", {
+        path: { evaluation_id: status.evaluation_id }, body: request.body, actor: user.id,
+      });
+    });
+
   // 서울대 멀티턴: 끝난 평가의 2B·2C 보고서만 다시 쓴다(백그라운드). 진행은 리포트의 report_job으로 본다
   app.post<{ Params: { id: string } }>("/api/evaluations/:id/snu-report", write, async (request, reply) => {
     const user = currentUser(request);

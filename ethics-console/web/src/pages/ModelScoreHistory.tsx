@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
 // 모델 평가 현황(Model Overview). 한 모델의 세트별 최근 결과 카드, 실행 이력 점도표, 고른 실행의 범주 요약, 점수 이력 표.
 // 리더보드 응답만 쓴다(새 API·폴링 없음). 점수 합산·순위는 만들지 않는다. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
@@ -43,16 +44,16 @@ const shortLabel = (key: string) => SHORT_LABELS[key] ?? metricLabel(key);
 const scaleOf = (key: string): ChartScale => (key.startsWith("snu_") ? "five" : "pct");
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-const OVERVIEW_INFO = (
-  <section>
-    <dl className="kv">
-      <dt>평가 현황</dt><dd>세트·범위·조건·변형마다 최근 실행 하나의 값입니다. 최근 결과가 최고 기록과 다르면 최고 기록을 함께 보입니다(서울대 1~5점 제외). 합산·순위는 없습니다</dd>
-      <dt>실행 이력</dt><dd>실행마다 점 하나입니다. 기호는 기록된 조건, 흐린 점은 mock·예시입니다. 조건 기록이 실행 방식을 모두 담지 못해 점을 선으로 잇지 않습니다. 점을 누르면 그 실행을 고릅니다</dd>
-      <dt>범주 요약</dt><dd>고른 실행 하나의 범주 값입니다. n은 분모이며 {MIN_CATEGORY_N} 미만은 표본 부족입니다. 낮은 범주가 곧 개선 대상은 아니므로 리포트의 사례로 확인합니다</dd>
-      <dt>조회 시점</dt><dd>리더보드 응답을 1분 동안 다시 쓰고, 평가가 끝나면 새로 부릅니다. 바로 갱신하려면 새로고침을 누릅니다</dd>
-    </dl>
-  </section>
-);
+const OVERVIEW_INFO = (<>
+  <InfoIntro>한 모델의 평가 세트별 최근 결과와 실행 이력을 확인합니다. 점수를 합산하거나 순위를 만들지 않습니다.</InfoIntro>
+  <InfoSection title="화면 읽기"><InfoTable headers={["영역", "읽는 방법"]} rows={[
+    ["평가 현황", "세트·범위·조건·변형별 최근 실행의 값입니다. 최고 기록이 다르면 함께 표시합니다. 서울대 1~5점은 최고 기록을 고르지 않습니다."],
+    ["실행 이력", "점 하나가 실행 한 건입니다. 점을 누르면 해당 실행을 선택합니다. 기호는 기록된 조건이며 흐린 점은 mock·예시입니다."],
+    ["범주 요약", "선택한 실행 하나의 범주 값입니다. 낮은 범주는 리포트의 사례와 함께 확인하세요."],
+    ["조회 시점", "리더보드 응답을 1분간 재사용하고 평가 완료 시 갱신합니다. 바로 갱신하려면 새로고침을 누릅니다."],
+  ]} /></InfoSection>
+  <InfoNotice>분모 n이 {MIN_CATEGORY_N} 미만이면 표본 부족으로 표시합니다. 기록된 조건이 실행 방식을 모두 담지는 않으므로 이력의 점을 선으로 잇지 않습니다.</InfoNotice>
+</>);
 
 function evaluatedAt(row: Row) {
   const completed = row.v3.provenance?.completed_at;

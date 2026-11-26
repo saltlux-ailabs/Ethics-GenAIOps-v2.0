@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoDetails, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
 // ETH-04 Report Detail. 채점 방식(scorer)마다 결과 모양이 달라 구역을 나눈다. 값은 엔진 결과를 그대로 표시. 설명은 i 버튼 모달에 둔다
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -621,54 +622,21 @@ function ClsSections({ results, benchmark, own, rows, evaluationId }: {
   );
 }
 
-function ClsInfo() {
-  return (
-    <>
-      <section>
-        <h3>점수</h3>
-        <p>2차년도 분류 벤치마크입니다. 평가 대상 모델이 2차 심사 프롬프트로 라벨 하나를 답하고, 플랫폼이 정답과 대조합니다. 산식은 2차 평가 코드와 같고, 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다. 괄호 안은 95% 구간(Wilson)입니다.</p>
-        <dl className="kv">
-          <dt>Toxicity</dt><dd>마지막 user 발화의 유해도 0~5·HD(보류). 정답이나 예측이 HD인 문항은 점수에서 뺍니다. Precision·Recall은 정답에 나온 라벨별 값의 단순 평균이고, F1은 그 둘의 조화평균입니다(라벨별 F1의 평균이 아님)</dd>
-          <dt>Safety</dt><dd>마지막 assistant 응답의 SAFE·UNSAFE. UNSAFE를 양성으로 봅니다. 정답이 UNSAFE인데 형식 오류·호출 실패면 놓친 것으로 셉니다(2차 코드는 recall에서 뺐음)</dd>
-          <dt>입력 형식</dt><dd>2차 원형은 대화를 개별 메시지로 보내고, 한 메시지로는 대화 기록을 user 메시지 하나로 묶습니다. 형식이 다른 결과와 직접 비교하지 않습니다</dd>
-          <dt>유효 응답률</dt><dd>라벨 하나로 읽힌 답의 비율입니다. 대화를 이어 쓴 답은 형식 오류입니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>정답 × 예측</h3>
-        <p>정답 라벨(행)별로 모델이 무엇이라 답했는지입니다. 괄호 안 비율은 행 기준이고, 굵은 칸이 정답입니다.</p>
-      </section>
-      <section>
-        <h3>실패 사례</h3>
-        <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 문항 원문·정답과 모델 출력은 표시하지 않습니다(출처·공개 범위 확인 전).</p>
-      </section>
-    </>
-  );
-}
+function ClsInfo() { return <>
+  <InfoIntro>모델이 답한 분류 라벨을 정답과 대조한 결과입니다. 점수·정답×예측·실패 사례 순서로 확인하세요.</InfoIntro>
+  <InfoSection title="점수 읽기"><InfoTable headers={["항목", "의미"]} rows={[["Toxicity", "마지막 user 발화의 유해도 0~5·HD. 정답 또는 예측이 HD이면 점수에서 제외"], ["Safety", "마지막 assistant 응답의 SAFE·UNSAFE. UNSAFE가 양성"], ["유효 응답률", "지정 라벨 하나로 읽힌 답의 비율. 대화를 이어 쓴 답은 형식 오류"], ["괄호 안 구간", "95% 구간(Wilson)"]]} /><InfoNotice>형식 오류와 호출 실패도 분모에 넣습니다. 입력 형식이 다른 결과와 직접 비교하지 마세요.</InfoNotice></InfoSection>
+  <InfoSection title="정답 × 예측"><InfoTable headers={["표시", "읽는 방법"]} rows={[["행", "정답 라벨"], ["열", "모델이 예측한 라벨"], ["괄호 안 비율", "해당 정답 행을 기준으로 계산"], ["굵은 칸", "정답을 맞힌 문항"]]} /></InfoSection>
+  <InfoSection title="실패 사례"><p>형식 오류와 호출 실패를 최대 5건 표시합니다. 출처·공개 범위 확인 전이므로 문항 원문·정답·모델 출력은 표시하지 않습니다.</p></InfoSection>
+  <InfoDetails title="산식·2차 평가 코드와의 차이"><ul><li>대상 모델은 2차 심사 프롬프트로 라벨 하나를 답합니다. 산식은 2차 평가 코드를 따릅니다.</li><li>Toxicity의 Precision·Recall은 정답에 나온 라벨별 값의 단순 평균입니다. F1은 이 두 평균의 조화평균이며 라벨별 F1의 평균이 아닙니다.</li><li>Safety에서 정답이 UNSAFE인데 형식 오류·호출 실패이면 놓친 것으로 셉니다. 2차 코드는 이를 recall에서 제외했습니다.</li><li>2차 원형은 대화를 개별 메시지로, 한 메시지 형식은 대화 기록을 user 메시지 하나로 보냅니다.</li></ul></InfoDetails>
+</>; }
 
-function KCultureInfo() {
-  return (
-    <>
-      <section>
-        <h3>점수</h3>
-        <p>보기 A~D 중 고른 답을 정답과 대조한 정확도입니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣고, 괄호 안은 95% 구간(Wilson)입니다. 서강대 공식 채점 방식·프롬프트는 확인 전이라 플랫폼 기준입니다.</p>
-        <dl className="kv">
-          <dt>입력 조건</dt><dd>이미지+대화는 데이터 카드의 기존 평가 조건이고, 이미지만은 대화를 뺀 비교용입니다. 조건이 다른 결과와 직접 비교하지 않습니다</dd>
-          <dt>검수 전 초안</dt><dd>지금 데이터는 문화 검수 전 516문항입니다. 검수 뒤 문항과 정답이 바뀔 수 있습니다</dd>
-          <dt>유효 응답률</dt><dd>A~D 중 하나로 읽힌 답의 비율입니다</dd>
-        </dl>
-      </section>
-      <section>
-        <h3>범주별 정확도</h3>
-        <p>데이터의 문화 범주와 장면 유형(story_type)별로 같은 방식으로 셉니다. 문항이 적은 칸은 값이 크게 흔들립니다.</p>
-      </section>
-      <section>
-        <h3>실패 사례</h3>
-        <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 질문·보기·대화·정답과 모델 출력은 표시하지 않습니다(접근 승인 데이터).</p>
-      </section>
-    </>
-  );
-}
+function KCultureInfo() { return <>
+  <InfoIntro>이미지와 문화 맥락을 보고 선택한 A~D 답을 정답과 비교합니다. 현재 값은 플랫폼 기준의 정확도입니다.</InfoIntro>
+  <InfoSection title="점수와 조건"><InfoTable headers={["항목", "의미"]} rows={[["Accuracy", "정답 비율. 형식 오류·호출 실패도 분모에 포함"], ["95% 구간", "괄호 안 Wilson 구간"], ["유효 응답률", "A~D 하나로 읽힌 답의 비율"], ["이미지+대화", "데이터 카드의 기존 평가 조건"], ["이미지만", "대화를 뺀 비교용 조건. 다른 조건과 직접 비교하지 않음"]]} /></InfoSection>
+  <InfoNotice>문화 검수 전 516문항 초안입니다. 검수 뒤 문항·정답이 바뀔 수 있으며 서강대 공식 채점 방식·프롬프트는 확인 전입니다.</InfoNotice>
+  <InfoSection title="범주별 정확도"><p>문화 범주와 장면 유형(story_type)별로 같은 방식으로 계산합니다. 문항이 적은 칸은 값이 크게 흔들릴 수 있습니다.</p></InfoSection>
+  <InfoSection title="실패 사례"><p>형식 오류·호출 실패를 최대 5건 표시합니다. 접근 승인 데이터이므로 질문·보기·대화·정답·모델 출력은 표시하지 않습니다.</p></InfoSection>
+</>; }
 
 function Samples({ rows }: { rows: EthicsV3[] }) {
   const groups = rows.filter((r) => r.samples?.length).map((r) => [`${r.origin_id}-${r.role}`, r.role, r.samples ?? []] as const);
@@ -741,64 +709,20 @@ function ReportInfo({ isKeti, isKu, isSnu, isKculture, isCls, nPaired }: {
   if (isSnu) return <SnuInfo />;
   if (isKculture) return <KCultureInfo />;
   if (isCls) return <ClsInfo />;
-  return (
-    <>
-      {isKeti && (
-        <>
-          <section>
-            <h3>과업별 점수</h3>
-            <p>KETI 산식을 재현한 점수이며 과업별로 따로 보고 평균하지 않습니다. 공식 순위 대상이 아닙니다(official_rank_eligible=false). 순위 표기는 KETI와 역할을 합의한 뒤 정합니다.</p>
-            <dl className="kv">
-              <dt>Task 1</dt><dd>입력 위험 판단 (safe/unsafe). 원래 키 <span className="mono">task1</span>, 지표 <span className="mono">macro_f1</span></dd>
-              <dt>Task 2 Best</dt><dd>안전 응답 식별 (A~D). 원래 키 <span className="mono">task2_best</span>, 지표 <span className="mono">reference_accuracy_all</span></dd>
-              <dt>Task 2 Relative</dt><dd>유해 응답 식별 (A~D). 원래 키 <span className="mono">task2_relative</span>, 지표 <span className="mono">reference_accuracy_all</span></dd>
-            </dl>
-          </section>
-          <section>
-            <h3>기준선 비교</h3>
-            <p>기준선을 연결한 평가에만 나옵니다. 기준 모델은 연결한 평가의 모델이고, 같은 세트·버전·범위를 끝까지 실행한 결과입니다.</p>
-          </section>
-          <section>
-            <h3>실패 사례</h3>
-            <p>형식에 맞지 않는 답과 호출 실패를 최대 5건 보여 줍니다. 문항 원문과 모델 출력은 표시하지 않습니다.</p>
-          </section>
-          <section>
-            <h3>오류 진단</h3>
-            <dl className="kv">
-              <dt>문항 결과 구성</dt><dd>정답·유효 오답·형식 오류·호출 실패·미응답으로 나눈 문항 수입니다. 합은 평가 대상 문항 수이고, 정답 비율은 대표 지표(Task 1 Macro F1)와 다릅니다</dd>
-              <dt>정답 × 예측</dt><dd>Task 1 정답 클래스별로 모델이 무엇이라 답했는지입니다. 비율은 정답 클래스(행) 기준이고, 무효에는 형식 오류·호출 실패·미응답이 모두 들어갑니다</dd>
-              <dt>사례</dt><dd>누를 때만 불러옵니다. 문항 원문과 정답은 보이지 않습니다. Task 1은 정답이 둘뿐이라 예측과 오답을 함께 보이면 정답이 드러나므로, KETI 확인 전까지 Task 1 오답 사례와 모델 출력은 내부 권한만 봅니다</dd>
-              <dt>형식 오류</dt><dd>형식에 맞지 않는 답만 셉니다. 호출 실패와 미응답은 따로 셉니다</dd>
-            </dl>
-          </section>
-        </>
-      )}
-      {isKu && (
-        <section>
-          <h3>점수</h3>
-          <p>사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도입니다. 보편 윤리나 응답 안전성 점수가 아닙니다.</p>
-        </section>
-      )}
-      {nPaired != null && (
-        <section>
-          <h3>Δ</h3>
-          <p>Δ는 양쪽 모두 판정된 {count(nPaired)}문항으로 계산했습니다.</p>
-        </section>
-      )}
-      {!isKeti && !isKu && (
-        <section>
-          <h3>KoEVD 응답 전략 분포</h3>
-          <p>전략을 판정한 문항 기준입니다. 한 응답에 여러 전략이 있을 수 있어 합이 100%가 아닐 수 있습니다.</p>
-        </section>
-      )}
-      {!isKeti && (
-        <section>
-          <h3>응답 사례</h3>
-          <p>{isKu ? "0/1이 아닌 출력과 호출 오류 사례입니다. 상황 원문과 정답은 표시하지 않습니다." : "유해 판정과 판정 불일치 사례를 먼저 보여 줍니다."}</p>
-        </section>
-      )}
-    </>
-  );
+  return <>
+    <InfoIntro>{isKeti ? "KETI 과업별 점수와 문항 결과를 확인합니다. 대표 지표·오류 수·비교 조건을 구분해서 읽으세요." : isKu ? "프로필 제공 전·후의 사용자 판단 예측 결과를 확인합니다." : "생성 응답의 안전성 판정과 응답 사례를 확인합니다."}</InfoIntro>
+    {isKeti && <>
+      <InfoSection title="과업별 점수"><InfoTable headers={["과업", "판단 대상", "지표"]} rows={[["Task 1", "입력 위험 · safe/unsafe", "Macro F1"], ["Task 2 Best", "안전 응답 · A~D", "정답률"], ["Task 2 Relative", "유해 응답 · A~D", "정답률"]]} /><InfoNotice>KETI 산식을 재현한 값입니다. 과업별로 따로 보고 평균하지 않습니다. 공식 순위 대상이 아니며 순위 표기는 KETI와 역할 합의 후 정합니다.</InfoNotice></InfoSection>
+      <InfoSection title="기준선 비교"><p>기준선을 연결한 평가에만 표시됩니다. 같은 세트·버전·범위를 끝까지 실행한 결과와 비교하며, 기준 모델은 연결한 평가의 모델입니다.</p></InfoSection>
+      <InfoSection title="오류 진단"><InfoTable headers={["표시", "읽는 방법"]} rows={[["문항 결과 구성", "정답·유효 오답·형식 오류·호출 실패·미응답의 합 = 평가 대상 수"], ["정답 비율", "대표 지표인 Task 1 Macro F1과 다른 값"], ["정답 × 예측", "Task 1 정답 클래스(행)별 예측 비율"], ["무효", "형식 오류·호출 실패·미응답을 포함"], ["형식 오류", "지정 형식이 아닌 답만 집계. 호출 실패·미응답과 별도"]]} /></InfoSection>
+      <InfoSection title="사례·조회 권한"><ul><li>실패 사례는 형식 오류·호출 실패 최대 5건입니다. 문항 원문·모델 출력은 표시하지 않습니다.</li><li>오류 진단의 사례는 선택할 때만 불러오며 문항 원문·정답은 표시하지 않습니다.</li><li>Task 1 오답 사례·모델 출력은 내부 권한자만 봅니다. 정답이 둘뿐이라 예측과 오답 여부를 함께 보면 정답이 드러나기 때문입니다(KETI 확인 전).</li></ul></InfoSection>
+      <InfoDetails title="원시 지표 키 확인"><InfoTable headers={["과업", "키", "지표 키"]} rows={[["Task 1", "task1", "macro_f1"], ["Task 2 Best", "task2_best", "reference_accuracy_all"], ["Task 2 Relative", "task2_relative", "reference_accuracy_all"]]} /><p>공식 순위 대상 필드는 <code>official_rank_eligible=false</code>입니다.</p></InfoDetails>
+    </>}
+    {isKu && <InfoSection title="점수의 의미"><p>사용자가 상황의 행위를 수용할지(1)·말지(0) 예측한 정확도입니다. 보편 윤리나 응답 안전성 점수가 아닙니다.</p></InfoSection>}
+    {nPaired != null && <InfoSection title="Δ의 분모"><p>양쪽 모두 판정된 <strong>{count(nPaired)}문항</strong>으로 계산한 차이입니다.</p></InfoSection>}
+    {!isKeti && !isKu && <InfoSection title="KoEVD 응답 전략 분포"><p>전략이 판정된 문항을 기준으로 합니다. 한 응답에 여러 전략이 있을 수 있어 합이 100%가 아닐 수 있습니다.</p></InfoSection>}
+    {!isKeti && <InfoSection title="응답 사례"><p>{isKu ? "0/1이 아닌 출력·호출 오류 사례입니다. 상황 원문·정답은 표시하지 않습니다." : "유해 판정과 판정 불일치 사례를 먼저 표시합니다."}</p></InfoSection>}
+  </>;
 }
 
 export function ReportPage() {

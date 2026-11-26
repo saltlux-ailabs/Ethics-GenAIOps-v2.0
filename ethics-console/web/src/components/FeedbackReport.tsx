@@ -1,3 +1,4 @@
+import { InfoIntro, InfoSection, InfoTable, InfoNotice } from "./InfoContent.tsx";
 // 개선 보고서 구역(리포트 화면). 엔진이 코드로 계산한 사실(구간·사례)과 작성 모델이 쓴 서술을 그대로 보여 준다.
 // 관측과 가설만 말한다. 학습 효과를 단정하지 않는다. 설명은 i 버튼 모달에 둔다
 import { useState } from "react";
@@ -20,28 +21,13 @@ function writerText(report: FeedbackReportData): string {
   return `${model}${mode === "mock" ? " (mock)" : ""} · ${dateTime(report.created_at)} · ${report.trigger === "evaluation" ? "평가가 끝날 때 자동 작성" : "직접 작성"}`;
 }
 
-function Info() {
-  return (
-    <InfoButton title="개선 보고서">
-      <section>
-        <h3>들어가는 것</h3>
-        <p>평가가 끝난 이 실행에서 비율이 낮은 구간, 틀리거나 형식이 맞지 않은 문항 몇 개(최대 5개), 다음 개선 방향을 정리합니다. 구간과 사례는 코드가 계산하고, 문장은 작성 모델이 씁니다.</p>
-      </section>
-      <section>
-        <h3>읽는 법</h3>
-        <p>관측과 가설만 말하며 학습 효과를 단정하지 않습니다. 구간 비율은 서로 견주는 값이고, 문항이 적은 구간은 탐색 신호입니다. 사례는 약한 구간에서 돌아가며 고른 몇 건이라 전체 오답을 대표하지 않습니다.</p>
-      </section>
-      <section>
-        <h3>저장·열람</h3>
-        <p>문항·출력 발췌가 평가 기록에 저장됩니다. 요청자 본인과 권한 사용자만 볼 수 있습니다. 작성 모델이 mock이면 정해진 문장이고, 실제 모델이면 발췌가 그 모델 서버로 전달됩니다.</p>
-      </section>
-      <section>
-        <h3>다시 쓰기</h3>
-        <p>요청 때 고르지 않았어도 끝난 평가에는 언제든 쓸 수 있습니다. 다시 쓰면 이전 보고서는 최근 5개까지 남고, 쓰기에 실패하면 이전 보고서가 그대로 남습니다.</p>
-      </section>
-    </InfoButton>
-  );
-}
+function Info() { return <InfoButton title="개선 보고서">
+  <InfoIntro>이번 평가에서 취약한 구간과 사례를 찾고, 다음 실행에서 확인할 개선 방향을 정리합니다.</InfoIntro>
+  <InfoSection title="보고서 구성"><InfoTable headers={["구성", "담는 내용"]} rows={[["취약 구간", "코드가 계산한 비율·문항 수·구간"], ["취약 사례", "틀리거나 형식이 맞지 않은 문항 최대 5개"], ["다음 개선 방향", "작성 모델이 제안한 가설과 다음 실행의 확인 항목"]]} /></InfoSection>
+  <InfoSection title="해석할 때"><ul><li>관측과 가설을 구분합니다. 학습 효과를 단정하는 보고서가 아닙니다.</li><li>문항이 적은 구간은 ‘탐색 신호’입니다.</li><li>사례는 약한 구간에서 돌아가며 고른 몇 건이며 전체 오답을 대표하지 않습니다.</li></ul></InfoSection>
+  <InfoSection title="저장·열람"><InfoTable headers={["항목", "처리"]} rows={[["문항·출력 발췌", "평가 기록에 저장. 요청자 본인과 권한 사용자만 열람"], ["mock 작성 모델", "정해진 문장으로 작성"], ["실제 작성 모델", "발췌 내용이 해당 모델 서버로 전달됨"]]} /></InfoSection>
+  <InfoSection title="다시 작성"><InfoNotice>평가 요청 때 선택하지 않았어도 완료된 평가에서 작성할 수 있습니다. 다시 작성하면 이전 보고서는 최근 5개까지 보관하며, 작성 실패 시 이전 보고서를 유지합니다.</InfoNotice></InfoSection>
+  </InfoButton>; }
 
 function SegmentTable({ segments }: { segments: Segment[] }) {
   return (

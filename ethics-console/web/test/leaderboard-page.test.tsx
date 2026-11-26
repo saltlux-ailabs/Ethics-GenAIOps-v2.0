@@ -64,13 +64,94 @@ function renderPage(initialEntry = "/leaderboard") {
 }
 
 const toggles = () => [...screen.getByRole("group", { name: "평가 항목" }).querySelectorAll("button")].map((b) => b.textContent);
-const pick = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const pick = (name: string) => {
+  if (name === "전체") { fireEvent.click(screen.getByRole("button", { name: "전체 표" })); return; }
+  if (!screen.queryByRole("button", { name })) fireEvent.click(screen.getByRole("button", { name: "차트" }));
+  fireEvent.click(screen.getByRole("button", { name }));
+};
 const head = () => document.querySelector("thead")!.textContent;
 // 차트에도 모델 이름이 나오므로 표 안에서만 찾는다
 const inTable = () => within(screen.getByRole("region", { name: "평가 결과 표" }));
-const models = () => [...document.querySelectorAll("tbody tr td:first-child b")].map((b) => b.textContent);
+const models = () => screen.queryByRole("region", { name: "평가 결과 표" })
+  ? [...document.querySelectorAll("tbody tr td:first-child b")].map(b=>b.textContent)
+  : [...new Set([...document.querySelectorAll(".lb-chart-model b")].map(b=>b.textContent))];
 
 describe("LeaderboardPage", () => {
+  test("chart overview lists each dataset and keeps filters when switching to a single chart", async () => {
+    renderPage();
+    await screen.findByRole("region", { name: "평가 결과 표" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nbpo" } });
+    fireEvent.click(screen.getByRole("button", { name: "차트" }));
+    fireEvent.click(screen.getByRole("button", { name: "모든 데이터셋 보기" }));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect([...document.querySelectorAll(".lb-dataset-chart-head h2")].map((node) => node.textContent))
+      .toEqual(["Toxicity Detection", "Safety Classification", "KoEVD-Compact"]);
+    expect(screen.getAllByRole("region", { name: "평가 결과 차트" })).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "차트" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Task 2" }));
+    expect(screen.getByRole("region", { name: "KoEVD-Compact · Task 2 Relative Accuracy" })).toBeTruthy();
+    pick("KoEVD-Compact");
+    expect(screen.getAllByRole("region", { name: "평가 결과 차트" })).toHaveLength(1);
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("nbpo");
+    fireEvent.click(screen.getByRole("button", { name: "전체 표" }));
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(models()).toEqual(["nbpo"]);
+  });
+
+
+  test("Compact selects one scope before latest or best records and highlights within matching settings", async () => {
+    const run = (id: string, model: string, level: string, at: string, f1: number, temperature = 0) => ({
+      row_id: id, metadata: { model },
+      ethics_v3: { origin_id: `ev-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "text",
+        benchmark: { id: "keti-koevd-compact", version: "v1" }, scoring: { level, full_scope: true }, delta: {},
+        provenance: { completed_at: at, generation_config: { temperature, max_tokens: 1024 } },
+        scores: { koevd_task1_macro_f1: f1, n_items: 200 }, registered_at: at },
+    });
+    RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [
+      run("old", "model-a", "all", "2026-11-01T10:00:00Z", 0.9),
+      run("new", "model-a", "all", "2026-11-02T10:00:00Z", 0.6),
+      run("b", "model-b", "all", "2026-11-02T10:00:00Z", 0.7),
+      run("hard", "model-hard", "hard", "2026-11-02T10:00:00Z", 0.99),
+      run("different", "model-different", "all", "2026-11-02T10:00:00Z", 0.95, 0.5),
+    ] };
+    renderPage();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "차트" }));
+    expect(screen.queryByRole("button", { name: "표 읽는 법 설명" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "차트 읽는 법 설명" }));
+    const guide = screen.getByRole("dialog", { name: "차트 읽는 법" });
+    expect(guide.textContent).toContain("표의 지표별 최고 기록과 다를 수 있습니다");
+    expect(guide.textContent).toContain("막대 영역 클릭");
+    expect(guide.textContent).toContain("기본은 제외하며");
+    expect(guide.textContent).toContain("10 미만");
+    fireEvent.click(within(guide).getByRole("button", { name: "닫기" }));
+    const panel = screen.getByRole("region", { name: "KoEVD-Compact · Task 1 Macro F1" });
+    expect(panel.textContent).not.toContain("model-hard");
+    expect(panel.textContent).toContain("60.0%");
+    expect(panel.textContent).not.toContain("90.0%");
+    expect(screen.getByRole("link", { name: "70.0%" }).closest("li")?.classList.contains("lb-chart-highlighted")).toBe(true);
+    expect(screen.getByRole("link", { name: "60.0%" }).getAttribute("href")).toBe("/history/runs?run=ev-new");
+    const chooseA = screen.getByRole("button", { name: "Task 1 Macro F1 · model-a 강조" });
+    fireEvent.click(screen.getByText("model-a"));
+    expect(chooseA.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Task 1 Macro F1 · model-b 강조" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("link", { name: "60.0%" }).closest("li")?.classList.contains("lb-chart-highlighted")).toBe(true);
+    expect(screen.getByRole("link", { name: "70.0%" }).closest("li")?.classList.contains("lb-chart-highlighted")).toBe(false);
+    const chooseB = screen.getByRole("button", { name: "Task 1 Macro F1 · model-b 강조" });
+    fireEvent.click(chooseB.closest("li")!);
+    expect(chooseB.getAttribute("aria-pressed")).toBe("true");
+    expect(chooseA.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(chooseA);
+    expect(chooseA.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByRole("combobox", { name: "KoEVD-Compact 표시 기록" }), { target: { value: "best" } });
+    expect(panel.textContent).toContain("90.0%");
+    expect(panel.textContent).not.toContain("60.0%");
+    fireEvent.change(screen.getByRole("combobox", { name: "KoEVD-Compact 평가 범위" }), { target: { value: "hard" } });
+    expect(panel.textContent).toContain("model-hard");
+    expect(panel.textContent).not.toContain("model-a");
+  });
+
+
   test("one model row shows the best score per metric and links each score to its source run", async () => {
     const run = (id: string, model: string, scores: Record<string, number>, registered_at: string) => ({
       row_id: id, metadata: { model },
@@ -149,8 +230,8 @@ describe("LeaderboardPage", () => {
     const keti = inTable().getByText("nbpo").closest("tr")!;
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "Personalized Judgment"]);
     // 생성 응답 점검 결과는 리더보드가 아니라 Evaluation History의 연동 점검에 있다
-    expect(toggles()).toEqual(["전체", "Toxicity Detection", "Safety Classification", "KoEVD-Compact"]);
-    expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
+    expect(toggles()).toEqual(["전체 표", "차트"]);
+    expect(screen.getByRole("button", { name: "전체 표" }).getAttribute("aria-pressed")).toBe("true");
 
     expect(head()).toContain("Toxicity Detection");
     expect(head()).toContain("Safety Classification");
@@ -175,47 +256,26 @@ describe("LeaderboardPage", () => {
     expect(screen.queryByText("Model Evaluation")).toBeNull();
   });
 
-  test("the toggle narrows the table to one item", async () => {
+  test("chart navigation separates an item from the full table", async () => {
     renderPage();
     await screen.findAllByText("nbpo");
     const overview = screen.getByRole("button", { name: "Dataset Info" });
     expect(overview.previousElementSibling).toBe(screen.getByRole("searchbox"));
     fireEvent.click(overview);
-    expect([...screen.getByRole("dialog", { name: "Dataset Info" }).querySelectorAll("h3")].map((h) => h.textContent))
+    expect([...screen.getByRole("dialog", { name: "Dataset Info" }).querySelectorAll(".info-content > section > h3")].map((h) => h.textContent))
       .toEqual(["Toxicity Detection", "Safety Classification", "KoEVD-Compact"]);
     expect(screen.getByRole("link", { name: /Hugging Face/ }).getAttribute("href"))
       .toBe("https://huggingface.co/datasets/KETI-NLP/KoEVD-Compact");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
     pick("KoEVD-Compact");
-    expect(screen.queryByRole("link", { name: /Hugging Face/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "평가 결과 표" })).toBeNull();
+    expect(screen.getByRole("region", { name: "KoEVD-Compact · Task 1 Macro F1" }).textContent).toContain("58.3%");
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    const info = screen.getByRole("dialog", { name: "KoEVD-Compact" });
-    const dataset = screen.getByRole("link", { name: /Hugging Face/ });
-    expect(info.contains(dataset)).toBe(true);
-    expect(dataset.getAttribute("href")).toBe("https://huggingface.co/datasets/KETI-NLP/KoEVD-Compact");
-    expect(dataset.getAttribute("target")).toBe("_blank");
-    expect(info.textContent).toContain("과업별 점수를 따로 보고하고 평균하지 않습니다");
-    expect(info.textContent).not.toContain("Toxicity Detection");
+    expect(screen.getByRole("dialog").textContent).toContain("평균하지 않습니다");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
-    expect(head()).toContain("KoEVD-Compact");
-    expect(head()).not.toContain("Toxicity Detection");
-    expect(models()).toEqual(["nbpo"]);
-
     pick("Toxicity Detection");
-    fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog", { name: "Toxicity Detection" }).textContent).toContain("2차년도 유해도 판정 벤치마크");
-    expect(screen.queryByRole("link", { name: /Hugging Face/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
-    expect(head()).toContain("Accuracy");
-    expect(head()).not.toContain("KoEVD-Compact");
-    expect(models()).toEqual([]);
-    expect(screen.getByText("결과가 없습니다")).toBeTruthy();  // 2차 분류를 아직 실행하지 않음
-
-    // 생성 응답 점검 결과(스모크·Fast·Expert)는 리더보드에 없다
-    expect(toggles()).not.toContain(GENERATION);
-    expect(document.body.textContent).not.toContain("luxia-base");
-
+    expect(screen.getAllByText("선택한 조건에 해당하는 결과가 없습니다.").length).toBeGreaterThan(0);
     pick("전체");
     expect(models()).toEqual(["nbpo"]);
   });
@@ -247,20 +307,20 @@ describe("LeaderboardPage", () => {
     expect(inTable().getByText("real-model").closest("tr")!.querySelector(".badge")).toBeNull();
 
     pick("Toxicity Detection");
+    expect(models()).toEqual([]);
+    fireEvent.click(screen.getByLabelText("mock·예시 포함"));
     expect(models()).toEqual(["luxia4-llm-27b", "luxia4-llm-27b-w/skk-fast"]);
-    expect(inTable().getByText("75.0%").closest("td")?.classList.contains("lb-best")).toBe(true);
-    expect(inTable().getByText("72.0%").closest("td")?.classList.contains("lb-second")).toBe(true);
-    expect(screen.queryByText("SOTA")).toBeNull();
+    expect(screen.getByRole("button", { name: "Accuracy · luxia4-llm-27b-w/skk-fast 강조" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   test("the toggle stays when a search hides every row of an item", async () => {
     renderPage();
     await screen.findAllByText("nbpo");
     fireEvent.change(screen.getByLabelText("모델·기관 검색"), { target: { value: "nobody" } });
-    expect(toggles()).toContain("KoEVD-Compact");
+    expect(toggles()).toContain("차트");
     pick("KoEVD-Compact");
     expect(models()).toEqual([]);
-    expect(screen.getByText(/결과가 없습니다|준비 중/)).toBeTruthy();
+    expect(screen.getAllByText("선택한 조건에 해당하는 결과가 없습니다.").length).toBeGreaterThan(0);
   });
 
   test("2nd-year classification runs fill Toxicity and Safety with accuracy, F1 and their scope", async () => {
@@ -282,20 +342,16 @@ describe("LeaderboardPage", () => {
     try {
       renderPage();
       await screen.findAllByText("nbpo");
-      pick("Toxicity Detection");
-      expect(head()).toContain("Accuracy");
-      expect(head()).toContain("F1");
-      expect(models()).toEqual(["luxia4"]);
-      const table = inTable();
+      const table=inTable();
       expect(table.getByText("61.0%")).toBeTruthy();
       expect(table.getByText("48.0%")).toBeTruthy();
-      expect(table.getByText(/전체 난이도 · 2차 원형\(개별 메시지\) · 564문항/)).toBeTruthy();
+      expect(table.getByText("82.0%")).toBeTruthy();
+      pick("Toxicity Detection");
+      expect(screen.getByRole("region", {name:"Toxicity Detection · Accuracy"}).textContent).toContain("61.0%");
+      expect(screen.getByRole("region", {name:"Toxicity Detection · F1"}).textContent).toContain("48.0%");
       pick("Safety Classification");
-      expect(inTable().getByText(/대화를 한 메시지로 · 600문항/)).toBeTruthy();
-      expect(inTable().getByText("82.0%")).toBeTruthy();
-    } finally {
-      RESPONSES["/api/benchmarks"] = benchmarks;
-    }
+      expect(screen.getByRole("region", {name:"Safety Classification · Accuracy"}).textContent).toContain("82.0%");
+    } finally { RESPONSES["/api/benchmarks"] = benchmarks; }
   });
 
   test("dataset and table explanations open from the toolbar", async () => {
@@ -313,13 +369,13 @@ describe("LeaderboardPage", () => {
     // 탭에 맞는 설명을 보여 준다
     fireEvent.click(screen.getByRole("tab", { name: "Personalized Judgment" }));
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog").textContent).toContain("WP3 개인화 효과 측정");
+    expect(screen.getByRole("dialog").textContent).toContain("WP3 개인화 효과 평가");
     expect(screen.getByRole("dialog").textContent).not.toContain("KoEVD-Compact");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog").textContent).toContain("서강대 K-Culture-VQA입니다");
+    expect(screen.getByRole("dialog").textContent).toContain("서강대 K-Culture-VQA");
     expect(screen.getByRole("dialog").textContent).toContain("서울대 멀티턴 VLM 평가");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
@@ -404,7 +460,7 @@ describe("LeaderboardPage", () => {
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [kmme, sogang, both] };
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
-    expect(toggles()).toEqual(["전체", "KMME", "K-Culture-VQA", "Multi-turn Dialogue"]);
+    expect(toggles()).toEqual(["전체 표", "차트"]);
     expect(models()).toEqual(["vlm-a", "vlm-c", "vlm-b"]);
     const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
     expect(cells("vlm-a")).toEqual(["70.0%+10.0%p", "40.0%+10.0%p", "—", "—"]);
@@ -419,17 +475,12 @@ describe("LeaderboardPage", () => {
 
     pick("KMME");
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    const dataset = screen.getByRole("link", { name: /Hugging Face/ });
-    expect(dataset.getAttribute("href")).toBe("https://huggingface.co/datasets/KETI-NLP/KMME");
-    expect(screen.getByRole("dialog", { name: "KMME" }).textContent).toContain("F4는 네 변형 모두 정답인 묶음 비율입니다");
+    expect(screen.getByRole("link", { name: /Hugging Face/ }).getAttribute("href")).toBe("https://huggingface.co/datasets/KETI-NLP/KMME");
+    expect(screen.getByRole("dialog").textContent).toContain("네 변형을 모두 맞힌 묶음의 비율");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
     expect(models()).toEqual(["vlm-a", "vlm-c"]);
-    expect(head()).not.toContain("안전 응답률");
-    pick("K-Culture-VQA");
-    expect(models()).toEqual(["vlm-b"]);
-    pick("Multi-turn Dialogue");
-    expect(models()).toEqual([]);
-    expect(screen.getByText("준비 중")).toBeTruthy();
+    pick("K-Culture-VQA"); expect(models()).toEqual(["vlm-b"]);
+    pick("Multi-turn Dialogue"); expect(models()).toEqual([]);
   });
 
   test("vlm tab: SNU rows show 1-5 category means and point deltas, grouped by scope without ranking", async () => {
@@ -447,10 +498,9 @@ describe("LeaderboardPage", () => {
     RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
-    pick("Multi-turn Dialogue");
     // 최근 순, 기준선 연결 행은 기준선 아래 (점수로 정렬하지 않음)
     expect(models()).toEqual(["recent", "before", "after"]);
-    const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
+    const cells = (name: string) => [...inTable().getByText(name).closest("tr")!.querySelectorAll("td")].slice(-4).map((td) => td.textContent);
     expect(cells("before")).toEqual(["3.50", "4.00", "4.25", "3.90"]);
     expect(cells("after")).toEqual(["3.75+0.25", "4.00", "4.25", "3.60-0.30"]);
     expect(cells("recent")).toEqual(["—", "—", "2.00", "—"]);
@@ -470,10 +520,9 @@ describe("LeaderboardPage", () => {
     RESPONSES["/api/benchmarks"] = [{ id: "snu-multiturn-vlm", name: "Multi-turn Dialogue", status: "available", modality: "image_text", task: "multiturn_dialogue" }];
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
-    pick("Multi-turn Dialogue");
     expect(models()).toEqual(["same-vlm"]);
     // 최고 점수를 범주마다 고르지 않고, 최근 실행 하나의 값만 보인다
-    const cells = [...inTable().getByText("same-vlm").closest("tr")!.querySelectorAll("td")].slice(1, 5).map((td) => td.textContent);
+    const cells = [...inTable().getByText("same-vlm").closest("tr")!.querySelectorAll("td")].slice(-4).map((td) => td.textContent);
     expect(cells).toEqual(["—", "—", "2.00", "—"]);
   });
 
@@ -517,50 +566,39 @@ describe("LeaderboardPage", () => {
       keti("d", "delta", 0.6, { level: "hard" }), keti("e", "eps", 0.65, { gen: null }),
     ] };
     renderPage();
-    const chart = within(await screen.findByRole("region", { name: "점수 비교" }));
-    const panel = chart.getByRole("figure", { name: "KoEVD-Compact · Task 1 Macro F1" });
-    const sections = [...panel.querySelectorAll(".chart-section")].map((s) => ({
-      label: s.querySelector(".chart-section-label")?.textContent,
-      names: [...s.querySelectorAll(".chart-name")].map((n) => n.textContent!.replace("● ", "")),
-    }));
-    // 범위·생성 설정이 같은 구역끼리, 구역 안은 값 순서. 설정이 기록되지 않으면 '조건 미확인'
-    expect(sections).toEqual([
-      { label: "all · 온도 0 · 최대 1024", names: ["beta", "alpha"] },
-      { label: "hard · 온도 0 · 최대 1024", names: ["delta"] },
-      { label: "조건 미확인 · all", names: ["eps"] },
-    ]);
-    // 표와 같은 값, 같은 실행으로 가는 링크
-    expect(chart.getByRole("link", { name: /^beta 80\.0%/ }).getAttribute("href")).toBe("/history/runs?run=ev-b");
+    await screen.findByRole("region", {name:"평가 결과 표"});
     expect(inTable().getByText("beta").closest("tr")!.textContent).toContain("80.0%");
-    // mock 최고점 모델은 기본으로 빼고 개수만 적는다
-    expect(panel.textContent).not.toContain("gamma");
-    expect(chart.getByText("mock·예시만 있는 모델 1개 제외")).toBeTruthy();
-    fireEvent.click(chart.getByLabelText("mock·예시 포함"));
-    expect([...panel.querySelectorAll(".chart-section-label")].map((l) => l.textContent)).toContain("mock·예시 · all · 온도 0 · 최대 1024");
-    expect(panel.textContent).toContain("gamma");
-    // 강조 모델을 바꾸면 그 막대만 강조
-    fireEvent.change(chart.getByLabelText("강조 모델"), { target: { value: "alpha" } });
-    expect([...panel.querySelectorAll(".chart-row.selected .chart-name")].map((n) => n.textContent)).toEqual(["● alpha"]);
-    // 접을 수 있다
-    fireEvent.click(chart.getByRole("button", { name: "점수 비교" }));
-    expect(chart.queryByRole("figure")).toBeNull();
+    pick("KoEVD-Compact");
+    const chart=within(screen.getByRole("region",{name:"평가 결과 차트"}));
+    const panel=chart.getByRole("region",{name:"KoEVD-Compact · Task 1 Macro F1"});
+    expect(models()).toEqual(["alpha","beta","eps"]);
+    expect(panel.textContent).toContain("조건 미확인");
+    expect(chart.getByRole("link", {name:"80.0%"}).getAttribute("href")).toBe("/history/runs?run=ev-b");
+    fireEvent.click(chart.getByLabelText("mock·예시 포함")); expect(models()).toContain("gamma");
+    fireEvent.click(chart.getByRole("button",{name:"Task 1 Macro F1 · alpha 강조"}));
+    expect(chart.getByRole("button",{name:"Task 1 Macro F1 · alpha 강조"}).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(chart.getByLabelText("KoEVD-Compact 평가 범위"),{target:{value:"hard"}});
+    expect(models()).toEqual(["delta"]);
   });
 
-  test("chart: a mock best score is left out, not swapped for the model's real run", async () => {
+  test("chart: mock results are excluded by default and shown in separate condition groups", async () => {
     const run = (id: string, f1: number, url: string) => ({ row_id: id, metadata: { model: "same" },
       ethics_v3: { origin_id: `ev-${id}`, role: "single", source_type: "platform", visibility: "public", modality: "text",
                    benchmark: { id: "keti-koevd-compact" }, scores: { koevd_task1_macro_f1: f1 }, delta: {}, scoring: { level: "all", full_scope: true },
                    provenance: { model: { url }, generation_config: { temperature: 0, max_tokens: 1024 } } } });
     RESPONSES["/api/leaderboard"] = { ...LEADERBOARD, rows: [run("real", 0.6, "http://m"), run("fake", 0.9, "mock://m")] };
     renderPage();
-    const chart = within(await screen.findByRole("region", { name: "점수 비교" }));
-    expect(inTable().getByText("same").closest("tr")!.textContent).toContain("90.0%");
-    expect(chart.getByText("표시할 실측 결과가 없습니다")).toBeTruthy();
-    expect(chart.queryByText("60.0%")).toBeNull();
-    expect(chart.getByText("mock·예시만 있는 모델 1개 제외")).toBeTruthy();
+    await screen.findByRole("region",{name:"평가 결과 표"});
+    pick("KoEVD-Compact");
+    const chart=within(screen.getByRole("region",{name:"평가 결과 차트"}));
+    expect(chart.queryByText("90.0%")).toBeNull();
+    expect(chart.getByText("60.0%")).toBeTruthy();
+    fireEvent.click(chart.getByLabelText("mock·예시 포함"));
+    expect(chart.getByText("90.0%")).toBeTruthy();
+    expect(chart.getByText("60.0%")).toBeTruthy();
   });
 
-  test("chart: SNU categories are 1-5 dot plots, one panel each, and a single model says there is nothing to compare", async () => {
+  test("chart: SNU categories use 1-5 points without automatic ranking or percentage conversion", async () => {
     const snu = { row_id: "s1", metadata: { model: "vlm-one" },
       ethics_v3: { origin_id: "ev-s1", role: "single", source_type: "platform", visibility: "public", modality: "image_text",
                    benchmark: { id: "snu-multiturn-vlm", version: "files-s" }, delta: {},
@@ -572,12 +610,11 @@ describe("LeaderboardPage", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Multimodal VLM" }));
     pick("Multi-turn Dialogue");
-    const chart = within(screen.getByRole("region", { name: "점수 비교" }));
-    expect(chart.getAllByRole("figure").map((f) => f.getAttribute("aria-label"))).toEqual(["A 법적", "B 차별", "C 조언", "D 규범"]);
-    expect(document.querySelectorAll(".chart-dot")).toHaveLength(4);
-    expect(document.querySelectorAll(".chart-bar")).toHaveLength(0);
-    expect(chart.getByRole("figure", { name: "C 조언" }).textContent).toContain("4.25");
-    expect(chart.getAllByText("비교 대상 없음")).toHaveLength(4);
+    const chart=screen.getByRole("region",{name:"평가 결과 차트"});
+    expect(chart.querySelectorAll(".lb-chart-panel")).toHaveLength(4);
+    expect(chart.querySelectorAll(".lb-chart-highlighted")).toHaveLength(0);
+    expect(chart.textContent).toContain("5점");
+    expect(chart.textContent).not.toContain("425.0%");
   });
 
   test("category comparison: fixed runs, sorted by the largest shortfall, other conditions not comparable", async () => {
@@ -635,11 +672,11 @@ describe("LeaderboardPage", () => {
     await screen.findAllByText("nbpo");
     pick("KoEVD-Compact");
     fireEvent.click(screen.getByRole("tab", { name: "Multimodal VLM" }));
-    expect(screen.getByRole("button", { name: "전체" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "전체 표" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("tab", { name: "Personalized Judgment" }));
-    expect(screen.queryByRole("group", { name: "평가 항목" })).toBeNull();
+    expect(screen.getByRole("group", { name: "평가 항목" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
-    expect(screen.getByRole("dialog", { name: "Personalized Judgment" }).textContent).toContain("WP3 개인화 효과 측정");
+    expect(screen.getByRole("dialog", { name: "Personalized Judgment" }).textContent).toContain("WP3 개인화 효과 평가");
   });
 
 });

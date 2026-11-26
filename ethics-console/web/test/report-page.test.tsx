@@ -148,7 +148,7 @@ describe("ReportPage", () => {
     await waitFor(() => expect(screen.queryByText("A2-1", { selector: "td" })).toBeNull());
     expect(await screen.findByText("C-01", { selector: "td" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
-    expect(screen.getByText(/정량 추정치가 아닙니다/)).toBeTruthy();
+    expect(screen.getByText(/정량 추정치가 아니라 사례를 찾는 중간 자료/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "보고서 다시 작성" })).toBeNull();  // 열람자는 다시 쓸 수 없음
   });
 
@@ -255,7 +255,7 @@ describe("ReportPage", () => {
     // 설명은 본문에 적지 않고 i 버튼 모달로 본다
     expect(screen.queryByText("Δ는 양쪽 모두 판정된 5문항으로 계산했습니다.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Report Detail 설명" }));
-    expect(screen.getByText("Δ는 양쪽 모두 판정된 5문항으로 계산했습니다.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Δ의 분모" }).closest("section")!.textContent).toContain("양쪽 모두 판정된 5문항");
   });
 
   test("a pair with several evaluations shows this evaluation's rows and its baseline", async () => {

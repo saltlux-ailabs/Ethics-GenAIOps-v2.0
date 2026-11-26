@@ -127,10 +127,13 @@ function renderPage(search = "?base=ev-a&cand=ev-b") {
   );
 }
 
-const section = (name: string) => within(screen.getByRole("region", { name }));
+const section = (name: string) => {
+  if (name === "실행 조건" && !screen.queryByRole("region", { name })) fireEvent.click(screen.getByRole("button", { name }));
+  return within(screen.getByRole("region", { name }));
+};
 const cells = (tr: Element) => [...tr.querySelectorAll("td")].map((td) => td.textContent);
 const pill = (name: string) => screen.getByRole("button", { name });
-const verdictBox = async () => { await screen.findByText("실행 조건"); return document.querySelector(".cmp-verdict")!; };
+const verdictBox = async () => { await screen.findByRole("button", { name: "실행 조건" }); return document.querySelector(".cmp-verdict")!; };
 const listRows = () => within(screen.getByRole("region", { name: "문항 목록" })).getAllByRole("row").slice(1);
 
 describe("RunComparisonPage", () => {
@@ -138,6 +141,9 @@ describe("RunComparisonPage", () => {
     renderPage();
     await screen.findByText("확인 필요");
     expect(screen.getByRole("heading", { name: "Run Comparison" })).toBeTruthy();
+    screen.getAllByText("실행 상세").forEach((summary) => fireEvent.click(summary));
+    expect(screen.queryByRole("region", { name: "실행 조건" })).toBeNull();
+    expect(screen.getByRole("region", { name: "지표 변화" })).toBeTruthy();
     const card = (label: string) => screen.getByRole("link", { name: `${label} 리포트` }).closest(".cmp-card")!;
     const base = card("기준");
     const cand = card("비교");
@@ -223,12 +229,13 @@ describe("RunComparisonPage", () => {
     expect(rows).toContainEqual(["개선 기법", "개선 없음", "건국대 프로필(C2)", "다름"]);
     expect(rows).toContainEqual(["생성 조건", "지정 안 함", "temperature 0", "다름"]);
     expect(document.body.textContent).not.toContain("ku_profile");
-    expect(screen.getByRole("link", { name: "비교 리포트" }).closest(".cmp-card")!.textContent).toContain("개선 기법 건국대 프로필(C2)");
+    expect(document.querySelector(".cmp-card:last-child")!.textContent).toContain("개선 기법 건국대 프로필(C2)");
   });
 
   test("metrics: the badge appears only when the interval excludes 0", async () => {
     renderPage();
     await screen.findByRole("region", { name: "지표 변화" });
+    fireEvent.click(screen.getByText("95% 구간·형식 오류 상세"));
     const table = section("지표 변화");
     const rows = Object.fromEntries(table.getAllByRole("row").slice(1).map((tr) => [`${cells(tr)[0]} ${cells(tr)[1]}`, cells(tr)]));
     expect(rows["Task 1 Macro F1"]).toEqual(["Task 1", "Macro F1", "70.0%", "50.4%", "-19.6%p", "구간 없음", "9 → 0"]);
@@ -249,8 +256,15 @@ describe("RunComparisonPage", () => {
     expect(pill("그대로 틀림 106").getAttribute("aria-pressed")).toBe("false");
     expect(pill("전체 400").getAttribute("aria-pressed")).toBe("false");
     expect(listRows()).toHaveLength(44);
-    expect(cells(listRows()[0]!).slice(3)).toEqual(["정답", "오답", "나빠짐", "보기"]);
+    expect(cells(listRows()[0]!).slice(3)).toEqual(["정답", "오답", "나빠짐"]);
     expect(cells(listRows()[0]!)[0]).toBe("item-0");
+    fireEvent.click(screen.getByRole("button", { name: "변화 없음 337건 보기" }));
+    expect(pill("변화 없음 337").getAttribute("aria-pressed")).toBe("true");
+    expect(listRows().every((tr) => ["그대로 맞음", "그대로 틀림"].includes(cells(tr)[5]!))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "실행 조건" }));
+    expect(screen.queryByRole("region", { name: "문항 목록" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "문항 변화" }));
+    expect(pill("변화 없음 337").getAttribute("aria-pressed")).toBe("true");
     cleanup();
 
     result = { ...RESULT, rows: (RESULT.rows as Anything[]).filter((r) => r.change !== "worsened") };
@@ -286,6 +300,7 @@ describe("RunComparisonPage", () => {
     expect(listRows()).toHaveLength(3);
     expect(listRows().every((tr) => cells(tr)[1] === "Task 2 Best")).toBe(true);
 
+    fireEvent.change(screen.getByLabelText("문항 변화 과업"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30" }));
     expect(pill("나빠짐 30").getAttribute("aria-pressed")).toBe("true");
     expect(listRows()).toHaveLength(30);
@@ -296,6 +311,7 @@ describe("RunComparisonPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Task 1 그대로 맞음 110" }));
     expect(pill("그대로 맞음 110").getAttribute("aria-pressed")).toBe("true");
 
+    fireEvent.click(screen.getByText("난이도·범주별 변화 상세"));
     fireEvent.click(screen.getByRole("button", { name: "Task 1 mid 나빠짐 10건 보기" }));
     expect((screen.getByLabelText("난이도") as HTMLSelectElement).value).toBe("mid");
     expect(pill("나빠짐 10").getAttribute("aria-pressed")).toBe("true");
@@ -342,6 +358,7 @@ describe("RunComparisonPage", () => {
     expect(screen.getAllByRole("button", { name: /출력 보기$/ })).toHaveLength(14);
     fireEvent.click(screen.getByRole("button", { name: "Task 2 Best 나빠짐 6건 보기" }));
     expect(screen.getAllByRole("button", { name: /^task2_best\/.* 출력 보기$/ })).toHaveLength(6);
+    fireEvent.change(screen.getByLabelText("문항 변화 과업"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Task 1 나빠짐 30건 보기" }));
     expect(screen.queryAllByRole("button", { name: /출력 보기$/ })).toHaveLength(0);
     expect(listRows()).toHaveLength(30);
@@ -376,7 +393,8 @@ describe("RunComparisonPage", () => {
     const level = (name: string, worsened: number, improved: number) => ({ ...countOf("task1", ROWS, name), worsened, improved });
     result = { ...RESULT, counts: [(RESULT.counts as Anything[])[0]!, level("easy", 2, 0), level("mid", 0, 0), level("hard", 0, 1)] };
     renderPage();
-    await screen.findByText("문항 변화");
+    await screen.findByRole("heading", { name: "문항 변화" });
+    fireEvent.click(screen.getByText("난이도·범주별 변화 상세"));
     const table = screen.getByRole("columnheader", { name: "난이도·범주" }).closest("table")!;
     expect([...table.querySelectorAll("tbody tr")].map((tr) => cells(tr)[1])).toEqual(["easy", "hard"]);
   });

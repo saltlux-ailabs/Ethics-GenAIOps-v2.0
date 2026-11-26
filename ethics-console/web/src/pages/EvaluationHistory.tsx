@@ -1,9 +1,10 @@
+import { InfoIntro, InfoSection, InfoSteps, InfoTable } from "../components/InfoContent.tsx";
 // ETH-03 Evaluation History. 진행 중인 평가는 주기적으로 다시 조회한다. 실패 단계 재실행·선택 모듈 건너뛰기, 삭제, 원시 JSON. 설명은 i 버튼 모달에 둔다
 import { scopeLabel } from "../lib/leaderboard.ts";
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageLink as Link } from "../components/PageBack.tsx";
-import { useBenchmarks, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
+import { useBenchmarks, useChangeEvaluationVisibility, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { EvaluationRunResult } from "../components/EvaluationRunResult.tsx";
@@ -36,22 +37,16 @@ function deletionOrder(evaluations: EvaluationStatus[]) {
   return ordered;
 }
 
-const HISTORY_INFO = (
-  <>
-    <section>
-      <h3>볼 수 있는 평가</h3>
-      <p>요청한 평가의 단계별 진행과 결과를 봅니다. 내부(internal) 평가는 요청자 본인과 권한 사용자에게만 보입니다. 원시 JSON도 같습니다.</p>
-    </section>
-    <section>
-      <h3>재실행</h3>
-      <p>실패한 단계부터 다시 실행합니다. 요청자 본인 또는 관리자만 할 수 있습니다. API 키가 필요한 모델이면 다시 입력하세요. 저장하지 않습니다.</p>
-    </section>
-    <section>
-      <h3>삭제</h3>
-      <p>요청자 본인 또는 관리자가 끝난 평가만 지울 수 있습니다. Evaluation History에서 지우고 Leaderboard 행도 함께 뺍니다. 다른 평가의 기준선이면 그 평가를 먼저 지워야 합니다.</p>
-    </section>
-  </>
-);
+const HISTORY_INFO = (<>
+  <InfoIntro>평가 실행을 찾고 진행 상태·결과를 확인합니다. 두 실행을 선택하면 조건과 점수 변화를 비교할 수 있습니다.</InfoIntro>
+  <InfoSection title="결과 확인하기"><InfoSteps items={["모델 이름 아래 평가 ID를 눌러 Evaluation Runs를 엽니다.", "단계를 선택해 상세 내용을 확인하고 ‘리포트 보기’로 이동합니다.", "두 실행을 비교하려면 목록의 체크박스 두 개를 선택하고 ‘두 실행 비교’를 누릅니다."]} /></InfoSection>
+  <InfoSection title="조회·변경 권한"><InfoTable headers={["작업", "가능한 사용자·조건"]} rows={[
+    ["내부 평가·원시 JSON 조회", "평가 요청자 본인과 내부 조회 권한자"], ["재실행", "요청자 본인 또는 관리자. 실패한 단계부터 실행합니다."],
+    ["공개 범위 변경", "요청자 본인 또는 관리자. 평가가 끝난 뒤 내부↔공개로 변경합니다. 연결된 기준선의 공개 범위도 확인합니다."],
+    ["삭제", "요청자 본인 또는 관리자. 끝난 평가만 삭제할 수 있습니다."],
+  ]} /></InfoSection>
+  <InfoSection title="재실행·삭제 전 확인"><ul><li>엔진 재시작 뒤 API 키가 필요한 모델을 재시도하려면 키를 다시 입력합니다. 키는 저장하지 않습니다.</li><li>평가를 삭제하면 이력과 연결된 Leaderboard 행이 함께 빠집니다.</li><li>다른 평가의 기준선으로 쓰인 평가는 연결된 평가부터 삭제해야 합니다.</li></ul></InfoSection>
+</>);
 
 const RUN_STATUS = {
   queued: { label: "평가 대기", icon: "–" },
@@ -59,6 +54,54 @@ const RUN_STATUS = {
   completed: { label: "평가 완료", icon: "✓" },
   failed: { label: "평가 실패", icon: "!" },
 };
+
+function VisibilityControl({ status }: { status: EvaluationStatus }) {
+  const { me, can } = useSession();
+  const change = useChangeEvaluationVisibility(status.evaluation_id);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  const [target, setTarget] = useState<"public" | "internal">("public");
+  const authorized = can("evaluation:request") && me && (me.id === status.requested_by || me.roles.includes("admin"));
+  if (!authorized) return null;
+  const active = status.status === "queued" || status.status === "running";
+
+  return <>
+    <button type="button" className={`btn sm run-visibility-button visibility-to-${status.visibility === "internal" ? "public" : "internal"}`} disabled={active}
+      title={active ? "평가 실행이 끝난 뒤 변경할 수 있습니다" : "공개 범위 변경"}
+      onClick={() => {
+        setTarget(status.visibility === "internal" ? "public" : "internal");
+        change.reset();
+        dialog.current?.showModal();
+      }}>{status.visibility === "internal" ? "공개로 전환" : "내부로 전환"}</button>
+    <dialog ref={dialog} className="modal visibility-modal" aria-labelledby={headingId}
+      onCancel={(event) => { if (change.isPending) event.preventDefault(); }}>
+      <div className="modal-body">
+        <div className="modal-head"><h2 className="h2" id={headingId}>공개 범위 변경</h2>
+          <button type="button" className="btn plain sm" disabled={change.isPending} onClick={() => dialog.current?.close()}>닫기</button>
+        </div>
+        <div><strong>{status.model_name ?? "평가 실행"}</strong><div className="small muted mono">{status.evaluation_id}</div></div>
+        <p>현재 공개 범위 · {status.visibility === "public" ? "공개" : "내부"}</p>
+        <label className="field">변경할 공개 범위
+          <select className="input" value={target} disabled={change.isPending} onChange={(event) => setTarget(event.target.value as "public" | "internal")}>
+            <option value="internal">내부</option><option value="public">공개</option>
+          </select>
+        </label>
+        <p>{target === "public"
+          ? "플랫폼 조회 권한이 있는 다른 사용자도 이 평가의 결과와 리포트를 확인할 수 있습니다. 요청자 정보와 내부 모델 주소는 기존 공개 규칙에 따라 가려집니다."
+          : "이 평가의 결과와 리포트는 요청자 본인과 내부 조회 권한자에게 표시됩니다."}</p>
+        <p>Evaluation History와 플랫폼 Leaderboard의 연결된 결과에도 반영됩니다. 외부 Leaderboard 전송은 별도 기능입니다.</p>
+        {change.error && <ErrorBox error={change.error} title="공개 범위를 변경하지 못했습니다" />}
+        <div className="row visibility-modal-actions">
+          <button type="button" className="btn plain" disabled={change.isPending} onClick={() => dialog.current?.close()}>취소</button>
+          <button type="button" className={`btn visibility-to-${target}`} disabled={change.isPending || target === status.visibility}
+            onClick={() => change.mutate({ visibility: target }, { onSuccess: () => dialog.current?.close() })}>
+            {change.isPending ? "변경 중…" : target === "public" ? "공개로 변경" : "내부로 변경"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  </>;
+}
 
 function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: string }) {
   const state = RUN_STATUS[ev.status];
@@ -72,7 +115,7 @@ function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: 
       </div>
       <div className="run-card-status">
         <span role="status"><span aria-hidden="true">{state.icon}</span> {state.label}</span>
-        <VisibilityBadge visibility={ev.visibility} />
+        <VisibilityBadge visibility={ev.visibility} /><VisibilityControl status={ev} />
       </div>
     </header>
   );
@@ -246,7 +289,7 @@ export function EvaluationHistoryPage() {
                   <tr key={ev.evaluation_id}>
                     <td className="l">
                       <b>{ev.model_name ?? "(모델 이름 없음)"}</b>
-                      <div className="small muted mono">{ev.evaluation_id}</div>
+                      <div className="small mono"><Link className="history-evaluation-link" to={evaluationRunsPath([ev.evaluation_id])} title="평가 결과 보기">{ev.evaluation_id}</Link></div>
                     </td>
                     <td>
                       <StatusBadge status={ev.status} />

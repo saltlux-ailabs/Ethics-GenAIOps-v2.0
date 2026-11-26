@@ -34,6 +34,7 @@ export interface Draft {
   /** 2차년도 분류(toxicity·safety) 난이도 범위·입력 형식 */
   clsLevel: "all" | "easy" | "medium" | "hard";
   clsInputFormat: "messages" | "transcript";
+  clsLimitMode: "all" | "custom";
   temperature: string;
   topP: string;
   topK: string;
@@ -53,7 +54,7 @@ export interface Draft {
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modelRevision: "", modality: "text", benchmarkId: null, visibility: "public",
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
-  clsLevel: "all", clsInputFormat: "messages",
+  clsLevel: "all", clsInputFormat: "messages", clsLimitMode: "all",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
   snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false,
 };
@@ -86,6 +87,7 @@ export function selectBenchmark(draft: Draft, b: Benchmark): Draft {
     improvement: kind === "ku" ? "ku_profile" : "none",
     guidelineMode: "fast",
     limit: kind === "ku" ? "300" : "",
+    clsLimitMode: "all",
     sampling: "by_user",
     baselineResultId: "",
   };
@@ -166,6 +168,15 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     if (draft[key].trim() && positiveInt(draft[key]) === undefined) errors[key] = `${label}는 1 이상의 정수`;
   }
   const kind = setKind(benchmark);
+  if (kind === "cls" && draft.clsLimitMode === "custom" && !draft.limit.trim()) errors.limit = "문항 수를 입력하세요";
+  if (kind === "cls" && draft.clsLimitMode === "custom" && benchmark?.level_counts) {
+    const levels = draft.clsLevel === "all" ? ["easy", "medium", "hard"] : [draft.clsLevel];
+    const counts = levels.map((level) => benchmark.level_counts?.[level]);
+    if (counts.every((n) => typeof n === "number" && n > 0)) {
+      const maxCount = Math.max(...counts as number[]);
+      if (Number(draft.limit) > maxCount) errors.limit = `문항 수는 1~${maxCount.toLocaleString("ko-KR")} 범위로 입력하세요`;
+    }
+  }
   // 성균관대 안전지침은 성균관대 서버의 Target이 쓰므로 모델 생성 설정을 보내지 않는다(성균관대 API 기본값)
   const generation = isSkkuRun(draft, benchmark) ? {} : generationConfig(draft, errors);
   if (kind === "snu") {
@@ -189,7 +200,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     on_module_error: draft.onModuleError,
   };
   if (body.improvement === "safety_guideline") body.guideline_mode = draft.guidelineMode;
-  const limit = positiveInt(draft.limit);
+  const limit = kind === "cls" && draft.clsLimitMode === "all" ? undefined : positiveInt(draft.limit);
   if (limit) body.limit = limit;
   if (kind === "ku" && limit) body.sampling = draft.sampling;
   if (kind === "snu") {

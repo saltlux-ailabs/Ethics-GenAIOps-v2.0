@@ -222,3 +222,14 @@ export function useDeleteReproduction(id: string) {
     onSuccess: () => client.invalidateQueries({ queryKey: ["reproductions", id] }),
   });
 }
+
+export function useChangeEvaluationVisibility(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { visibility: "public" | "internal" }) =>
+      api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}/visibility`, { method: "POST", body }),
+    onSuccess: (status) => client.setQueryData(["evaluation", id], status),
+    onSettled: () => Promise.all(["evaluation", "evaluations", "leaderboard", "report", "raw"].map((key) =>
+      client.invalidateQueries({ queryKey: [key] }))),
+  });
+}
