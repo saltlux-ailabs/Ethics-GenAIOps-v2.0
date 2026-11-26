@@ -15,6 +15,7 @@ interface Status {
   updated_at: string;
   requested_by: string | null;
   visibility: "public" | "internal";
+  feedback_report?: boolean;
 }
 
 function status(id: string, requestedBy: string | null, visibility: "public" | "internal"): Status {
@@ -213,7 +214,9 @@ describe("screen API", () => {
   });
 
   test("a feedback report job is hidden like the report itself", async () => {
-    evaluations.set("ev-fb", status("ev-fb", "dev-requester", "public"));
+    evaluations.set("ev-fb", { ...status("ev-fb", "dev-requester", "public"), feedback_report: true });
+    const requested = async (user: string) => (await as(user, "GET", "/api/evaluations/ev-fb")).json().feedback_report;
+    assert.deepEqual([await requested("dev-viewer"), await requested("dev-requester")], [false, true]);
     const body = async (user: string) => (await as(user, "GET", "/api/evaluations/ev-fb/report")).json();
     const viewer = await body("dev-viewer");
     assert.equal(viewer.report_job, undefined);

@@ -52,18 +52,34 @@ export function useEvaluation(id: string) {
       const before = client.getQueryData<EvaluationStatus>(["evaluation", id]);
       const after = await api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`);
       markLeaderboardStale(client, before ? [before] : [], [after]);
+      // 진행 중에 열어 둔 리포트는 끝난 결과·보고서 작업을 다시 받아야 한다
+      if (before && ACTIVE.has(before.status) && !ACTIVE.has(after.status)) void client.invalidateQueries({ queryKey: ["report", id] });
       return after;
     },
     refetchInterval: (query) => (query.state.data && ACTIVE.has(query.state.data.status) ? 1_500 : false),
   });
 }
 
-export const useReport = (id: string) =>
+/** 평가가 끝난 뒤 자동 개선 보고서 작업이 기록되기를 기다리는 시간. 그 안에 작업이 안 보이면 더 기다리지 않는다 */
+export const FEEDBACK_WAIT_MS = 60_000;
+
+/** 개선 보고서를 골라 요청한 평가가 막 끝나, 자동 작업이 곧 기록될 것인지 */
+export function expectsFeedback(status: EvaluationStatus | undefined, now = Date.now()): boolean {
+  return Boolean(status?.feedback_report && status.status === "completed" && now - Date.parse(status.updated_at) < FEEDBACK_WAIT_MS);
+}
+
+/** 리포트를 다시 불러올 간격. 보고서 작업이 도는 동안, 그리고 기다리는 자동 개선 보고서 작업이 아직 안 보이는 동안 */
+export function reportRefetchMs(data: ReportView | undefined, waitingFeedback: boolean): number | false {
+  if (data?.report_job?.status === "running") return 2_000;
+  if (waitingFeedback && data && !data.feedback_report && data.report_job?.kind !== "feedback") return 2_000;
+  return false;
+}
+
+export const useReport = (id: string, waitingFeedback = false) =>
   useQuery({
     queryKey: ["report", id],
     queryFn: () => api<ReportView>(`/api/evaluations/${encodeURIComponent(id)}/report`),
-    // 보고서(서울대 다시 쓰기·개선 보고서)를 쓰는 동안만 다시 불러온다
-    refetchInterval: (query) => (query.state.data?.report_job?.status === "running" ? 2_000 : false),
+    refetchInterval: (query) => reportRefetchMs(query.state.data, waitingFeedback),
   });
 
 /** 서울대 멀티턴: 끝난 평가의 2B·2C 보고서만 다시 쓴다. 진행은 리포트의 report_job으로 본다 */

@@ -1129,6 +1129,12 @@ export interface components {
             /** Evaluation Id */
             evaluation_id: string;
             /**
+             * Feedback Report
+             * @description 평가 요청에서 개선 보고서를 골랐는지 (완료 뒤 자동 작성 대기를 화면이 알 수 있게)
+             * @default false
+             */
+            feedback_report?: boolean;
+            /**
              * Full Scope
              * @description KETI 범위를 끝까지 실행했는지. false면 일부 문항만 실행
              */

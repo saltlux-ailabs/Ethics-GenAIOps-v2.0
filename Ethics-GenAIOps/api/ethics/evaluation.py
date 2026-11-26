@@ -619,7 +619,8 @@ class EvaluationRunner:
                                 model_name=(request.get("model") or {}).get("name"),
                                 improvement=request.get("improvement"),
                                 guideline_mode=request.get("guideline_mode", "fast"),
-                                baseline_result_id=request.get("baseline_result_id"))
+                                baseline_result_id=request.get("baseline_result_id"),
+                                feedback_report=bool(request.get("feedback_report")))
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:

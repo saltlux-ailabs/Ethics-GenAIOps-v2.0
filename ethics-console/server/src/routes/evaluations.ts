@@ -98,8 +98,9 @@ function reportJobFor(details: boolean, job: Report["report_job"]): Report["repo
   return { ...job, requested_by: null, reporter: {}, error: job.error ? REPORT_JOB_FAILED : null };
 }
 
+// 개선 보고서를 골랐는지도 보고서처럼 상세 권한자만 안다
 function statusFor(user: AuthUser, status: Status): Status {
-  return canSeeDetails(user, status) ? status : { ...status, requested_by: null };
+  return canSeeDetails(user, status) ? status : { ...status, requested_by: null, feedback_report: false };
 }
 
 /** 리포트 응답 정리. 같은 pair 행은 평가 권한과 별개로 행마다 판단한다 */

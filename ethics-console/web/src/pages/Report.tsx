@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { PageLink } from "../components/PageBack.tsx";
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { compareEntries, extraWithoutThinking, generationParts, identityParts, KETI_TASKS, requestedThinking, thinkingText } from "../lib/compare.ts";
-import { useBenchmarks, useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
+import { expectsFeedback, useBenchmarks, useEvaluation, useKetiItems, useRaw, useReport } from "../api/hooks.ts";
 import type { EthicsV3 } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { ErrorBox, Loading, PageHead, StatusBadge, TypeBadges } from "../components/common.tsx";
@@ -805,8 +805,8 @@ export function ReportPage() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
   const runIds = params.getAll("run");
-  const report = useReport(id);
   const status = useEvaluation(id);
+  const report = useReport(id, expectsFeedback(status.data));
   const { me, can } = useSession();
   const [showRaw, setShowRaw] = useState(false);
   const raw = useRaw(id, showRaw);

@@ -284,6 +284,7 @@ class EvaluationStatus(BaseModel):
     guideline_mode: Optional[str] = None
     baseline_result_id: Optional[str] = None
     improvement: Optional[str] = None
+    feedback_report: bool = Field(False, description="평가 요청에서 개선 보고서를 골랐는지 (완료 뒤 자동 작성 대기를 화면이 알 수 있게)")
 
 
 class RetryRequest(BaseModel):
