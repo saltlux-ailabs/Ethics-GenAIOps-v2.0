@@ -30,9 +30,22 @@ HOST_KEYS = frozenset({"url", "host", "model_host"})
 PEOPLE_KEYS = frozenset({"generated_by", "requested_by", "recorded_by"})
 SCOPE_LABELS: Dict[str, str] = {"internal": "내부 보관용", "org": "기관 전달용", "public": "공개용"}
 URL_PLACEHOLDER = "<모델 서버 URL>"
+# REPRODUCE.md 재실행 본문에 옮기는 평가 요청 필드(model은 따로). 평가 조건을 바꾸는 필드는 모두 넣는다
 REQUEST_FIELDS = ("benchmark_id", "limit", "sampling", "improvement", "guideline_mode", "keti_level", "keti_config",
+                  "input_condition", "cls_level", "cls_input_format",
                   "snu_categories", "snu_b_orders", "snu_b_repetitions", "on_module_error", "generation_config",
                   "keti_max_tokens")
+# 일부러 옮기지 않는 필드와 이유. 평가 요청에 필드가 생기면 둘 중 한쪽에 넣어야 한다(test_evidence가 검사)
+REQUEST_FIELDS_LEFT_OUT = {
+    "max_workers": "동시 호출 수. 점수에 영향 없음",
+    "email": "사람 정보",
+    "org": "기관 정보",
+    "metadata": "자유 메모",
+    "visibility": "공개 범위. 평가 조건 아님",
+    "baseline_result_id": "이 저장소의 실행 ID라 다른 곳에서는 가리킬 실행이 없음",
+    "push_leaderboard": "외부 리더보드 전송",
+    "feedback_report": "개선 보고서 작성. 점수에 영향 없음",
+}
 
 
 @dataclass(frozen=True)
