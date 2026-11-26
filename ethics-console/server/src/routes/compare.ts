@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { currentUser, requirePermission } from "../auth/plugin.ts";
-import { can, type AuthUser } from "../auth/roles.ts";
+import type { AuthUser } from "../auth/roles.ts";
 import type { EngineClient, EngineGetQuery, EngineGetResult } from "../engine/client.ts";
 import { AppError } from "../errors.ts";
-import { canSeeDetails, visible, type Status } from "./evaluations.ts";
+import { allows, canSeeDetails, outputsFor, visible, type Status } from "./evaluations.ts";
 import { pickQuery } from "./query.ts";
 
 type Compare = EngineGetResult<"/ethics/compare">;
@@ -15,18 +15,6 @@ const ITEM_QUERY = [...COMPARE_QUERY, "key"] as const satisfies readonly (keyof 
 
 function sides(query: CompareQuery): { base: string | undefined; cand: string | undefined } {
   return query.run ? { base: query.run, cand: query.run } : { base: query.base ?? undefined, cand: query.cand ?? undefined };
-}
-
-export type Outputs = "all" | "except_task1" | "none";
-
-export function outputsFor(user: AuthUser, runs: readonly Status[]): Outputs {
-  if (!runs.every((run) => canSeeDetails(user, run))) return "none";
-  return can(user, "internal:read") ? "all" : "except_task1";
-}
-
-// KETI Task 1은 정답이 둘뿐이라 예측과 오답을 함께 보이면 정답이 드러난다. internal:read만 (Report.tsx와 같은 규칙)
-export function allows(outputs: Outputs, task: string | null | undefined): boolean {
-  return outputs === "all" || (outputs === "except_task1" && task !== "task1");
 }
 
 export function compareFor(result: Compare, details: { base: boolean; cand: boolean }): Compare {

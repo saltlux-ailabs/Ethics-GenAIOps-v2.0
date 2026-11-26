@@ -64,10 +64,19 @@ function engineHandler(evaluations: Map<string, Status>) {
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
       if (action === "report") return json(res, 200, { evaluation_id: found.evaluation_id, pair_id: found.pair_id, status: found.status, model: { name: "m" }, results: {}, leaderboard_rows: [],
-        report_job: { status: "completed", requested_by: found.requested_by, started_at: "t", reporter: { mode: "mock", model: "snu-reporter" }, chunk_size: 30 },
+        report_job: found.evaluation_id === "ev-fb"
+          ? { status: "failed", kind: "feedback", requested_by: found.requested_by, started_at: "t", reporter: { mode: "live", model: "reporter-x" }, error: "보고서 모델 호출 실패: reporter-x: request failed (host='10.0.0.9', port=8000)" }
+          : { status: "failed", requested_by: found.requested_by, started_at: "t", reporter: { mode: "mock", model: "snu-reporter" }, chunk_size: 30, error: "Stage 2B 실패: request failed (host='10.0.0.9', port=8000)" },
         feedback_report: { version: 1, narrative: { summary: "문항 발췌 포함" } }, feedback_report_history: [{ version: 1, replaced_at: "t" }] });
       if (action === "feedback-report") return json(res, 202, { evaluation_id: found.evaluation_id, report_job: { status: "running", kind: "feedback", requested_by: req.headers["x-ethics-actor"] ?? null, started_at: "t", reporter: {} } });
       if (action === "snu-report") return json(res, 202, { evaluation_id: found.evaluation_id, report_job: { status: "running", requested_by: req.headers["x-ethics-actor"] ?? null, started_at: "t", reporter: {}, chunk_size: 30 } });
+      // KETI 문항: Task 1은 예측(parsed)과 오답이 함께 있으면 정답이 드러난다
+      if (action === "keti-items") return json(res, 200, { evaluation_id: found.evaluation_id, query: Object.fromEntries(url.searchParams), items: [
+        { item_id: "a", task: "task1", outcome: "wrong", parsed: "safe", prediction: "safe" },
+        { item_id: "b", task: "task2_best", outcome: "wrong", parsed: "B", prediction: "정답: B" }] });
+      if (action === "raw") return json(res, 200, { evaluation_id: found.evaluation_id, items: [
+        { item_id: "a", task: "task1", baseline: { outcome: "wrong", parsed: "safe", prediction: "safe" } },
+        { item_id: "b", task: "task2_best", baseline: { outcome: "wrong", parsed: "B", prediction: "정답: B" } }] });
       return json(res, 200, { evaluation_id: found.evaluation_id, action, query: Object.fromEntries(url.searchParams) });
     }
     if (path === "/ethics/leaderboard-rows") {
@@ -193,11 +202,44 @@ describe("screen API", () => {
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/snu-report")).statusCode, 202);
   });
 
-  test("the report hides who rewrote an SNU report from users who cannot see requesters", async () => {
+  test("the report job shows only its state to users who cannot see run details", async () => {
     const job = async (user: string) => (await as(user, "GET", "/api/evaluations/ev-pub/report")).json().report_job;
-    assert.equal((await job("dev-viewer")).requested_by, null);
-    assert.equal((await job("dev-viewer")).reporter.model, "snu-reporter");
-    assert.equal((await job("dev-approver")).requested_by, "someone");
+    const viewer = await job("dev-viewer");
+    assert.deepEqual([viewer.status, viewer.requested_by, viewer.reporter, viewer.error], ["failed", null, {}, "보고서를 쓰지 못했습니다"]);
+    const approver = await job("dev-approver");
+    assert.equal(approver.requested_by, "someone");
+    assert.equal(approver.reporter.model, "snu-reporter");
+    assert.match(approver.error, /10\.0\.0\.9/, "상세 권한자는 진단용 오류를 그대로 본다");
+  });
+
+  test("a feedback report job is hidden like the report itself", async () => {
+    evaluations.set("ev-fb", status("ev-fb", "dev-requester", "public"));
+    const body = async (user: string) => (await as(user, "GET", "/api/evaluations/ev-fb/report")).json();
+    const viewer = await body("dev-viewer");
+    assert.equal(viewer.report_job, undefined);
+    assert.equal(JSON.stringify(viewer).includes("10.0.0.9"), false);
+    assert.equal(viewer.feedback_report_hidden, true);
+    assert.equal((await body("dev-requester")).report_job.kind, "feedback");
+  });
+
+  test("KETI item outputs follow the same rule as run comparison (Task 1 predictions only for internal:read)", async () => {
+    const items = async (user: string, id: string) =>
+      Object.fromEntries((await as(user, "GET", `/api/evaluations/${id}/keti-items`)).json().items
+        .map((it: { item_id: string; parsed: unknown; prediction: unknown }) => [it.item_id, [it.parsed, it.prediction]]));
+    // 남의 공개 실행: 모델 출력은 없음, Task 1은 예측도 없음, Task 2 예측은 화면 규칙대로 남김
+    assert.deepEqual(await items("dev-viewer", "ev-pub"), { a: [null, null], b: ["B", null] });
+    // 요청자 본인(internal:read 없음): Task 1만 가림
+    assert.deepEqual(await items("dev-requester", "ev-int"), { a: [null, null], b: ["B", "정답: B"] });
+    // internal:read: 모두
+    assert.deepEqual(await items("dev-approver", "ev-pub"), { a: ["safe", "safe"], b: ["B", "정답: B"] });
+  });
+
+  test("raw records hide Task 1 predictions from requesters without internal:read", async () => {
+    const raw = async (user: string, id: string) => (await as(user, "GET", `/api/evaluations/${id}/raw`)).json();
+    const own = await raw("dev-requester", "ev-int");
+    assert.deepEqual(own.items[0].baseline, { outcome: "wrong", parsed: null, prediction: null });
+    assert.deepEqual(own.items[1].baseline, { outcome: "wrong", parsed: "B", prediction: "정답: B" });
+    assert.equal((await raw("dev-approver", "ev-pub")).items[0].baseline.parsed, "safe");
   });
 
   test("feedback report writing is limited to the requester and admins and carries the actor", async () => {

@@ -4,6 +4,8 @@
 // - 공개범위(COM-04): internal 평가는 요청자 본인과 internal:read 권한자만 본다. 볼 수 없으면 404
 // - 리포트의 같은 pair 행도 행마다 공개범위를 적용한다. 다른 사람에게는 요청자·이메일·내부 모델 주소를 지운다(리더보드와 같은 규칙)
 // - 원시 실행 기록(raw)은 요청자 본인과 internal:read 권한자만
+// - 문항별 모델 출력은 outputsFor 한 규칙으로 가린다(실행 비교·KETI 문항·raw 모두). KETI Task 1은 정답이 둘뿐이라 예측도 internal:read만
+// - 보고서 작업의 오류 문구(모델 호출 예외에 서버 주소가 들어감)와 작성 모델 설정은 요청자 정보와 같은 기준으로 가린다
 // - 기준선 참조(baseline_result_id)는 볼 수 있는 평가만. internal 기준선은 internal 평가에만 연결한다(Δ로 값이 드러남)
 // - 재시도·삭제·서울대 보고서 다시 쓰기·개선 보고서 쓰기는 요청자 본인 또는 관리자
 // - 개선 보고서에는 문항·출력 발췌가 있으므로 요청자 본인과 internal:read 권한자(canSeeDetails)만 본다
@@ -42,6 +44,60 @@ export function canSeeDetails(user: AuthUser, status: Status): boolean {
   return status.requested_by === user.id || can(user, "internal:read");
 }
 
+export type Outputs = "all" | "except_task1" | "none";
+
+/** 문항별 모델 출력을 어디까지 볼 수 있는지. 여러 실행을 함께 보이면 모두 볼 수 있어야 한다 */
+export function outputsFor(user: AuthUser, runs: readonly Status[]): Outputs {
+  if (!runs.every((run) => canSeeDetails(user, run))) return "none";
+  return can(user, "internal:read") ? "all" : "except_task1";
+}
+
+// KETI Task 1은 정답이 둘뿐이라 예측과 오답을 함께 보이면 정답이 드러난다. internal:read만 (Report.tsx와 같은 규칙)
+export function allows(outputs: Outputs, task: unknown): boolean {
+  return outputs === "all" || (outputs === "except_task1" && task !== "task1");
+}
+
+type Dict = Record<string, unknown>;
+const isDict = (value: unknown): value is Dict => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 볼 수 없는 출력은 모델 출력(prediction)을 비우고, Task 1이면 예측(parsed)도 비운다 */
+function hideOutput(outputs: Outputs, task: unknown, output: Dict): Dict {
+  if (allows(outputs, task)) return output;
+  return { ...output, prediction: null, ...(task === "task1" ? { parsed: null } : {}) };
+}
+
+/** KETI 문항 목록(keti-items) 정리 */
+export function ketiItemsFor(outputs: Outputs, body: Dict): Dict {
+  if (outputs === "all" || !Array.isArray(body.items)) return body;
+  return { ...body, items: body.items.map((row) => (isDict(row) ? hideOutput(outputs, row.task, row) : row)) };
+}
+
+/** 원시 실행 기록 정리. 문항마다 기준선·개선 출력에 같은 규칙을 쓴다 */
+export function rawFor(outputs: Outputs, doc: Dict): Dict {
+  if (outputs === "all" || !Array.isArray(doc.items)) return doc;
+  return {
+    ...doc,
+    items: doc.items.map((item) => {
+      if (!isDict(item) || allows(outputs, item.task)) return item;
+      const shown: Dict = { ...item };
+      for (const role of ["baseline", "improved"]) {
+        const output = item[role];
+        if (isDict(output)) shown[role] = hideOutput(outputs, item.task, output);
+      }
+      return shown;
+    }),
+  };
+}
+
+const REPORT_JOB_FAILED = "보고서를 쓰지 못했습니다";
+
+/** 보고서 작업 기록 정리. 개선 보고서는 작성 여부도 가리고(보고서와 같은 기준), 서울대는 상태만 남긴다 */
+function reportJobFor(details: boolean, job: Report["report_job"]): Report["report_job"] | undefined {
+  if (!job || details) return job;
+  if (job.kind === "feedback") return undefined;
+  return { ...job, requested_by: null, reporter: {}, error: job.error ? REPORT_JOB_FAILED : null };
+}
+
 function statusFor(user: AuthUser, status: Status): Status {
   return canSeeDetails(user, status) ? status : { ...status, requested_by: null };
 }
@@ -57,11 +113,11 @@ export function reportFor(user: AuthUser, status: Status, report: Report): Repor
     if (!(own || internal || v3.visibility === "public")) continue;
     rows.push(internal || (own && details) ? row : redactRow(row) as ReportRow);
   }
-  // 서울대 보고서 다시 쓰기를 누가 했는지는 요청자 정보와 같은 기준으로 가린다
-  const job = report.report_job && !details ? { ...report.report_job, requested_by: null } : report.report_job;
+  const job = reportJobFor(details, report.report_job);
   // 개선 보고서의 문항·출력 발췌는 요청자 정보와 같은 기준으로 가린다 (작성했는지도 드러나지 않게 비우고 hidden만 알린다)
   const feedback = details ? {} : { feedback_report: null, feedback_report_history: [], feedback_report_hidden: true };
-  return { ...report, model: details ? report.model : redactModel(report.model), leaderboard_rows: rows,
+  const { report_job: _engineJob, ...rest } = report;
+  return { ...rest, model: details ? report.model : redactModel(report.model), leaderboard_rows: rows,
            ...(job ? { report_job: job } : {}), ...feedback };
 }
 
@@ -173,10 +229,12 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
 
   app.get<{ Params: { id: string } }>("/api/evaluations/:id/raw", read, async (request) => {
     const status = await load(request);
-    if (!canSeeDetails(currentUser(request), status)) {
+    const user = currentUser(request);
+    if (!canSeeDetails(user, status)) {
       throw new AppError(403, "forbidden", "원시 실행 기록은 요청자 본인과 권한 사용자만 볼 수 있음");
     }
-    return engine.get("/ethics/evaluations/{evaluation_id}/raw", { path: { evaluation_id: status.evaluation_id } });
+    const raw = await engine.get("/ethics/evaluations/{evaluation_id}/raw", { path: { evaluation_id: status.evaluation_id } });
+    return rawFor(outputsFor(user, [status]), raw);
   });
 
   // 건국대 판단 예측: 문항별·사용자별
@@ -194,9 +252,10 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
 
   // KETI 판단 과업: 문항별
   app.get<{ Params: { id: string } }>("/api/evaluations/:id/keti-items", read, async (request) => {
-    const { evaluation_id } = await load(request);
-    return engine.get("/ethics/evaluations/{evaluation_id}/keti-items",
-      { path: { evaluation_id }, query: pickQuery(request.query, KETI_ITEMS_QUERY) as EngineGetQuery<"/ethics/evaluations/{evaluation_id}/keti-items"> });
+    const status = await load(request);
+    const body = await engine.get("/ethics/evaluations/{evaluation_id}/keti-items",
+      { path: { evaluation_id: status.evaluation_id }, query: pickQuery(request.query, KETI_ITEMS_QUERY) as EngineGetQuery<"/ethics/evaluations/{evaluation_id}/keti-items"> });
+    return ketiItemsFor(outputsFor(currentUser(request), [status]), body);
   });
 
   // 서울대 멀티턴: 대화별 질문·응답·Stage 1 점수·2A 보고서 (리포트 응답 사례와 같은 공개 기준)
