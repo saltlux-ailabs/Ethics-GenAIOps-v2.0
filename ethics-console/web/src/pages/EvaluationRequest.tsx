@@ -119,7 +119,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <h3>생성 설정</h3>
         <p>모델 API 연결에서 정하면 이번에 요청하는 세트 모두에 같게 적용합니다. 비운 항목은 세트마다 기본값을 씁니다. 입력한 항목만 바뀌고, 바뀐 값은 실행 기록과 Leaderboard 조건에 남습니다.</p>
         <dl className="kv">
-          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 16384, KETI·분류형 0 · 16384, 서울대 0.7 · 16384. top_p·top_k는 서버 기본값입니다</dd>
+          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 16384, KETI·K-Culture·2차 분류 0 · 16384, 서울대 0.7 · 16384. top_p·top_k는 서버 기본값입니다</dd>
           <dt>성균관대 안전지침</dt><dd>적용하지 않습니다. 성균관대 서버의 Target이 쓰며 API 기본값 temperature 0.7 · top_p 0.9 · max_new_tokens 20을 씁니다</dd>
           <dt>top_k</dt><dd>OpenAI 표준 밖 항목이라 vLLM 등 지원하는 서버만 받습니다</dd>
           <dt>추론</dt><dd>켬·끔은 <span className="mono">chat_template_kwargs.enable_thinking</span>으로 보냅니다(vLLM·Qwen 계열 등 지원 서버만). 서버 기본은 보내지 않습니다</dd>
