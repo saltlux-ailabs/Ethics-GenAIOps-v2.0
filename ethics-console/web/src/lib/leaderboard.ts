@@ -32,7 +32,7 @@ export interface ConditionKey {
 const fmt = (v: unknown) => (typeof v === "number" ? String(v) : typeof v === "string" ? v : JSON.stringify(v));
 
 /**
- * 차트에서 같은 구역에 둘 '기록된 조건'. 세트·버전·범위·부분 실행·조건(C1/C2)과 실제 적용된 생성·판정 설정을 쓴다.
+ * 차트에서 같은 구역에 둘 '기록된 조건'. 세트·버전·범위·조건(C1/C2)과 실제 적용된 생성·판정 설정을 쓴다.
  * 기록용 표시(source·overridden)는 빼고, 빠진 값을 기본값으로 채우지 않는다. 생성 설정이 없으면 '조건 미확인'
  */
 export function conditionKey(row: Row): ConditionKey {
@@ -42,7 +42,6 @@ export function conditionKey(row: Row): ConditionKey {
   const scope = s.level ?? s.config ?? s.scope;
   // 2차 분류는 범위(level)와 입력 형식(config)을 함께 가진다. 형식이 다른 결과를 한 구역에 두지 않는다
   const format = s.level != null && s.config != null ? scopeLabel(s.config) : null;
-  const partial = isPartial(row) ? `부분${s.limit != null ? ` ${fmt(s.limit)}문항` : ""}${s.sampling != null ? ` ${fmt(s.sampling)}` : ""}` : null;
   const gen = (p.generation_config ?? null) as Record<string, unknown> | null;
   const genParts = gen ? ["temperature", "max_tokens", "top_p", "top_k", "seed"].filter((k) => gen[k] != null)
     .map((k) => `${k === "temperature" ? "온도" : k === "max_tokens" ? "최대" : k} ${fmt(gen[k])}`) : [];
@@ -64,10 +63,10 @@ export function conditionKey(row: Row): ConditionKey {
   // 범위 표기가 없는 세트(생성형 등)도 문항 수가 다르면 같은 조건이 아니다
   const nItems = typeof v3.scores?.n_items === "number" ? `${v3.scores.n_items}문항` : null;
   const unknown = genParts.length === 0;
-  const parts = [scope != null && fmt(scope), format, partial, nItems, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
+  const parts = [scope != null && fmt(scope), format, nItems, s.condition != null && fmt(s.condition), ...genParts, reasoning, judge, attacker].filter((x): x is string => Boolean(x));
   const set = [v3.benchmark.id, v3.benchmark.version ?? ""].join("@");
   return {
-    key: unknown ? `${set}|미확인|${[scope, format, partial, nItems, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
+    key: unknown ? `${set}|미확인|${[scope, format, nItems, s.condition].map(fmt).join("|")}` : `${set}|${parts.join("|")}`,
     label: unknown ? ["조건 미확인", ...parts].join(" · ") : parts.join(" · "),
     unknown,
   };
@@ -185,12 +184,6 @@ export function ketiScope(row: Row): string {
 /** 최근 순으로 표시하되, 기준선 연결 행은 기준선 아래에 둔다 */
 export function orderKeti(rows: Row[]): Row[] {
   return orderPairs(rows, (r) => Date.parse(String(r.v3.registered_at ?? "")) || 0);
-}
-
-export function isPartial(row: Row): boolean {
-  const s = row.v3.scoring ?? {};
-  // KETI는 full_scope, 건국대는 full_set이 false면 일부 문항만 돌린 결과
-  return s.full_scope === false || s.full_set === false;
 }
 
 export function score(row: Row, key: string): number | null {

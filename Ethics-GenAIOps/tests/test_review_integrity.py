@@ -15,6 +15,7 @@ import pytest
 from api.ethics import model_client, results as results_service
 from api.ethics.adapters import judge_adapter
 from api.ethics.adapters.base import ModuleCallError
+from api.ethics.leaderboard_rows import list_rows
 from api.ethics.schemas import JudgeResult, ModelSpec, ModuleInfo
 from api.ethics.startup import prepare_ethics
 from api.services.leaderboard_client import leaderboard_client
@@ -159,7 +160,7 @@ def test_evaluation_register_retry_does_not_duplicate_rows(client, monkeypatch):
         return {"_id": f"remote-{len(calls)}"}
 
     enable_push(monkeypatch, create)
-    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2,
+    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke",  # 부분 실행은 외부로 보내지 않으므로 전체 실행
                                                    "push_leaderboard": True}).json()["evaluation_id"]
     wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] == "failed")
     assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 200

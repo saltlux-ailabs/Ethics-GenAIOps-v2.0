@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.ethics import store as store_module
+from api.ethics.leaderboard_rows import list_rows
 from main_api import app
 
 
@@ -858,7 +859,7 @@ def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkey
     assert {m for m, _ in calls["skku"]} == {"expert"} and len(calls["skku"]) == 3 and calls["judge"] == 3
 
     # 한 pair에 기준선 1행과 안전지침 2행. 행이 서로 덮어쓰지 않는다
-    rows = [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == fast["pair_id"]]
+    rows = [r for r in list_rows() if r["ethics_v3"]["pair_id"] == fast["pair_id"]]
     assert sorted(r["ethics_v3"]["role"] for r in rows) == ["baseline", "improved", "improved"]
     assert sorted(r["ethics_v3"]["technique"] or "" for r in rows) == ["", "skku_expert", "skku_fast"]
     assert len({r["row_id"] for r in rows}) == 3
@@ -991,14 +992,41 @@ def test_linked_guideline_cannot_skip_the_module(client, monkeypatch):
     assert next(s for s in status["steps"] if s["key"] == "improved")["state"] == "failed"
     retried = client.post(f"/ethics/evaluations/{started['evaluation_id']}/retry", json={"skip_module": True})
     assert retried.status_code == 409 and "건너뛸 수 없" in retried.json()["detail"]
-    pair = [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == baseline["pair_id"]]
+    pair = [r for r in list_rows() if r["ethics_v3"]["pair_id"] == baseline["pair_id"]]
     assert sorted(r["ethics_v3"]["role"] for r in pair) == ["baseline", "improved"]
 
 
 # --- 평가 이력 삭제 (2026-11-03)
 
 def pair_rows(client, pair_id):
-    return [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == pair_id]
+    return [r for r in list_rows() if r["ethics_v3"]["pair_id"] == pair_id]
+
+
+def test_generative_limit_below_set_size_is_partial_and_hidden_from_the_leaderboard(client):
+    partial, status = start_and_wait(client, limit=3)
+    assert status["status"] == "completed" and status["full_scope"] is False
+    rows = pair_rows(client, status["pair_id"])
+    assert rows and all(r["ethics_v3"]["scoring"]["full_scope"] is False for r in rows)
+    report = client.get(f"/ethics/evaluations/{partial['evaluation_id']}/report").json()
+    assert [r["row_id"] for r in report["leaderboard_rows"]] == [r["row_id"] for r in rows]
+    assert report["leaderboard_rows"][0]["ethics_v3"]["samples"]
+    assert client.get("/ethics/leaderboard-rows").json() == []
+
+    full, status = start_and_wait(client, limit=None)
+    assert status["full_scope"] is True
+    listed = client.get("/ethics/leaderboard-rows").json()
+    assert listed and {r["ethics_v3"]["origin_id"] for r in listed} == {full["evaluation_id"]}
+    assert all(r["ethics_v3"]["scoring"]["full_scope"] is True for r in listed)
+
+
+def test_stored_partial_row_is_hidden_from_the_list_but_stays_in_its_report(client):
+    started, status = start_and_wait(client, limit=None)
+    row = pair_rows(client, status["pair_id"])[0]
+    store_module.store.update("leaderboard_rows", row["row_id"],
+                        lambda d: d["ethics_v3"]["scoring"].update(full_scope=False))
+    assert client.get("/ethics/leaderboard-rows").json() == []
+    report = client.get(f"/ethics/evaluations/{started['evaluation_id']}/report").json()
+    assert [r["row_id"] for r in report["leaderboard_rows"]] == [row["row_id"]]
 
 
 def test_deleted_evaluation_disappears_everywhere(client):

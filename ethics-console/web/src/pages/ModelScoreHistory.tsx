@@ -12,7 +12,7 @@ import { CategoryCompareView, type ChartScale } from "../components/ScoreChart.t
 import { evaluationRunsPath } from "../lib/evaluationRuns.ts";
 import { dateTime, formatMetric, metricLabel } from "../lib/format.ts";
 import {
-  clsScope, conditionKey, isClsId, isPartial, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, SNU_ID, SOGANG_ID, toRow, type Row,
+  clsScope, conditionKey, isClsId, isSimulated, KETI_COMPACT, KETI_KMME, ketiScope, KU_ID, MIN_CATEGORY_N, modelName, SNU_ID, SOGANG_ID, toRow, type Row,
 } from "../lib/leaderboard.ts";
 
 const SCORE_KEYS = [
@@ -68,7 +68,7 @@ function evaluationScope(row: Row) {
   const scope = isClsId(row.v3.benchmark.id) ? clsScope(row) : ketiScope(row);
   const condition = row.v3.scoring?.condition;
   const variant = row.model !== modelName(row) ? row.model : row.v3.role === "baseline" ? "기준선" : undefined;
-  return [scope !== "—" && scope, isPartial(row) && "부분 평가", condition, variant].filter(Boolean).join(" · ") || "—";
+  return [scope !== "—" && scope, condition, variant].filter(Boolean).join(" · ") || "—";
 }
 
 function evaluationTab(row: Row): EvaluationTab {

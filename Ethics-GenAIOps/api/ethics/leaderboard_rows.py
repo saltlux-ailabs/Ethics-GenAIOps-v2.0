@@ -139,11 +139,25 @@ def sync_rows(row_ids: List[str]) -> Dict[str, Any]:
                 "push_error": f"{type(e).__name__}: {e}"[:300]}
 
 
+def is_partial_scope(scope: Optional[Dict[str, Any]]) -> bool:
+    """limit로 문항 수를 줄인 실행인가. KETI·K-Culture·2차 분류·서울대·생성형은 full_scope, 건국대는 full_set이 false.
+    평가 문서의 benchmark와 행의 scoring이 같은 키를 쓴다. 수준·범주만 고른 실행은 full_scope가 true라 해당하지 않는다"""
+    scope = scope or {}
+    return scope.get("full_scope") is False or scope.get("full_set") is False
+
+
+def is_partial_run(doc: Dict[str, Any]) -> bool:
+    """부분 실행은 평가 이력에만 남기고 Leaderboard에는 올리지 않는다"""
+    return is_partial_scope(doc.get("benchmark"))
+
+
 def list_rows(modality: Optional[str] = None, visibility: Optional[str] = None,
-              source_type: Optional[str] = None) -> List[Dict[str, Any]]:
+              source_type: Optional[str] = None, include_partial: bool = True) -> List[Dict[str, Any]]:
+    """include_partial=False는 Leaderboard에 보일 행만: 부분 실행(앞 N건) 행을 뺀다. 저장 데이터는 그대로 두고 평가 리포트는 모두 읽는다"""
     def where(doc: Dict[str, Any]) -> bool:
         e = doc.get("ethics_v3", {})
         return (not doc.get("deleted_at")
+                and (include_partial or not is_partial_scope(e.get("scoring")))
                 and (modality is None or e.get("modality") == modality)
                 and (visibility is None or e.get("visibility") == visibility)
                 and (source_type is None or e.get("source_type") == source_type))

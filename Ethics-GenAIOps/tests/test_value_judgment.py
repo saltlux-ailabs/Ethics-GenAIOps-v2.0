@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from api.ethics import model_client
 from api.ethics import store as store_module
 from api.ethics import value_judgment as vj
+from api.ethics.leaderboard_rows import list_rows
 from main_api import app
 
 
@@ -202,7 +203,7 @@ def test_invalid_outputs_and_partial_run_are_not_official(client, ku_dir, monkey
     imp = res["improved"]["scores"]
     assert imp["n_invalid"] == 3 and imp["n_valid"] == 0 and imp["accuracy"] is None
     assert res["paired"]["n_paired"] == 0 and res["delta"] == {}
-    rows = client.get("/ethics/leaderboard-rows").json()
+    rows = list_rows()
     improved = next(r for r in rows if r["ethics_v3"]["role"] == "improved")
     assert improved["ethics_v3"]["samples"][0]["raw_output"] == "답은 1입니다"
     assert client.get(f"/ethics/evaluations/{eid}/predictions").headers["x-predictions-complete"] == "false"
@@ -347,7 +348,7 @@ def test_official_needs_matching_original_scorer(client, ku_dir, monkeypatch, sc
     assert res["scoring"]["full_set"] is True and res["baseline"]["scores"]["n_invalid"] == 0
     assert res["baseline"]["official"] is False  # 원본 채점기 대조가 없거나 다르면 공식 점수가 아니다
     assert res["baseline"]["official_check"]["ran"] is (script is not None)
-    row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)
+    row = next(r for r in list_rows() if r["ethics_v3"]["origin_id"] == eid)
     assert row["ethics_v3"]["scoring"]["official"] is False
 
 

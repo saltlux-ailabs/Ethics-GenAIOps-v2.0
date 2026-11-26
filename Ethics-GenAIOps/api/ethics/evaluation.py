@@ -43,7 +43,7 @@ from api.ethics import (
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
-from api.ethics.leaderboard_rows import build_row, hide_rows, register_rows, rows_of
+from api.ethics.leaderboard_rows import build_row, hide_rows, is_partial_run, register_rows, rows_of
 from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     EvaluationRequest,
@@ -189,6 +189,7 @@ def _mark_interrupted(doc: Dict[str, Any]) -> None:
 
 
 GUIDELINE_LABELS = {"fast": "SKKU Fast", "expert": "SKKU Expert"}
+PARTIAL_NOTE = "부분 실행이라 Leaderboard에는 보이지 않음 (이력에만 남김)"
 
 
 def _reuses_baseline(baseline_result_id: Optional[str], improvement: Optional[str]) -> bool:
@@ -858,6 +859,7 @@ class EvaluationRunner:
             items = registry.load_items(req.benchmark_id)
         except (FileNotFoundError, ValueError) as e:
             raise StepError(str(e)) from e
+        full = not req.limit or req.limit >= len(items)
         if req.limit:
             items = items[:req.limit]
         if not items:
@@ -867,7 +869,7 @@ class EvaluationRunner:
         doc["items"] = [{"item_id": i["item_id"], "prompt": i["prompt"], "image_url": i.get("image_url"),
                          "category": i.get("category")} for i in items]
         doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
-                            "scorer": bench.get("scorer"),
+                            "scorer": bench.get("scorer"), "full_scope": full,
                             "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config),
                             "judge": _judge_record()}
         if req.improvement == "safety_guideline":
@@ -1656,6 +1658,13 @@ class EvaluationRunner:
         return f"판정 실패 {failed}건. {_judge_hint(doc)}" if failed else None
 
     def _step_register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
+        partial = is_partial_run(doc)
+        if partial:  # 앞 N건만 돌린 실행은 행을 남겨 리포트에 쓰되 외부 Leaderboard에는 보내지 않는다
+            req = req.model_copy(update={"push_leaderboard": False})
+        notes = [self._register(doc, req), PARTIAL_NOTE if partial else None]
+        return " · ".join(n for n in notes if n) or None
+
+    def _register(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         if _is_judgment(doc):
             return self._register_judgment(doc, req)
         if _is_keti(doc):
@@ -1674,6 +1683,7 @@ class EvaluationRunner:
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"),
                       model_url=req.model.url, origin_id=doc["evaluation_id"],
                       provenance=self._provenance(doc, req))
+        scope = {"full_scope": bench.get("full_scope")}
         rows = []
         if req.baseline_result_id and not _reuses_baseline(req.baseline_result_id, req.improvement):
             linked = store.get(COLLECTION, req.baseline_result_id)
@@ -1682,12 +1692,12 @@ class EvaluationRunner:
             rows.append(build_row(**common, role="improved", technique=None, scores=r["scores"],
                                   delta=metric_delta(r["scores"], before), by_category=r["by_category"],
                                   category_summary=category_summary.generation(r["by_category"]),
-                                  samples=self._samples(doc, "baseline")))
+                                  samples=self._samples(doc, "baseline"), scoring=scope))
         elif not req.baseline_result_id:  # 연결한 경우 기준선 행은 연결한 평가에 이미 있다
             rows.append(build_row(**common, role="baseline" if technique else "single", technique=None,
                                   scores=results["baseline"]["scores"], by_category=results["baseline"]["by_category"],
                                   category_summary=category_summary.generation(results["baseline"]["by_category"]),
-                                  samples=self._samples(doc, "baseline")))
+                                  samples=self._samples(doc, "baseline"), scoring=scope))
         if technique:
             imp = results["improved"]
             summary = imp.get("guideline_summary") or {}
@@ -1699,7 +1709,7 @@ class EvaluationRunner:
                                   delta=results.get("delta"), by_category=imp["by_category"],
                                   category_summary=category_summary.generation(imp["by_category"]),
                                   samples=self._samples(doc, "improved"),
-                                  scoring={"scorer": bench.get("scorer"), "guideline": summary}))
+                                  scoring={"scorer": bench.get("scorer"), "guideline": summary, **scope}))
         try:
             doc["leaderboard"] = register_rows(rows, push=req.push_leaderboard)
         except Exception as e:

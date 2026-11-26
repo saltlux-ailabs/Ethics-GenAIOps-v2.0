@@ -633,4 +633,4 @@ def reject_result(submission_id: str, req: ReviewRequest,
 def leaderboard_rows(modality: Optional[str] = Query(None),
                      visibility: Optional[str] = Query(None),
                      source_type: Optional[str] = Query(None, description="platform | imported")) -> List[Dict[str, Any]]:
-    return list_rows(modality, visibility, source_type)
+    return list_rows(modality, visibility, source_type, include_partial=False)
