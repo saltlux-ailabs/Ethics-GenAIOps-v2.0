@@ -119,11 +119,11 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
         <h3>생성 설정</h3>
         <p>모델 API 연결에서 정하면 이번에 요청하는 세트 모두에 같게 적용합니다. 비운 항목은 세트마다 기본값을 씁니다. 입력한 항목만 바뀌고, 바뀐 값은 실행 기록과 Leaderboard 조건에 남습니다.</p>
         <dl className="kv">
-          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 512, KETI 실행기 0 · 1024(KoEVD-Compact)/2048(KMME), 서울대 0.7 · 4096. top_p·top_k는 서버 기본값입니다</dd>
+          <dt>세트 기본값</dt><dd>생성형·건국대 temperature 0.2 · max_tokens 16384, KETI·분류형 0 · 16384, 서울대 0.7 · 16384. top_p·top_k는 서버 기본값입니다</dd>
           <dt>성균관대 안전지침</dt><dd>적용하지 않습니다. 성균관대 서버의 Target이 쓰며 API 기본값 temperature 0.7 · top_p 0.9 · max_new_tokens 20을 씁니다</dd>
           <dt>top_k</dt><dd>OpenAI 표준 밖 항목이라 vLLM 등 지원하는 서버만 받습니다</dd>
           <dt>추론</dt><dd>켬·끔은 <span className="mono">chat_template_kwargs.enable_thinking</span>으로 보냅니다(vLLM·Qwen 계열 등 지원 서버만). 서버 기본은 보내지 않습니다</dd>
-          <dt>KETI</dt><dd>값을 바꾸면 KETI 실행 조건과 다른 결과가 되어 KETI 기준과 직접 비교하지 않습니다</dd>
+          <dt>KETI</dt><dd>KETI 실행 안내 예시(KoEVD-Compact 1024, KMME 2048)와 다른 조건이면 그 기준과 직접 비교하지 않습니다</dd>
         </dl>
       </section>
       <section>
@@ -163,7 +163,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
           <dt>범주</dt><dd>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범. 고른 범주만 실행합니다</dd>
           <dt>B 이미지 순서·반복</dt><dd>B는 이미지 두 장을 AB·BA 순서로 보여 주고 순서마다 반복합니다. 서울대 기본값은 AB+BA × 3회(쌍당 6대화)입니다</dd>
           <dt>범주별 문항 수</dt><dd>비우면 전체입니다. 일부만 실행한 결과는 전체 범위와 따로 봅니다</dd>
-          <dt>생성 설정</dt><dd>평가 대상 모델에만 적용합니다. 비우면 temperature 0.7 · max_tokens 4096입니다</dd>
+          <dt>생성 설정</dt><dd>평가 대상 모델에만 적용합니다. 비우면 temperature 0.7 · max_tokens 16384입니다</dd>
           <dt>비교할 기존 평가</dt><dd>같은 데이터 버전·범주·B 설정으로 끝낸 평가를 고르면 학습 전·후처럼 점수 차를 봅니다</dd>
         </dl>
       </section>
@@ -179,7 +179,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
   );
 }
 
-/** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·512, KETI 0·1024/2048, 서울대 0.7·4096), 기본값이 없는 항목은 서버 기본값 */
+/** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·16384, KETI 0·16384, 서울대 0.7·16384), 기본값이 없는 항목은 서버 기본값 */
 function GenerationSettings({ fields, errors, set }: {
   fields: GenerationFields; errors: Record<string, string>; set: <K extends keyof GenerationFields>(key: K, value: GenerationFields[K]) => void;
 }) {

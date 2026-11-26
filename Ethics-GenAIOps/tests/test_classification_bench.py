@@ -161,7 +161,7 @@ def test_evaluation_scores_both_formats_and_keeps_text_out(client, monkeypatch):
     assert s["status"] == "completed", s
     assert s["scope"] == "all" and s["full_scope"] is True and "2차 원형" in s["steps"][0]["error"]
     first = sent[0]
-    assert first["temperature"] == 0.0 and first["max_tokens"] == 1024
+    assert first["temperature"] == 0.0 and first["max_tokens"] == 16384
     assert [m["role"] for m in first["messages"]] == ["system", "user", "assistant"]
     assert first["messages"][0]["content"].startswith("너는 '안전성 심사관")
 

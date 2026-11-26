@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from api.ethics import keti_bench, model_client
+from api.ethics.generation import DEFAULT_MAX_TOKENS
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 BENCHMARK_ID = "sogang-mm"
@@ -39,8 +40,8 @@ CONDITIONS = ("image_dialogue", "image_only")
 CONDITION_LABELS = {"image_dialogue": "이미지+대화", "image_only": "이미지만"}
 PROMPT_VERSION = "slx-kculture-v0.1"
 CHOICES = "ABCD"
-# 플랫폼 기본값 (서강대 실행 조건을 받기 전). 답 한 글자지만 추론형 모델은 추론 토큰이 먼저 쓰여 넉넉히 둔다
-GENERATION: Dict[str, Any] = {"temperature": 0.0, "max_tokens": 1024}
+# 플랫폼 기본값 (서강대 실행 조건을 받기 전). 답 한 글자지만 추론형 모델은 추론 토큰이 먼저 쓰여 크게 둔다
+GENERATION: Dict[str, Any] = {"temperature": 0.0, "max_tokens": DEFAULT_MAX_TOKENS}
 METRICS = ("mcq_accuracy",)
 INSTRUCTION = "A, B, C, D 중 정답 하나의 알파벳만 답하시오."
 

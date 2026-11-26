@@ -1049,7 +1049,7 @@ export interface components {
             keti_level?: "all" | "easy" | "mid" | "hard";
             /**
              * Keti Max Tokens
-             * @description 예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). KETI 기본은 실행기 조건(Compact 1024, KMME 2048)이며, 바꾸면 run_config·provenance에 남고 KETI 실행 조건과 다른 결과가 된다
+             * @description 예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). KETI 기본은 플랫폼 기본(16384)이며, 바꾸면 run_config·provenance에 남는다. KETI 예시 조건은 Compact 1024·KMME 2048이다
              */
             keti_max_tokens?: number | null;
             /**
@@ -1251,8 +1251,8 @@ export interface components {
          * GenerationConfig
          * @description 대상 모델 생성 조건 (기준선·개선 응답에 같게 적용)
          *
-         *     비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 512·seed 42,
-         *     KETI 실행기 0.0·1024(Compact)/2048(KMME), 서울대 0.7·4096, 성균관대 안전지침 0.7·top_p 0.9·20·seed 0
+         *     비운 항목은 세트 기본값을 쓴다(generation.py): 생성형·건국대 temperature 0.2·max_tokens 16384·seed 42,
+         *     KETI·분류형 0.0·16384, 서울대 0.7·16384, 성균관대 안전지침 0.7·top_p 0.9·20·seed 0
          *     (성균관대 서버의 Target에 적용, max_tokens 256까지, top_k·thinking 불가). 기본값도 없는 항목은 요청에 넣지 않는다(서버 기본값).
          */
         GenerationConfig: {

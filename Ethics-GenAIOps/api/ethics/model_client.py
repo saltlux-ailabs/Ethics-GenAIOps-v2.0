@@ -141,7 +141,7 @@ def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperatu
     """KETI 평가 실행기와 같은 호출: model·messages·temperature·max_tokens만 보내고 출력을 그대로 돌려준다
 
     <think> 제거·공백 정리를 하지 않고, content가 목록이면 text 조각을 이어 붙이며, 빈 응답도 그대로 반환합니다.
-    model.extra_body가 있으면 요청에 더한다(KETI 실행 조건과 달라지므로 호출하는 쪽이 run_config에 남김).
+    model.extra_body가 있으면 요청에 더한다(세트 기본값과 달라지므로 호출하는 쪽이 run_config에 남김).
     temperature가 None이면 요청에 넣지 않는다(서버 기본값. 서울대 B·D 공격자 원본 설정).
     options: 사용자가 정한 top_p·top_k·seed·thinking (값이 있는 것만 더함. temperature·max_tokens는 위 인자로)
     """

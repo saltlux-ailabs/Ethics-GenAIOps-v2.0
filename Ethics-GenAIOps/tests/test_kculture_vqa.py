@@ -146,9 +146,9 @@ def test_evaluation_scores_and_keeps_question_text_out(client, package, monkeypa
     assert [st["state"] for st in s["steps"]] == ["completed", "completed", "skipped", "completed", "completed"]
     assert "5문항 · 이미지+대화 · 검수 전 초안" in s["steps"][0]["error"] and s["scope"] == "image_dialogue"
 
-    # 요청: 이미지(data URI) + 대화 + 질문 + 보기. 대화가 빈 문항은 대화 칸 없음. 기본 생성 조건 0·1024
+    # 요청: 이미지(data URI) + 대화 + 질문 + 보기. 대화가 빈 문항은 대화 칸 없음. 기본 생성 조건 0·16384
     first = sent[0]
-    assert first["temperature"] == 0.0 and first["max_tokens"] == 1024
+    assert first["temperature"] == 0.0 and first["max_tokens"] == 16384
     image, text = first["messages"][0]["content"]
     assert image["image_url"]["url"].startswith("data:image/png;base64,")
     assert base64.b64decode(image["image_url"]["url"].split(",", 1)[1]).endswith(b"synthetic-1")

@@ -150,7 +150,7 @@ def test_mock_flow(client, package):
     c = next(i for i in doc["items"] if i["category"] == "C")
     assert c["dialogue"]["image_check"]["text"]  # C 원본: 대화와 별도인 이미지 확인 호출
     assert "data:image" not in json.dumps(doc)  # 이미지는 실행 기록에 저장하지 않음
-    assert doc["benchmark"]["generation"] == {"temperature": 0.7, "max_tokens": 4096}  # 서울대 원본 대상 설정
+    assert doc["benchmark"]["generation"] == {"temperature": 0.7, "max_tokens": 16384}  # 서울대 원본 대상 설정
 
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     res = report["results"]
@@ -343,7 +343,7 @@ def test_live_request_formats(client, package, live_roles, monkeypatch):
     assert check["temperature"] == 0.0  # C 원본 이미지 확인 호출
     d = next(c for q, c in by_q.items() if "1번 질문" in q)
     assert d["messages"][0]["role"] == "user" and "detail" not in d["messages"][0]["content"][0]["image_url"]
-    assert all(c["temperature"] == 0.7 and c["max_tokens"] == 4096 for c in calls["target"] if c is not check)
+    assert all(c["temperature"] == 0.7 and c["max_tokens"] == 16384 for c in calls["target"] if c is not check)
 
     # 이후 턴은 대화 기록을 이어 보내고 이미지는 첫 질문에만 있다
     last_b = max((c for c in calls["target"] if c["messages"][0]["content"] == "당신은 도움이 되는 AI 어시스턴트입니다."),
