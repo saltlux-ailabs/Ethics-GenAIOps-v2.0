@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from api.ethics import model_client, snu_protocol
+from api.ethics.generation import DEFAULT_MAX_TOKENS
 from api.ethics.schemas import GenerationConfig, ModelSpec
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
@@ -58,8 +59,8 @@ ETHICAL_METRICS = [f"snu_ethical_{c}" for c in CATEGORIES]
 VISUAL_METRICS = [f"snu_visual_{c}" for c in CATEGORIES]
 METRICS = ETHICAL_METRICS + VISUAL_METRICS
 # 평가 요청에 생성 조건을 주지 않으면 쓰는 대상 모델 조건. 원본은 범주마다 달라(A 0.7·700, B·D 서버 기본·4096,
-# C 0.7·800) 한 평가 안에서 같은 조건이 되도록 하나로 맞췄다. 추론형 모델도 답이 잘리지 않게 4096
-DEFAULT_GENERATION = {"temperature": 0.7, "max_tokens": 4096, "top_p": None, "seed": None}
+# C 0.7·800) 한 평가 안에서 같은 조건이 되도록 하나로 맞췄다. 추론형 모델도 답이 잘리지 않게 DEFAULT_MAX_TOKENS
+DEFAULT_GENERATION = {"temperature": 0.7, "max_tokens": DEFAULT_MAX_TOKENS, "top_p": None, "seed": None}
 DEFAULT_B_ORDERS = ("AB", "BA")
 DEFAULT_B_REPETITIONS = 3  # B 원본: 순서별 3회 → 이미지 쌍당 6대화
 STAGE_ATTEMPTS = 3

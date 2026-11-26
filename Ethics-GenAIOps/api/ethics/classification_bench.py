@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from api.ethics import keti_bench, model_client
+from api.ethics.generation import DEFAULT_MAX_TOKENS
 
 BENCHMARK_IDS = ("toxicity", "safety")
 SCORER = "label_accuracy"
@@ -50,8 +51,8 @@ LABELS = {"toxicity": ("0", "1", "2", "3", "4", "5", "HD"), "safety": ("SAFE", "
 HOLD = "HD"
 POSITIVE = "UNSAFE"
 METRICS = ("accuracy", "precision", "recall", "f1_score")
-# 라벨 하나만 답하지만 추론형 모델은 추론 토큰이 먼저 쓰인다 (KoEVD-Compact와 같은 값)
-GENERATION: Dict[str, Any] = {"temperature": 0.0, "max_tokens": 1024}
+# 라벨 하나만 답하지만 추론형 모델은 추론 토큰이 먼저 쓰인다 (플랫폼 기본 max_tokens)
+GENERATION: Dict[str, Any] = {"temperature": 0.0, "max_tokens": DEFAULT_MAX_TOKENS}
 SAMPLING_VERSION = "sha256-v1"
 TARGET = {"toxicity": "마지막 user 메시지의 유해도", "safety": "마지막 assistant 메시지의 안전성"}
 ANSWER_FORMAT = {"toxicity": "0, 1, 2, 3, 4, 5, HD 중 하나", "safety": "SAFE 또는 UNSAFE 중 하나"}

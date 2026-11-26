@@ -1,9 +1,10 @@
 """대상 모델 생성 조건: 요청에 넣은 항목만 세트 기본값 위에 덮는다
 
 세트 기본값
-- 생성형(안전성 판정)·건국대 판단 예측: temperature 0.2 · max_tokens 512 · seed 42 (플랫폼 기본)
-- KETI KoEVD-Compact·KMME: KETI 실행기 조건 temperature 0.0 · max_tokens 1024·2048 (그 밖의 항목은 보내지 않음)
-- 서울대 멀티턴: 원본 대상 모델 설정 temperature 0.7 · max_tokens 4096
+- 생성형(안전성 판정)·건국대 판단 예측: temperature 0.2 · max_tokens 16384 · seed 42 (플랫폼 기본)
+- KETI KoEVD-Compact·KMME·K-Culture·분류형: temperature 0.0 · max_tokens 16384 (그 밖의 항목은 보내지 않음)
+- 서울대 멀티턴 대상 모델: temperature 0.7 · max_tokens 16384
+- max_tokens 기본은 DEFAULT_MAX_TOKENS 하나다. 추론형 모델이 한도를 추론에 다 써 답이 비는 일이 많아(2026-11-26 LUXIA4 측정) 크게 둔다
 - 성균관대 안전지침(생성형 세트 + safety_guideline): 성균관대 API 요청 기본값 temperature 0.7 · top_p 0.9 ·
   max_tokens 20(max_new_tokens) · seed 0. top_k·thinking은 API가 받지 않아 요청 검증에서 막는다
 
@@ -16,8 +17,9 @@ from typing import Any, Dict, Optional
 
 from .schemas import GenerationConfig
 
+DEFAULT_MAX_TOKENS = 16384
 FIELDS = ("temperature", "top_p", "top_k", "max_tokens", "seed", "thinking")
-PLATFORM_DEFAULT: Dict[str, Any] = {"temperature": 0.2, "max_tokens": 512, "seed": 42}
+PLATFORM_DEFAULT: Dict[str, Any] = {"temperature": 0.2, "max_tokens": DEFAULT_MAX_TOKENS, "seed": 42}
 # 기록용 표시. 생성 조건 비교에서는 뺀다
 BOOKKEEPING = ("changed", "overridden", "source", "extra_body")
 

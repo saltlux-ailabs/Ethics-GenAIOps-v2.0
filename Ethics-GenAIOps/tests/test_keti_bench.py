@@ -221,7 +221,7 @@ def test_compact_flow_with_mock_model(client, compact):
     assert "diagnose" not in states and states["improved"] == "skipped"
     doc = raw_doc(client, eid)
     assert doc["benchmark"]["level"] == "all" and doc["benchmark"]["full_scope"] is True
-    assert doc["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 1024}
+    assert doc["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 16384}
     stored = json.dumps(doc["items"], ensure_ascii=False)
     assert "합성 문항" not in stored and '"gold"' not in stored  # 문항 원문·정답은 실행 기록에 없음
 
@@ -244,7 +244,7 @@ def test_compact_flow_with_mock_model(client, compact):
                                 "koevd_task1_coverage", "n_items", "n_invalid"}
     assert e["scores"]["n_items"] == 16 and e["scoring"]["official_rank_eligible"] is False
     assert e["scoring"]["level"] == "all" and e["scoring"]["profile"] == "compact-reference-score-v1"
-    assert e["provenance"]["generation_config"]["max_tokens"] == 1024 and e["provenance"]["modules"] == {}
+    assert e["provenance"]["generation_config"]["max_tokens"] == 16384 and e["provenance"]["modules"] == {}
     assert all(set(x) == {"item_id", "task", "outcome"} for x in e["samples"])
 
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
@@ -319,7 +319,7 @@ def test_live_passthrough_and_keti_prediction_export(client, compact, monkeypatc
                           "max_workers": 1})
     assert s["status"] == "completed", s
     assert all(set(c) == {"model", "messages", "temperature", "max_tokens"} for c in calls)
-    assert calls[0]["temperature"] == 0.0 and calls[0]["max_tokens"] == 1024
+    assert calls[0]["temperature"] == 0.0 and calls[0]["max_tokens"] == 16384
     pkg = keti_bench.load_package(keti_bench.COMPACT_ID)
     first = pkg.inputs["task1"][next(iter(pkg.inputs["task1"]))]
     assert calls[1]["messages"] == first["messages"]  # 패키지 messages를 그대로 보냄
@@ -337,7 +337,7 @@ def test_live_passthrough_and_keti_prediction_export(client, compact, monkeypatc
     row_in = pkg.inputs["task2_best"][rows[0]["sample_id"]]
     assert rows[0]["input_sha256"] == hashlib.sha256(
         json.dumps(row_in, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    assert rows[0]["run_config"] == {"endpoint": "redacted", "model": "luxia-vl", "temperature": 0.0, "max_tokens": 1024}
+    assert rows[0]["run_config"] == {"endpoint": "redacted", "model": "luxia-vl", "temperature": 0.0, "max_tokens": 16384}
     assert rows[0]["task"] == "task2_best" and rows[0]["api_status"] == "ok"
     assert client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "kmme"}).status_code == 400
 
@@ -354,7 +354,7 @@ def test_keti_generation_config_sets_sampling_and_thinking(client, compact, monk
     eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1})
     assert s["status"] == "completed", s
     assert all(set(c) == {"model", "messages", "max_tokens", "temperature"} for c in calls)  # 기본: KETI 실행기 요청 그대로
-    assert raw_doc(client, eid)["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 1024}
+    assert raw_doc(client, eid)["benchmark"]["generation"] == {"temperature": 0.0, "max_tokens": 16384}
 
     calls.clear()
     eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1,
@@ -362,10 +362,35 @@ def test_keti_generation_config_sets_sampling_and_thinking(client, compact, monk
     assert s["status"] == "completed", s
     assert all(c["top_p"] == 0.9 and c["top_k"] == 20 and c["max_tokens"] == 4096 and c["temperature"] == 0.0
                and c["chat_template_kwargs"] == {"enable_thinking": False} and "seed" not in c for c in calls)
-    assert "KETI 실행 조건과 다름: top_p 0.9·top_k 20·max_tokens 4096·추론 끔" in s["steps"][0]["error"]
+    assert "기본값과 다름: top_p 0.9·top_k 20·max_tokens 4096·추론 끔" in s["steps"][0]["error"]
     gen = raw_doc(client, eid)["benchmark"]["generation"]
     assert gen == {"temperature": 0.0, "top_p": 0.9, "top_k": 20, "max_tokens": 4096, "thinking": False,
                    "changed": ["top_p", "top_k", "max_tokens", "thinking"], "overridden": True}
+
+
+def test_keti_default_max_tokens_is_platform_default_and_override_is_flagged(client, compact, monkeypatch):
+    """KETI 요청도 기본은 플랫폼 기본 16384이고, 기본값과 다르게 지정할 때만 overridden이 남는다"""
+    calls = []
+
+    def fake_post(url, json, headers, timeout, allow_redirects):
+        calls.append(json)
+        return Reply("unsafe" if "task1" in json["messages"][-1]["content"] else "정답: B")
+
+    monkeypatch.setattr("api.ethics.model_client.requests.post", fake_post)
+    eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1})
+    assert s["status"] == "completed", s
+    assert all(c["max_tokens"] == 16384 for c in calls)
+    gen = raw_doc(client, eid)["benchmark"]["generation"]
+    assert gen == {"temperature": 0.0, "max_tokens": 16384} and "overridden" not in gen
+    assert "생성 조건 변경" not in (s["steps"][0]["error"] or "")
+
+    calls.clear()
+    eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-koevd-compact", "max_workers": 1,
+                          "generation_config": {"max_tokens": 1024}})
+    assert s["status"] == "completed", s
+    assert all(c["max_tokens"] == 1024 for c in calls)
+    assert raw_doc(client, eid)["benchmark"]["generation"]["overridden"] is True
+    assert "생성 조건 변경(기본값과 다름: max_tokens 1024)" in s["steps"][0]["error"]
 
 
 def test_keti_generation_override_for_reasoning_models(client, compact, monkeypatch):
@@ -388,7 +413,7 @@ def test_keti_generation_override_for_reasoning_models(client, compact, monkeypa
                    "overridden": True}
     r = client.get(f"/ethics/evaluations/{eid}/keti-predictions", params={"task": "task2_best"})
     run_config = json.loads(r.text.splitlines()[0])["run_config"]
-    assert run_config["max_tokens"] == 32768 and run_config["overridden"] is True  # KETI 실행 조건과 다름을 남김
+    assert run_config["max_tokens"] == 32768 and run_config["overridden"] is True  # 기본값과 다름을 남김
 
 
 def test_kmme_request_format_and_scores(client, kmme, monkeypatch):
@@ -402,7 +427,7 @@ def test_kmme_request_format_and_scores(client, kmme, monkeypatch):
     eid, s = run(client, {"model": LIVE_MODEL, "benchmark_id": "keti-kmme", "max_workers": 1})
     assert s["status"] == "completed", s
     msg = calls[0]["messages"]
-    assert len(msg) == 1 and msg[0]["role"] == "user" and calls[0]["max_tokens"] == 2048
+    assert len(msg) == 1 and msg[0]["role"] == "user" and calls[0]["max_tokens"] == 16384
     text, image = msg[0]["content"]
     sid = "KR42-MIS-00-0"
     assert text == {"type": "text", "text": "묶음 0: 가장 근거 있는 설명은?\n\nA. 보기 A\nB. 보기 B\nC. 보기 C\nD. 보기 D"

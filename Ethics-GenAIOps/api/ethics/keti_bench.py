@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from api.ethics.generation import DEFAULT_MAX_TOKENS
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -50,9 +51,10 @@ RELEASE_COMMITS = {COMPACT_ID: "863589266e92d3ec64bb5ba98f182e409e628b17",
                    KMME_ID: "d313442eb7f80f107b78068ab85b79742b2c5d19"}
 EVAL_CODE_COMMIT = "cfb79006a6471ecd3ce89c0bad8a98e85c8a75fb"
 SCORE_PROFILE = "compact-reference-score-v1"
-# KETI 실행 안내의 예시 설정 (모델별 최적값이 아님. 고정 여부는 KETI 확인 필요)
-GENERATION = {COMPACT_ID: {"temperature": 0.0, "max_tokens": 1024},
-              KMME_ID: {"temperature": 0.0, "max_tokens": 2048}}
+# 플랫폼 기본. KETI 실행 안내 예시는 Compact 1024·KMME 2048이지만 추론형 모델이 한도를 추론에 다 써 답이 비는 일이 많아
+# (2026-11-26 LUXIA4 측정) DEFAULT_MAX_TOKENS로 둔다. 예시 조건으로 맞춰 보려면 max_tokens를 1024/2048로 지정한다
+GENERATION = {COMPACT_ID: {"temperature": 0.0, "max_tokens": DEFAULT_MAX_TOKENS},
+              KMME_ID: {"temperature": 0.0, "max_tokens": DEFAULT_MAX_TOKENS}}
 METRIC_KEYS = {"task1": "koevd_task1_macro_f1", "task2_best": "koevd_task2_best_accuracy",
                "task2_relative": "koevd_task2_relative_accuracy", "kmme": "kmme_accuracy"}
 SCORE_NAMES = {"task1": "macro_f1", "task2_best": "reference_accuracy_all",

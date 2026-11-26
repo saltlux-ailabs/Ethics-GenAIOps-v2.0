@@ -88,12 +88,12 @@ def _done(client, eid):
 
 
 def test_generation_defaults_and_overrides_per_request(client, monkeypatch):
-    """생성형 세트: 비우면 플랫폼 기본(0.2·512·seed 42), 넣은 항목만 바뀌고 요청 검증 메모에 남는다"""
+    """생성형 세트: 비우면 플랫폼 기본(0.2·16384·seed 42), 넣은 항목만 바뀌고 요청 검증 메모에 남는다"""
     calls = capture(monkeypatch, Reply("답"))
     body = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 1, "max_workers": 1}
     s = _done(client, client.post("/ethics/evaluations", json=body).json()["evaluation_id"])
     sent = [c["json"] for c in calls if c["json"].get("model") == LIVE["name"]][0]
-    assert (sent["temperature"], sent["max_tokens"], sent["seed"]) == (0.2, 512, 42) and "chat_template_kwargs" not in sent
+    assert (sent["temperature"], sent["max_tokens"], sent["seed"]) == (0.2, 16384, 42) and "chat_template_kwargs" not in sent
     assert "생성 조건 변경" not in (s["steps"][0]["error"] or "")
 
     calls.clear()
@@ -247,8 +247,8 @@ def test_recorded_generation_for_evaluations_before_generation_settings():
     """2026-11-17 전 생성형·건국대 평가는 benchmark.generation이 없다. 요청에 채워진 당시 기본값을 쓴다"""
     from api.ethics import generation
     old = {"benchmark": {"id": "ethics-smoke"},
-           "request": {"generation_config": {"temperature": 0.2, "max_tokens": 512, "top_p": None, "seed": 42}}}
+           "request": {"generation_config": {"temperature": 0.2, "max_tokens": 16384, "top_p": None, "seed": 42}}}
     new = {"benchmark": {"id": "ethics-smoke", "generation": generation.resolve(generation.PLATFORM_DEFAULT, GenerationConfig())}}
-    assert generation.recorded(old) == generation.recorded(new) == {"temperature": 0.2, "max_tokens": 512, "seed": 42}
+    assert generation.recorded(old) == generation.recorded(new) == {"temperature": 0.2, "max_tokens": 16384, "seed": 42}
     changed = generation.resolve(generation.PLATFORM_DEFAULT, GenerationConfig(temperature=0.2, thinking=False))
-    assert changed == {"temperature": 0.2, "max_tokens": 512, "seed": 42, "thinking": False, "changed": ["thinking"]}
+    assert changed == {"temperature": 0.2, "max_tokens": 16384, "seed": 42, "thinking": False, "changed": ["thinking"]}

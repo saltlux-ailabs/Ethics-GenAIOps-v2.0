@@ -233,7 +233,7 @@ def find_evaluation(evaluation_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _keti_generation(benchmark_id: str, req: EvaluationRequest) -> Dict[str, Any]:
-    """KETI 실행기 생성 조건(temperature·max_tokens) 위에 요청 값을 덮는다. 바꾼 항목이나 extra_body가 있으면
+    """KETI 세트 기본 생성 조건(temperature·max_tokens) 위에 요청 값을 덮는다. 바꾼 항목이나 extra_body가 있으면
     overridden을 함께 남긴다 (run_config에 그대로 실림. keti_max_tokens는 generation_config.max_tokens의 예전 이름)"""
     gen = generation.resolve(keti_bench.GENERATION[benchmark_id], req.generation_config, req.keti_max_tokens)
     if gen.get("changed"):
@@ -978,7 +978,7 @@ class EvaluationRunner:
         scope = pkg.config if kmme else f"level={req.keti_level}"
         gen = doc["benchmark"]["generation"]
         detail = generation.describe(gen) or ("추가 요청 옵션" if gen.get("extra_body") else "")
-        changed = f" · 생성 조건 변경(KETI 실행 조건과 다름: {detail})" if gen.get("overridden") else ""
+        changed = f" · 생성 조건 변경(기본값과 다름: {detail})" if gen.get("overridden") else ""
         return f"{len(items)}문항 · {scope}" + ("" if full else " (과업마다 앞 N건 · 공식 범위 아님)") + changed
 
     def _validate_kculture(self, doc: Dict[str, Any], req: EvaluationRequest, bench: Dict[str, Any]) -> Optional[str]:
@@ -1240,7 +1240,7 @@ class EvaluationRunner:
         """KETI 실행기와 같은 호출. 출력은 가공하지 않고 KETI 파서로 판정만 미리 해 둔다"""
         pkg = self._keti_package(doc)
         gen = doc["benchmark"]["generation"]
-        options = generation.to_config(gen)  # 사용자가 정한 top_p·top_k·seed·thinking (기본은 없음 → KETI 실행기와 같은 요청)
+        options = generation.to_config(gen)  # 사용자가 정한 top_p·top_k·seed·thinking (기본은 없음 → temperature·max_tokens만 보내는 KETI 실행기 형식)
         retries, delay = keti_bench.retry_policy()
 
         def fn(item: Dict[str, Any]) -> None:

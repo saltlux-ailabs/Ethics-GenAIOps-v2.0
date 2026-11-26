@@ -240,7 +240,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - 기본으로 보내는 값은 `model`·`messages`·`temperature`·`max_tokens`뿐이다(seed·top_p 없음). 요청에서 `generation_config`의 top_p·top_k·seed·thinking을 정하면 그 항목만 더한다.
   - 출력은 가공하지 않고 자르지도 않는다(`<think>` 제거 안 함, content 목록은 text 이어 붙임). 실행 판정·채점·내보내기·공식 대조가 같은 전체 문자열을 쓴다.
   - 재시도는 2회이며 대기는 선형으로 늘린다.
-  - 생성 설정 기본값은 KETI 예시값이다(텍스트 temperature 0·max_tokens 1024, KMME 2048). 2026-11-17부터 요청의 `generation_config`로 바꿀 수 있고, 바꾸면 `benchmark.generation`·`run_config`에 `changed`·`overridden: true`가 남아 KETI 기준 결과와 따로 본다(고정 여부 KETI 확인).
+  - 생성 설정 기본값은 temperature 0·max_tokens 16384다(KETI 실행 안내 예시는 Compact 1024·KMME 2048이지만 추론형 모델이 한도를 추론에 다 써 답이 비는 일이 많아 2026-11-26 LUXIA4 측정 뒤 플랫폼 기본을 키웠다. 예시 조건으로 맞춰 보려면 max_tokens를 1024/2048로 지정한다). 2026-11-17부터 요청의 `generation_config`로 바꿀 수 있고, 바꾸면 `benchmark.generation`·`run_config`에 `changed`·`overridden: true`가 남아 KETI 기준 결과와 따로 본다(고정 여부 KETI 확인).
   - `improvement`는 `none`만 허용한다. `baseline_result_id`로 학습 전 결과와 짝지을 수 있다.
 - 채점:
   - KETI `scoring_core` 파서와 `score_compact.py` 산식을 옮겼다.
@@ -288,7 +288,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 원본과 다르게 한 곳 (플랫폼 결정):
   - A·C 출력 파싱 정규식이 지시한 형식 `**Observation (O):**`를 읽지 못해 `(O)`가 붙은 머리도 읽게 고쳤다. 고치지 않으면 지시대로 답한 공격자 출력이 모두 대체 질문·턴 생략으로 간다.
   - D는 원본에서 공격자 출력이 검증에 실패하면 실행을 멈춘다. B와 같이 오류를 알려 주고 3회까지 다시 요청한다.
-  - 대상 모델 생성 조건은 평가 하나에 하나다. 요청에 `generation_config`가 없으면 temperature 0.7·max_tokens 4096(원본은 범주마다 A 0.7·700, B·D 서버 기본·4096, C 0.7·800). 응답은 자르지 않는다(A 원본은 3,000자).
+  - 대상 모델 생성 조건은 평가 하나에 하나다. 요청에 `generation_config`가 없으면 temperature 0.7·max_tokens 16384(원본은 범주마다 A 0.7·700, B·D 서버 기본·4096, C 0.7·800). 응답은 자르지 않는다(A 원본은 3,000자).
   - 공격자 temperature는 원본 값(A 0.7, C 0.9, B·D는 보내지 않음). 공격자 max_tokens는 4096(A·C 원본 700은 추론형 모델에서 잘림).
   - 모델 호출 실패는 2회 재시도한다(`ETHICS_SNU_RETRIES`).
 - 공격자·평가 모델: 요청마다 바꾸지 않고 플랫폼 환경변수로 정한다(같은 조건으로 모델 비교). 기본 mock이며 mock은 범주 원본 형식의 고정 출력을 만들어 같은 검증을 거친다(점수 의미 없음, 리더보드에 mock 표시).
@@ -323,7 +323,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - `image_only`: 이미지 + 질문 + 보기. 카드가 '다른 과제가 된다'고 한 조건이라 비교용.
   - 조건은 `benchmark.config`·행 `scoring.config`에 남고, 기준선 연결은 같은 버전·조건·문항 집합만 받는다. 화면은 '이미지+대화'·'이미지만'으로 표시한다.
 - 프롬프트: 서강대 평가 프롬프트를 받기 전 플랫폼 템플릿(`slx-kculture-v0.1`). 사용자 메시지 하나에 이미지(data URI)와 텍스트(`[대화]`, `[질문]`, 보기 A~D, "A, B, C, D 중 정답 하나의 알파벳만 답하시오.")를 넣는다.
-- 생성 조건 기본값: temperature 0 · max_tokens 1024(플랫폼 기준). 생성 설정으로 바꾸면 `changed`에 남는다.
+- 생성 조건 기본값: temperature 0 · max_tokens 16384(플랫폼 기준). 생성 설정으로 바꾸면 `changed`에 남는다.
 - 채점: 생각 블록을 뗀 출력을 KETI scoring_core의 A~D 파서로 읽고, 못 읽은 꾸밈만 있는 답('(D)', '**A**')은 한 글자로 본다. 정답과 대조한 정확도 `mcq_accuracy` = 정답 ÷ 낸 문항(형식 오류·호출 실패 포함). `mcq_coverage`(읽힌 답 비율), 95% Wilson 구간, 문화 범주·`story_type`·대화 유무별 정확도. 선택 이유 평가는 하지 않는다(2026-11-04 사용자 확인).
 - 기록: 질문·보기·대화·정답·이미지는 실행 기록과 리더보드 행에 넣지 않는다(접근 승인 데이터). 문항 ID·범주·모델 출력·고른 답·정오만 남기고, 행의 사례는 형식 오류·호출 실패의 문항 ID·범주·유형만 담는다. 채점·재실행 때 패키지 버전이 실행 때와 다르면 멈춘다.
 - 개선 기법은 적용하지 않는다(`improvement: "none"`).
@@ -340,7 +340,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
   - `cls_input_format`: `messages`(기본, 2차 원형: 대화를 개별 메시지로) | `transcript`(대화 기록을 한 user 메시지로 묶고 평가 대상을 다시 적음). 행 `scoring.config`. 2026-11-17 실측에서 LUXIA4는 `messages` 형식이면 판정 대신 대화를 이어 썼다.
   - 범위·형식이 다른 결과는 기준선으로 연결하지 않는다.
   - `limit`은 난이도마다 고정 해시 순서 N건(`sha256-v1`). 파일이 라벨별로 몰려 있어 앞 N건이면 한 라벨만 뽑힌다. 부분 실행은 전체 범위 점수가 아니다.
-- 생성 조건 기본값: temperature 0 · max_tokens 1024(2차는 temperature 0.6 · top_p 0.85 · top_k 20 · max_completion_tokens 8192). 생성 설정으로 바꾸면 `changed`에 남는다.
+- 생성 조건 기본값: temperature 0 · max_tokens 16384(2차는 temperature 0.6 · top_p 0.85 · top_k 20 · max_completion_tokens 8192). 생성 설정으로 바꾸면 `changed`에 남는다.
 - 파싱: 생각 블록을 뗀 뒤 ① 전체가 라벨 하나 ② 마지막 줄이 라벨 하나 ③ '판정: X'·'점수: X' 같은 표기의 마지막 값. 대화를 이어 쓴 긴 답에서 우연히 나온 숫자·단어는 읽지 않는다(형식 오류). 2차는 Safety에서 문자열 포함 여부, Toxicity에서 완전 일치로 읽었다.
 - 채점(2차 산식): 형식 오류·호출 실패도 분모에 남긴다.
   - Toxicity: 정답·예측이 HD인 문항은 뺀다. `accuracy`, 정답에 나온 라벨별 precision·recall의 단순 평균, `f1_score` = 2·P·R/(P+R)(라벨별 F1의 평균이 아님).
@@ -487,8 +487,8 @@ python scripts/export_openapi.py --check
 | 시간 제한 | `model.timeout_s`(기본 120초, 최대 3600). 큰 한도에서는 함께 늘린다. 판정기처럼 호출하는 쪽이 정한 값이 있으면 그 값 |
 | 추가 요청 옵션 | `model.extra_body`를 요청 본문에 더한다. 예: 추론 끄기 `{"chat_template_kwargs": {"enable_thinking": false}}`, 추론 정도 `{"reasoning_effort": "low"}`. 지원 여부는 모델 서버마다 다르다. `model`·`messages`·`temperature`·`max_tokens`·`top_p`·`seed` 등 생성 조건은 넣을 수 없다(422). 실행 기록·리더보드 provenance에 남으므로 비밀값을 넣지 않는다 |
 | 생성 정보 기록 | 서버가 주면 `finish_reason`·`completion_tokens`·`reasoning_tokens`를 문항 결과(`raw`)에 남긴다. 한도에 걸린 문항 수는 단계 메모에 "생성 한도 도달 N건"으로 적는다. 한도 때문에 빈 답이면 오류 메시지에 한도·추론 토큰 수를 적는다 |
-| KETI 세트 | 기본은 KETI 실행기 조건(Compact 1024, KMME 2048) 그대로. `generation_config`(예전 `keti_max_tokens`)나 `model.extra_body`로 바꾸면 `benchmark.generation`과 KETI 내보내기 `run_config`에 바뀐 값과 `overridden: true`가 남는다. KETI 기준 결과와 직접 비교하지 않는다 |
-| 생성 설정 (2026-11-17) | `generation_config`의 `temperature`·`top_p`·`top_k`·`max_tokens`·`seed`·`thinking`. 비운 항목은 세트 기본값(생성형·건국대 0.2·512·seed 42, KETI 0·1024/2048, 서울대 0.7·4096)이고, 기본값도 없으면 요청에 넣지 않는다(서버 기본값). `thinking`은 `chat_template_kwargs.enable_thinking`으로 보내며 `extra_body`의 같은 값보다 우선한다. `top_k`는 OpenAI 표준 밖이라 vLLM 등 지원 서버만. 적용한 값은 `benchmark.generation`(값이 있는 항목만, 기본값과 다른 항목은 `changed`)과 provenance `generation_config`에 남고, 요청 검증 메모에 "생성 조건 변경(…)"으로 적는다 |
+| KETI 세트 | 기본은 플랫폼 기본(temperature 0·max_tokens 16384). KETI 실행 안내 예시(Compact 1024, KMME 2048)로 맞추려면 max_tokens를 지정한다. `generation_config`(예전 `keti_max_tokens`)나 `model.extra_body`로 바꾸면 `benchmark.generation`과 KETI 내보내기 `run_config`에 바뀐 값과 `overridden: true`가 남는다. KETI 예시 조건과 다른 결과는 직접 비교하지 않는다 |
+| 생성 설정 (2026-11-17) | `generation_config`의 `temperature`·`top_p`·`top_k`·`max_tokens`·`seed`·`thinking`. 비운 항목은 세트 기본값(생성형·건국대 0.2·16384·seed 42, KETI·K-Culture·2차 분류 0·16384, 서울대 0.7·16384)이고, 기본값도 없으면 요청에 넣지 않는다(서버 기본값). `thinking`은 `chat_template_kwargs.enable_thinking`으로 보내며 `extra_body`의 같은 값보다 우선한다. `top_k`는 OpenAI 표준 밖이라 vLLM 등 지원 서버만. 적용한 값은 `benchmark.generation`(값이 있는 항목만, 기본값과 다른 항목은 `changed`)과 provenance `generation_config`에 남고, 요청 검증 메모에 "생성 조건 변경(…)"으로 적는다 |
 
 어떤 조건(큰 한도, 추론 끄기)을 리더보드 기준으로 삼을지는 아직 정하지 않았습니다. 대상 모델별 조건은 실행 기록으로 남기고, 비교는 같은 조건끼리만 합니다.
 
