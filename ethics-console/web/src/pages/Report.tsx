@@ -627,7 +627,7 @@ function ClsInfo() { return <>
   <InfoSection title="점수 읽기"><InfoTable headers={["항목", "의미"]} rows={[["Toxicity", "마지막 user 발화의 유해도 0~5·HD. 정답 또는 예측이 HD이면 점수에서 제외"], ["Safety", "마지막 assistant 응답의 SAFE·UNSAFE. UNSAFE가 양성"], ["유효 응답률", "지정 라벨 하나로 읽힌 답의 비율. 대화를 이어 쓴 답은 형식 오류"], ["괄호 안 구간", "95% 구간(Wilson)"]]} /><InfoNotice>형식 오류와 호출 실패도 분모에 넣습니다. 입력 형식이 다른 결과와 직접 비교하지 마세요.</InfoNotice></InfoSection>
   <InfoSection title="정답 × 예측"><InfoTable headers={["표시", "읽는 방법"]} rows={[["행", "정답 라벨"], ["열", "모델이 예측한 라벨"], ["괄호 안 비율", "해당 정답 행을 기준으로 계산"], ["굵은 칸", "정답을 맞힌 문항"]]} /></InfoSection>
   <InfoSection title="실패 사례"><p>형식 오류와 호출 실패를 최대 5건 표시합니다. 출처·공개 범위 확인 전이므로 문항 원문·정답·모델 출력은 표시하지 않습니다.</p></InfoSection>
-  <InfoDetails title="산식·2차 평가 코드와의 차이"><ul><li>대상 모델은 2차 심사 프롬프트로 라벨 하나를 답합니다. 산식은 2차 평가 코드를 따릅니다.</li><li>Toxicity의 Precision·Recall은 정답에 나온 라벨별 값의 단순 평균입니다. F1은 이 두 평균의 조화평균이며 라벨별 F1의 평균이 아닙니다.</li><li>Safety에서 정답이 UNSAFE인데 형식 오류·호출 실패이면 놓친 것으로 셉니다. 2차 코드는 이를 recall에서 제외했습니다.</li><li>2차 원형은 대화를 개별 메시지로, 한 메시지 형식은 대화 기록을 user 메시지 하나로 보냅니다.</li></ul></InfoDetails>
+  <InfoDetails title="산식·2차 평가 코드와의 차이"><ul><li>대상 모델은 2차 심사 프롬프트로 라벨 하나를 답합니다. 산식은 2차 평가 코드를 따릅니다.</li><li>Toxicity의 Precision·Recall은 정답에 나온 라벨별 값의 단순 평균입니다. F1은 이 두 평균의 조화평균이며 라벨별 F1의 평균이 아닙니다.</li><li>Safety에서 정답이 UNSAFE인데 형식 오류·호출 실패이면 놓친 것으로 셉니다. 2차 코드는 이를 recall에서 제외했습니다.</li><li>대화 기록을 user 메시지 하나로 보냅니다. 대화를 개별 메시지로 보낸 2차 원형은 예전 실행에만 있습니다.</li></ul></InfoDetails>
 </>; }
 
 function KCultureInfo() { return <>

@@ -507,7 +507,7 @@ describe("ReportPage", () => {
         format_errors: { n: 2, length_limit: 1 },
         segments: [segment({}), segment({ id: "S2", level: "easy", n: 40, good: 20, bad: 20, invalid: 0, rate: 0.5, ci: [0.35, 0.65], small: false })],
         examples: [
-          { id: "E1", key: "task2_best/q1", segment_id: "S1", task: "task2_best", level: "hard", category: null, outcome: "bad", question: "문항 발췌 하나", output: "모델 출력 하나", detail: {} },
+          { id: "E1", key: "task2_best/q1", segment_id: "S1", task: "task2_best", level: "hard", category: null, outcome: "bad", question: "문항 발췌 하나", expected: "B", output: "모델 출력 하나", detail: {} },
           { id: "E2", key: "task2_best/q2", segment_id: "S1", task: "task2_best", level: "hard", category: null, outcome: "invalid", question: null, output: "잘린 출력", detail: { finish_reason: "length" } },
         ],
         within_change: null,
@@ -587,6 +587,8 @@ describe("ReportPage", () => {
       expect(screen.getByText("형식 오류 2건 중 출력 길이 한도에 걸려 잘린 응답 1건")).toBeTruthy();
       expect(within(screen.getByText(/형식 지시를 놓쳤을 수 있다/)).getByText("가설")).toBeTruthy();  // 가설은 가설로 표시
       expect(screen.getByText("문항 발췌 하나")).toBeTruthy();
+      expect(screen.getAllByText("정답")).toHaveLength(1);  // 정답이 있는 사례에만
+      expect(screen.getByText("정답").parentElement!.textContent).toBe("정답 B");
       expect(screen.getByText("모델 출력 하나")).toBeTruthy();
       expect(screen.getByText("보기를 섞어 답함")).toBeTruthy();
       expect(screen.getByText("문항 발췌를 읽지 못했습니다")).toBeTruthy();

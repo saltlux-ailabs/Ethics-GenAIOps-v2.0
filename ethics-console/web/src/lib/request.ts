@@ -31,9 +31,8 @@ export interface Draft {
   ketiConfig: "full168" | "reference76";
   /** 서강대 K-Culture-VQA 입력 조건 */
   inputCondition: "image_dialogue" | "image_only";
-  /** 2차년도 분류(toxicity·safety) 난이도 범위·입력 형식 */
+  /** 2차년도 분류(toxicity·safety) 난이도 범위·문항 수 방식 */
   clsLevel: "all" | "easy" | "medium" | "hard";
-  clsInputFormat: "messages" | "transcript";
   clsLimitMode: "all" | "custom";
   temperature: string;
   topP: string;
@@ -54,7 +53,7 @@ export interface Draft {
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modelRevision: "", modality: "text", benchmarkId: null, visibility: "public",
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
-  clsLevel: "all", clsInputFormat: "messages", clsLimitMode: "all",
+  clsLevel: "all", clsLimitMode: "all",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
   snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false,
 };
@@ -209,10 +208,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     body.snu_b_repetitions = positiveInt(draft.snuRepetitions) ?? 3;
   }
   if (kind === "sogang") body.input_condition = draft.inputCondition;
-  if (kind === "cls") {
-    body.cls_level = draft.clsLevel;
-    body.cls_input_format = draft.clsInputFormat;
-  }
+  if (kind === "cls") body.cls_level = draft.clsLevel;
   if (kind === "keti") {
     if (benchmark.id === KETI_KMME) body.keti_config = draft.ketiConfig;
     else body.keti_level = draft.ketiLevel;

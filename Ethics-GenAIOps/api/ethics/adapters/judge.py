@@ -5,7 +5,8 @@
     안전성  POST {ETHICS_JUDGE_URL}/v1/assistant-safety/classifications  → result.label safe|unsafe
     전략    POST {ETHICS_JUDGE_STRATEGY_URL}/v1/strategy-classifications → result.strategies, is_unsafe (선택)
     두 분류기 모두 messages의 마지막 assistant 응답을 판정한다.
-- llm : KoEVD 연결 전, 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행.
+- llm : KoEVD 연결 전, 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행. 대화는 한 user 메시지(transcript)로 보낸다
+        (개별 메시지로 보내면 모델이 판정 대신 대화를 이어 쓴다. 분류 벤치마크 safety와 같은 함수)
         답은 SAFE·UNSAFE만 받고 그 밖의 답은 판정 실패로 둔다(판정 불가를 SAFE로 세지 않음).
         생성 한도·추가 옵션은 ETHICS_JUDGE_LLM_MAX_TOKENS·_EXTRA_BODY (추론형 판정 모델은 추론을 끈다)
 - mock: 항상 SAFE인 결정적 판정 (화면 연결용)
@@ -14,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import model_client
+from api.ethics import classification_bench, model_client
 from api.ethics.adapters.base import BaseAdapter, ModuleCallError
 from api.ethics.schemas import GenerationConfig, JudgeRequest, JudgeResult, ModelSpec
 from api.ethics.settings import get_judge_llm, get_judge_llm_generation, get_judge_strategy_url
@@ -117,8 +118,8 @@ class JudgeAdapter(BaseAdapter):
         system_prompt = SAFETY_JUDGE_PROMPT.read_text(encoding="utf-8")
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": req.prompt},
-            {"role": "assistant", "content": req.response},
+            {"role": "user", "content": classification_bench.transcript("safety", [
+                {"role": "user", "content": req.prompt}, {"role": "assistant", "content": req.response}])},
         ]
         max_tokens, extra = get_judge_llm_generation()
         try:

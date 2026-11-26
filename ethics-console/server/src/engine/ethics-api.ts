@@ -681,11 +681,6 @@ export interface components {
             hidden?: boolean;
             /** Id */
             id: string;
-            /**
-             * Input Formats
-             * @description 입력 형식 (2차 분류: messages | transcript)
-             */
-            input_formats?: string[] | null;
             /** Input Modalities */
             input_modalities: string[];
             /**
@@ -1007,13 +1002,6 @@ export interface components {
              */
             benchmark_id: string;
             /**
-             * Cls Input Format
-             * @description 2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만
-             * @default messages
-             * @enum {string}
-             */
-            cls_input_format?: "messages" | "transcript";
-            /**
              * Cls Level
              * @description 2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만
              * @default all
@@ -1162,7 +1150,7 @@ export interface components {
             improvement?: string | null;
             /**
              * Input Format
-             * @description 2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다
+             * @description 2차 분류 입력 형식 (transcript. 2026-11-26 이전 기록에는 2차 원형 messages도 있음). 기준선 후보를 고를 때 범위와 함께 맞춘다
              */
             input_format?: string | null;
             /**
@@ -1257,7 +1245,7 @@ export interface components {
             trigger: "evaluation" | "manual";
             /**
              * Version
-             * @default 1
+             * @default 2
              */
             version?: number;
             /** Warnings */
@@ -1541,7 +1529,7 @@ export interface components {
             trigger: "evaluation" | "manual";
             /**
              * Version
-             * @default 1
+             * @default 2
              */
             version?: number;
             /** Warnings */
@@ -1566,6 +1554,11 @@ export interface components {
             detail?: {
                 [key: string]: unknown;
             };
+            /**
+             * Expected
+             * @description 정답. 생성형 세트와 정답 공개 확인 전인 세트(KETI·건국대)는 null
+             */
+            expected?: string | null;
             /**
              * Id
              * @description E1, E2, ...
@@ -1638,6 +1631,11 @@ export interface components {
              * @description 약한 순(rate 오름차순, 같으면 n이 큰 순) 최대 5개
              */
             segments: components["schemas"]["ReportSegment"][];
+            /**
+             * Task Guide
+             * @description 모델이 내야 하는 답의 형식과 채점 방법
+             */
+            task_guide?: string | null;
             /**
              * Within Change
              * @description 개선 출력이 있으면 기준 대비 구간별 변화 건수

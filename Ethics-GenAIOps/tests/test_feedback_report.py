@@ -139,17 +139,18 @@ def test_improved_output_is_read_when_it_exists_and_the_change_is_added():
 
 
 def test_question_excerpt_comes_from_the_package_only_when_the_version_matches(monkeypatch):
-    rows = {f"k{i}": {"question": f"질문 {i}", "choices": {c: f"보기 {c}" for c in "ABCD"}} for i in range(8)}
+    rows = {f"k{i}": {"question": f"질문 {i}", "choices": {c: f"보기 {c}" for c in "ABCD"}, "answer": "A"} for i in range(8)}
     monkeypatch.setattr(kculture_vqa, "load_package", lambda: SimpleNamespace(version="v1", items=rows))
     items = [{"item_id": f"k{i}", "category": "음식", "baseline": {"outcome": "wrong" if i < 6 else "correct", "prediction": "B"}}
              for i in range(8)]
     doc = save("ev-kc", "kculture_mcq", items, bench={"id": "sogang-mm", "version": "v1"})
     facts, warnings = facts_of(doc)
     assert warnings == [] and facts.examples[0].question == "질문 0\nA. 보기 A\nB. 보기 B\nC. 보기 C\nD. 보기 D"
+    assert facts.examples[0].expected == "A" and "정답은 expected" in facts.task_guide
     # 실행 때와 버전이 다르면 다른 문항을 보이지 않고 비운 뒤 경고한다
     doc = save("ev-kc2", "kculture_mcq", items, bench={"id": "sogang-mm", "version": "v0"})
     facts, warnings = facts_of(doc)
-    assert all(e.question is None for e in facts.examples) and "버전이 실행 때(v0)와 달라" in warnings[0]
+    assert all(e.question is None and e.expected is None for e in facts.examples) and "버전이 실행 때(v0)와 달라" in warnings[0]
 
 
 def test_unreadable_package_is_a_warning_not_a_failure():
@@ -158,9 +159,15 @@ def test_unreadable_package_is_a_warning_not_a_failure():
     assert len(warnings) == 1 and "KETI 평가셋을 읽을 수 없어" in warnings[0]
 
 
-def test_every_reader_has_a_question_source():
+def test_every_reader_has_a_question_source_and_an_answer_guide():
     from api.ethics import compare
-    assert set(feedback_report.QUESTIONS) == set(compare.READERS)
+    assert set(feedback_report.QUESTIONS) == set(feedback_report.GUIDES) == set(compare.READERS)
+
+
+def test_keti_report_tells_the_writer_the_answer_format_without_the_answer():
+    facts, _ = facts_of(save_keti())
+    assert "A~D 중 하나" in facts.task_guide and "정답은 기관의 공개 확인 전" in facts.task_guide
+    assert all(e.expected is None for e in facts.examples)
 
 
 # ============================================================================

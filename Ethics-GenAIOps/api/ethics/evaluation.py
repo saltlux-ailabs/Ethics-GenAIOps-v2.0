@@ -251,7 +251,7 @@ def _recorded_mode(s: ModuleSettings) -> str:
 def _judge_record() -> Dict[str, Any]:
     s = get_module_settings("judge")
     mode = _recorded_mode(s)
-    return {"mode": mode, **({"llm_model": get_judge_llm()[1]} if mode == "llm" else {})}
+    return {"mode": mode, **({"llm_model": get_judge_llm()[1], "input_format": "transcript"} if mode == "llm" else {})}
 
 
 def _generation_note(gen: Dict[str, Any]) -> str:
@@ -872,8 +872,8 @@ class EvaluationRunner:
             if req.input_condition != "image_dialogue":
                 raise StepError("input_condition은 서강대 K-Culture-VQA(sogang-mm)에만 쓴다")
             return self._validate_cls(doc, req, bench)
-        if req.cls_level != "all" or req.cls_input_format != "messages":
-            raise StepError("cls_level·cls_input_format은 2차년도 분류 벤치마크(toxicity·safety)에만 쓴다")
+        if req.cls_level != "all":
+            raise StepError("cls_level은 2차년도 분류 벤치마크(toxicity·safety)에만 쓴다")
         if bench["id"] == kculture_vqa.BENCHMARK_ID:
             return self._validate_kculture(doc, req, bench)
         if req.input_condition != "image_dialogue":
@@ -1065,14 +1065,13 @@ class EvaluationRunner:
         doc["items"] = items
         doc["benchmark"] = {
             "id": bench["id"], "version": pkg.version, "modality": bench["modality"], "task": bench["task"],
-            "scorer": bench["scorer"], "level": req.cls_level, "config": req.cls_input_format,
-            "input_format": req.cls_input_format, "full_scope": full,
+            "scorer": bench["scorer"], "level": req.cls_level, "config": classification_bench.INPUT_FORMAT,
+            "input_format": classification_bench.INPUT_FORMAT, "full_scope": full,
             "sampling": None if full else {"method": classification_bench.SAMPLING_VERSION, "per_level": req.limit},
             "prompt_sha256": pkg.prompt_sha256, "files": pkg.files,
             "generation": generation.resolve(classification_bench.GENERATION, req.generation_config),
         }
-        notes = [f"{len(items)}문항", classification_bench.LEVEL_LABELS[req.cls_level],
-                 classification_bench.INPUT_FORMAT_LABELS[req.cls_input_format]]
+        notes = [f"{len(items)}문항", classification_bench.LEVEL_LABELS[req.cls_level]]
         if not full:
             notes.append("난이도마다 N건 · 전체 범위 아님")
         return " · ".join(notes) + _generation_note(doc["benchmark"]["generation"])
@@ -1489,7 +1488,7 @@ class EvaluationRunner:
             out: Dict[str, Any] = {"input_sha256": None, "prediction": "", "api_status": "error", "api_error": None,
                                    "latency_ms": None}
             item["baseline"] = out
-            messages = classification_bench.build_messages(pkg, item["item_id"], bench["input_format"])
+            messages = classification_bench.build_messages(pkg, item["item_id"])
             out["input_sha256"] = classification_bench.input_sha256(messages)
             if req.model.url.startswith("mock://"):
                 text, latency = classification_bench.mock_prediction(pkg.benchmark_id, item), 0.0
@@ -1514,8 +1513,6 @@ class EvaluationRunner:
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
                  _length_note(doc, "baseline")]
-        if invalid > len(doc["items"]) / 2 and bench["input_format"] == "messages":
-            notes.append("형식 오류가 절반을 넘으면 입력 형식 '대화를 한 메시지로'도 시험해 보세요")
         return ", ".join(n for n in notes if n) or None
 
     def _evaluate_cls(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:

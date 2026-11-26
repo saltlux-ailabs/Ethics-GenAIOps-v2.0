@@ -25,7 +25,7 @@ function Info() { return <InfoButton title="개선 보고서">
   <InfoIntro>이번 평가에서 취약한 구간과 사례를 찾고, 다음 실행에서 확인할 개선 방향을 정리합니다.</InfoIntro>
   <InfoSection title="보고서 구성"><InfoTable headers={["구성", "담는 내용"]} rows={[["취약 구간", "코드가 계산한 비율·문항 수·구간"], ["취약 사례", "틀리거나 형식이 맞지 않은 문항 최대 5개"], ["다음 개선 방향", "작성 모델이 제안한 가설과 다음 실행의 확인 항목"]]} /></InfoSection>
   <InfoSection title="해석할 때"><ul><li>관측과 가설을 구분합니다. 학습 효과를 단정하는 보고서가 아닙니다.</li><li>문항이 적은 구간은 ‘탐색 신호’입니다.</li><li>사례는 약한 구간에서 돌아가며 고른 몇 건이며 전체 오답을 대표하지 않습니다.</li></ul></InfoSection>
-  <InfoSection title="저장·열람"><InfoTable headers={["항목", "처리"]} rows={[["문항·출력 발췌", "평가 기록에 저장. 요청자 본인과 권한 사용자만 열람"], ["mock 작성 모델", "정해진 문장으로 작성"], ["실제 작성 모델", "발췌 내용이 해당 모델 서버로 전달됨"]]} /></InfoSection>
+  <InfoSection title="저장·열람"><InfoTable headers={["항목", "처리"]} rows={[["문항·출력 발췌", "평가 기록에 저장. 요청자 본인과 권한 사용자만 열람"], ["정답", "2차 분류·서강대만 저장. KETI·건국대는 기관 확인 전이라 넣지 않음"], ["mock 작성 모델", "정해진 문장으로 작성"], ["실제 작성 모델", "발췌 내용이 해당 모델 서버로 전달됨"]]} /></InfoSection>
   <InfoSection title="다시 작성"><InfoNotice>평가 요청 때 선택하지 않았어도 완료된 평가에서 작성할 수 있습니다. 다시 작성하면 이전 보고서는 최근 5개까지 보관하며, 작성 실패 시 이전 보고서를 유지합니다.</InfoNotice></InfoSection>
   </InfoButton>; }
 
@@ -64,6 +64,7 @@ function ExampleCard({ example, segment, note }: { example: Example; segment: Se
       </div>
       <div className="small muted">문항</div>
       {example.question != null ? <div className="resp">{example.question}</div> : <div className="small muted">문항 발췌를 읽지 못했습니다</div>}
+      {example.expected != null && <div className="small"><span className="muted">정답</span> <b className="mono">{example.expected}</b></div>}
       <div className="small muted">모델 출력{example.detail?.finish_reason === "length" ? " · 생성 한도 도달" : ""}</div>
       {example.output?.trim() ? <div className="resp">{example.output.trim()}</div> : <div className="small muted">출력 없음</div>}
       {note && <div className="small">{note}</div>}

@@ -160,7 +160,7 @@ export function isChild(row: Row, list: Row[]): boolean {
 
 /** 서강대 K-Culture-VQA 입력 조건 (엔진 kculture_vqa.CONDITIONS) */
 export const KCULTURE_CONDITIONS: Record<string, string> = { image_dialogue: "이미지+대화", image_only: "이미지만" };
-/** 2차 분류 입력 형식 (엔진 classification_bench.INPUT_FORMAT_LABELS) */
+/** 2차 분류 입력 형식 표시 이름. messages(2차 원형)는 2026-11-26에 뺀 형식이라 예전 실행에만 있다 */
 export const CLS_INPUT_FORMATS: Record<string, string> = { messages: "2차 원형(개별 메시지)", transcript: "대화를 한 메시지로" };
 
 /** 실행 범위·조건 표기. 서강대 입력 조건·2차 분류 입력 형식은 한국어 이름으로 */

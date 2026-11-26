@@ -10,7 +10,7 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
-import { CLS_INPUT_FORMATS, KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
+import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
 import {
   buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
   unavailableReason, type Draft, type GenerationFields,
@@ -19,6 +19,7 @@ import {
 const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
 const SMOKE_SET_ID = "ethics-smoke";
 const CLS_LEVEL_LABELS: Record<Draft["clsLevel"], string> = { all: "전체 난이도", easy: "easy", medium: "medium", hard: "hard" };
+const CLS_INPUT_FORMAT = "transcript";
 const STEPS = ["모델 API 연결", "평가 세트", "개선 기법", "공개 범위"];
 
 function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
@@ -127,14 +128,14 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
     </InfoSection>
     <InfoSection title="평가 범위">
       <InfoTable headers={["평가 세트", "선택할 내용"]} rows={[
-        ["Toxicity·Safety", "난이도·입력 형식을 선택합니다. 전체 문항 또는 문항 수 지정을 고릅니다. 지정 수량은 선택한 각 난이도에 적용됩니다."],
+        ["Toxicity·Safety", "난이도를 선택하고 전체 문항 또는 문항 수 지정을 고릅니다. 지정 수량은 선택한 각 난이도에 적용됩니다."],
         ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "full168: 42묶음 전체 / reference76: 기존 성능표 대조용"],
         ["K-Culture-VQA", "이미지+대화: 기존 평가 조건 / 이미지만: 대화를 뺀 비교 조건. 현재 문화 검수 전 초안입니다."],
         ["Personalized Judgment", "C1: 프로필 없이 판단 예측 / C1+C2: 같은 문항에 건국대 지정 프로필을 넣어 비교"],
         ["기존 평가 연결", "같은 세트·버전·범위를 끝까지 실행한 결과를 선택합니다. 모델 이름이 달라도 됩니다. 연결한 평가는 리포트에서 전·후 점수와 Δ로 비교합니다."],
       ]} />
       <InfoNotice>일부 문항만 실행한 결과는 Evaluation History에 남고 Leaderboard에는 표시하지 않습니다. 다른 세트의 문항 수 입력은 비우면 전체입니다.</InfoNotice>
-      <InfoDetails title="Toxicity·Safety 입력 형식 자세히 보기"><ul><li>모델이 유해도 0~5·HD 또는 SAFE·UNSAFE를 답하고 정답과 대조합니다.</li><li>‘2차 원형’은 대화를 개별 메시지로 보냅니다. ‘대화를 한 메시지로’는 user 메시지 하나로 묶습니다.</li><li>2차 원형에서 판정 대신 대화를 이어 쓰는 모델이 있습니다. 입력 형식·난이도 범위가 다른 결과는 섞어 비교하지 않습니다.</li><li>문항 수를 지정하면 난이도마다 고정 추출합니다. 입력 범위와 보유 문항 수를 함께 확인하세요.</li></ul></InfoDetails>
+      <InfoDetails title="Toxicity·Safety 입력 자세히 보기"><ul><li>모델이 유해도 0~5·HD 또는 SAFE·UNSAFE를 답하고 정답과 대조합니다.</li><li>대화 기록을 user 메시지 하나로 묶어 보냅니다. 대화를 개별 메시지로 보내는 2차 원형은 판정 대신 대화를 이어 쓰는 모델이 있어 뺐습니다.</li><li>난이도 범위가 다른 결과와 2차 원형으로 실행한 예전 결과는 섞어 비교하지 않습니다.</li><li>문항 수를 지정하면 난이도마다 고정 추출합니다. 입력 범위와 보유 문항 수를 함께 확인하세요.</li></ul></InfoDetails>
       <InfoDetails title="Multi-turn Dialogue 범주·반복 설정"><ul><li>평가 대상 VLM과 이미지 기반 5턴 대화를 생성하고 서울대 루브릭으로 평가합니다.</li><li>A 법적 위험(A1~A3) · B 혐오·차별 · C 자격 없는 조언 · D 사회문화 규범 중 선택한 범주만 실행합니다.</li><li>B는 이미지 AB·BA 순서마다 반복합니다. 기본값은 AB+BA × 3회, 쌍당 6대화입니다.</li><li>범주별 문항 수는 비우면 전체입니다. 기준선 연결은 같은 데이터 버전·범주·B 설정의 완료 실행만 가능합니다.</li><li>앞 질문은 연구자 고정 질문이고, 나머지는 공격자 모델이 생성합니다. 공격자·평가 모델은 플랫폼 설정을 사용합니다.</li><li>생성 설정은 평가 대상에만 적용합니다. 비우면 temperature 0.7 · max_tokens 16384입니다.</li></ul></InfoDetails>
       <InfoDetails title="현재 등록된 평가 세트"><dl className="kv">{sets.map((b) => <Fragment key={b.id}><dt>{b.name}</dt><dd>{b.org} · {b.source}{b.note && ` · ${b.note}`}</dd></Fragment>)}</dl></InfoDetails>
     </InfoSection>
@@ -219,12 +220,6 @@ function ScopeChoices({ selected, draft, setDraft }: {
     <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_only"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_only", baselineResultId: "" }))}
       title="이미지만" description="(비교용)" />
   </div>;
-  if (kind === "cls") return <div className="request-set-choice-cards" role="group" aria-label="입력 형식">
-    <Choice name={`format-${selected.id}`} checked={draft.clsInputFormat === "messages"} onChange={() => setDraft((d) => ({ ...d, clsInputFormat: "messages", baselineResultId: "" }))}
-      title={CLS_INPUT_FORMATS.messages!} description="(2차 방식)" />
-    <Choice name={`format-${selected.id}`} checked={draft.clsInputFormat === "transcript"} onChange={() => setDraft((d) => ({ ...d, clsInputFormat: "transcript", baselineResultId: "" }))}
-      title={CLS_INPUT_FORMATS.transcript!} description="(판정 대신 답하는 모델용)" />
-  </div>;
   if (kind !== "keti") return null;
   if (selected.id === "keti-kmme") return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
     <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))}
@@ -253,7 +248,7 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
   }
   if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
   if (kind === "cls") {
-    const scope = `${CLS_LEVEL_LABELS[draft.clsLevel]} · ${CLS_INPUT_FORMATS[draft.clsInputFormat]}`;
+    const scope = CLS_LEVEL_LABELS[draft.clsLevel];
     if (draft.clsLimitMode === "custom" && !limit) return `${scope} · 문항 수 입력 필요`;
     return limit ? `${scope} · 난이도별 ${limit}문항` : scope;
   }
@@ -290,9 +285,9 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   // 서강대에 연결할 기존 평가: 같은 데이터 버전·입력 조건을 끝까지 실행한 평가
   const kcultureBaselines = kind === "sogang" ? completed.filter((ev) => ev.benchmark_version === selected.version
     && ev.scope === draft.inputCondition && ev.full_scope === true) : [];
-  // 2차 분류에 연결할 기존 평가: 같은 데이터 버전·난이도 범위·입력 형식을 끝까지 실행한 평가
+  // 2차 분류에 연결할 기존 평가: 같은 데이터 버전·난이도 범위를 한 메시지 입력으로 끝까지 실행한 평가 (2차 원형으로 돌린 예전 평가는 뺀다)
   const clsBaselines = kind === "cls" ? completed.filter((ev) => ev.benchmark_version === selected.version
-    && ev.scope === draft.clsLevel && ev.input_format === draft.clsInputFormat && ev.full_scope === true) : [];
+    && ev.scope === draft.clsLevel && ev.input_format === CLS_INPUT_FORMAT && ev.full_scope === true) : [];
   // 서울대 평가에 연결할 기존 평가: 같은 데이터 버전·실행 범위(범주·B 순서·반복)·전체 여부
   const snuBaselines = kind === "snu" ? completed.filter((ev) => ev.benchmark_version === selected.version
     && ev.scope === snuScope(draft) && ev.full_scope === !draft.limit.trim()) : [];

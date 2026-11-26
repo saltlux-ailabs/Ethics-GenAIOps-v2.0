@@ -45,21 +45,6 @@
             "title": "Id",
             "type": "string"
           },
-          "input_formats": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "입력 형식 (2차 분류: messages | transcript)",
-            "title": "Input Formats"
-          },
           "input_modalities": {
             "items": {
               "type": "string"
@@ -801,16 +786,6 @@
             "title": "Benchmark Id",
             "type": "string"
           },
-          "cls_input_format": {
-            "default": "messages",
-            "description": "2차년도 분류 벤치마크 입력 형식. messages: 2차 원형(대화를 개별 메시지로), transcript: 대화 기록을 한 user 메시지로 묶음. 형식이 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
-            "enum": [
-              "messages",
-              "transcript"
-            ],
-            "title": "Cls Input Format",
-            "type": "string"
-          },
           "cls_level": {
             "default": "all",
             "description": "2차년도 분류 벤치마크(toxicity·safety) 난이도 범위. 범위가 다른 결과는 섞지 않는다. 다른 세트는 기본값만",
@@ -1141,7 +1116,7 @@
                 "type": "null"
               }
             ],
-            "description": "2차 분류 입력 형식 (messages | transcript). 기준선 후보를 고를 때 범위와 함께 맞춘다",
+            "description": "2차 분류 입력 형식 (transcript. 2026-11-26 이전 기록에는 2차 원형 messages도 있음). 기준선 후보를 고를 때 범위와 함께 맞춘다",
             "title": "Input Format"
           },
           "interrupted_at": {
@@ -1352,7 +1327,7 @@
             "type": "string"
           },
           "version": {
-            "default": 1,
+            "default": 2,
             "title": "Version",
             "type": "integer"
           },
@@ -1984,7 +1959,7 @@
             "type": "string"
           },
           "version": {
-            "default": 1,
+            "default": 2,
             "title": "Version",
             "type": "integer"
           },
@@ -2046,6 +2021,18 @@
             "description": "파싱 결과·판정 라벨·finish_reason 등",
             "title": "Detail",
             "type": "object"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "정답. 생성형 세트와 정답 공개 확인 전인 세트(KETI·건국대)는 null",
+            "title": "Expected"
           },
           "id": {
             "description": "E1, E2, ...",
@@ -2213,6 +2200,18 @@
             },
             "title": "Segments",
             "type": "array"
+          },
+          "task_guide": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "모델이 내야 하는 답의 형식과 채점 방법",
+            "title": "Task Guide"
           },
           "within_change": {
             "anyOf": [

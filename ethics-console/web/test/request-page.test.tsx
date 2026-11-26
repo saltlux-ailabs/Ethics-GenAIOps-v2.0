@@ -427,7 +427,7 @@ describe("EvaluationRequestPage", () => {
     }
   });
 
-  test("a 2nd-year Toxicity request sends its level and format and links only the same scope and format", async () => {
+  test("a 2nd-year Toxicity request sends its level and links only one-message runs of the same scope", async () => {
     const i = BENCHMARKS.findIndex((b) => b.id === "toxicity");
     const before = BENCHMARKS[i]!;
     BENCHMARKS[i] = { ...before, run_api: "POST /ethics/evaluations", version: "files-t1" };
@@ -443,17 +443,17 @@ describe("EvaluationRequestPage", () => {
       await screen.findByText("KoEVD-Compact");
       fireEvent.click(screen.getByRole("checkbox", { name: /Toxicity Detection/ }));
       const settings = screen.getByRole("region", { name: "Toxicity Detection 설정" });
-      await waitFor(() => expect(options()).toEqual(["", "ev-tox-all"]));
-      fireEvent.click(within(settings).getByRole("radio", { name: "대화를 한 메시지로" }));
-      expect(options()).toEqual(["", "ev-tox-all-tr"]);
+      await waitFor(() => expect(options()).toEqual(["", "ev-tox-all-tr"]));  // 2차 원형으로 돌린 ev-tox-all은 빠진다
+      expect(within(settings).queryByRole("radio", { name: "2차 원형(개별 메시지)" })).toBeNull();
       fireEvent.change(within(settings).getByLabelText("난이도 범위"), { target: { value: "hard" } });
-      expect(options()).toEqual(["", "ev-tox-hard-tr"]);  // 같은 버전·범위·형식을 끝까지 실행한 평가만
-      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("hard · 대화를 한 메시지로")).toBeTruthy();
+      expect(options()).toEqual(["", "ev-tox-hard-tr"]);  // 같은 버전·범위를 끝까지 실행한 평가만
+      expect(within(screen.getByRole("complementary", { name: "실행 요약" })).getByText("hard")).toBeTruthy();
       chooseImprovement();
       fireEvent.click(screen.getByLabelText("공개"));
       fireEvent.click(screen.getByRole("button", { name: "평가 1건 실행" }));
       await waitFor(() => expect(posted).toHaveLength(1));
-      expect(posted[0]).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "hard", cls_input_format: "transcript" });
+      expect(posted[0]).toMatchObject({ benchmark_id: "toxicity", improvement: "none", cls_level: "hard" });
+      expect(posted[0]).not.toHaveProperty("cls_input_format");
     } finally {
       BENCHMARKS[i] = before;
       HISTORY.splice(-4);
