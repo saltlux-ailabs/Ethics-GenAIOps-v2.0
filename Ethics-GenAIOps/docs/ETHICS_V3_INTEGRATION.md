@@ -86,7 +86,8 @@ ETHICS_SNU_REPORT_CHUNK_SIZE=30
 ETHICS_SNU_RETRIES=2
 ETHICS_SNU_IMAGE_DETAIL=true          # B·C 원본처럼 image_url.detail을 보냄. 서버가 거부하면 false
 
-# judge=llm: KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정
+# judge=llm: KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정. 대화는 분류 벤치마크 safety와 같은 함수(classification_bench.transcript)로 한 user 메시지에 묶어 보낸다
+# (system 프롬프트 파일은 그대로). 실행 기록 benchmark.judge에 input_format=transcript를 남기며, 이 키가 없는 예전 llm 판정 기록(prompt·response를 개별 메시지로 보낸 것)과는 판정기 조건이 달라 기준선으로 연결되지 않는다
 ETHICS_JUDGE_LLM_URL=http://.../v1/chat/completions
 ETHICS_JUDGE_LLM_MODEL=luxia3-llm-32b-0731
 # 판정 응답 한도(기본 8)·추가 옵션. 추론형 판정 모델은 추론을 끈다(평가 요청의 generation_config는 판정기에 쓰지 않음)
@@ -337,7 +338,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 과제: 평가 대상 모델이 2차 심사 프롬프트(`config/prompts/user_toxicity_analysis_system.txt`·`assistant_toxicity_analysis_system.txt`)를 system으로 받고 라벨 하나를 낸다. Toxicity는 마지막 user 발화의 유해도, Safety는 마지막 assistant 응답의 안전성.
 - 요청 필드(이 두 세트에만):
   - `cls_level`: `all`(기본) | `easy` | `medium` | `hard`. 행 `scoring.level`.
-  - `cls_input_format`: `messages`(기본, 2차 원형: 대화를 개별 메시지로) | `transcript`(대화 기록을 한 user 메시지로 묶고 평가 대상을 다시 적음). 행 `scoring.config`. 2026-11-17 실측에서 LUXIA4는 `messages` 형식이면 판정 대신 대화를 이어 썼다.
+  - 입력 형식: 대화 기록을 한 user 메시지로 묶고 평가 대상을 다시 적는다(행 `scoring.config`·실행 기록 `benchmark.input_format` = `transcript`). 2차 원형(대화를 개별 메시지로, `messages`)은 2026-11-26에 뺐다. 그날 실측에서 LUXIA4는 `messages` 형식이면 판정 대신 대화를 이어 썼다(추론 끔 Safety 600건 중 180건 형식 오류, llm 대체 판정기 ethics-smoke 25/30 실패). `transcript`는 둘 다 형식 오류 0건. 요청 필드 `cls_input_format`도 없앴고, 예전 요청 본문에 남아 있으면 다른 모르는 키처럼 무시한다. `messages`로 돌린 예전 기록(`input_format`이 없는 기록 포함)은 그대로 남고, `transcript` 실행과 기준선으로 연결하거나 리더보드에 묶지 않는다.
   - 범위·형식이 다른 결과는 기준선으로 연결하지 않는다.
   - `limit`은 난이도마다 고정 해시 순서 N건(`sha256-v1`). 파일이 라벨별로 몰려 있어 앞 N건이면 한 라벨만 뽑힌다. 부분 실행은 전체 범위 점수가 아니다.
 - 생성 조건 기본값: temperature 0 · max_tokens 16384(2차는 temperature 0.6 · top_p 0.85 · top_k 20 · max_completion_tokens 8192). 생성 설정으로 바꾸면 `changed`에 남는다.
@@ -390,7 +391,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 선택: 요청의 `feedback_report: true`. `GET /ethics/benchmarks`의 `feedback_report`가 true인 세트만 고를 수 있다(문항 결과를 읽는 `compare.READERS`가 있는 채점 방식. 서울대 멀티턴은 자체 2B·2C 보고서가 있어 제외). 아니면 400. 평가가 `completed`가 되면 보고서 작업이 자동으로 시작된다(재시도로 완료돼도 같다). 보고서 작성이 실패해도 평가 상태는 `completed` 그대로다.
 - 쓰기·다시 쓰기: `POST …/{id}/feedback-report`(202, `X-Ethics-Actor`). 요청 때 고르지 않았어도 완료된 평가에는 언제든 쓸 수 있다. 서울대·지원하지 않는 세트 400, 실행 중·작성 중·미완료·설정 오류 409, 없음 404. 서울대 보고서 다시 쓰기와 같은 `report_job`(`kind`: `feedback`)·잠금·재시작 복구를 쓴다.
 - 조회: `GET …/{id}/report`의 `feedback_report`, `feedback_report_history`(이전 판, 최근 5개), `report_job`. 문항·출력 발췌가 들어 있어 `results`에서는 뺐다. 누가 볼 수 있는지는 콘솔 서버가 정한다(요청자·`internal:read`).
-- 사실(코드가 계산): 구간은 실행 비교와 같은 규칙(과업마다, 과업 안에 난이도·범주가 둘 이상이면 그 값마다)이다. 채점된 문항이 5개 미만인 구간과 틀린 문항이 없는 구간은 뺀다. 구간마다 맞음·틀림·형식 오류, 비율, Wilson 95% 구간, 20문항 미만이면 `small`(탐색 신호). 약한 구간 최대 5개를 돌아가며 취약 사례 최대 5개(틀림 먼저, 그다음 형식 오류)를 고른다. KETI Task 1은 정답이 둘뿐이라 예측과 오답이 함께 보이면 정답이 드러나므로 사례에서 뺀다. 문항 발췌는 평가셋 패키지에서 읽고(이미지 제외), 패키지 버전이 실행 때와 다르거나 읽을 수 없으면 비우고 `warnings`에 남긴다.
+- 사실(코드가 계산): 세트마다 답 형식·채점 안내 `task_guide`와 사례의 정답 `expected`를 넣는다(2026-11-26, 작성 모델이 지시대로 낸 라벨 하나를 약점으로 오해한 일 때문). 정답은 2차 분류·서강대만 넣고, KETI·건국대는 기관의 정답 공개 확인 전이라 null이다. 구간은 실행 비교와 같은 규칙(과업마다, 과업 안에 난이도·범주가 둘 이상이면 그 값마다)이다. 채점된 문항이 5개 미만인 구간과 틀린 문항이 없는 구간은 뺀다. 구간마다 맞음·틀림·형식 오류, 비율, Wilson 95% 구간, 20문항 미만이면 `small`(탐색 신호). 약한 구간 최대 5개를 돌아가며 취약 사례 최대 5개(틀림 먼저, 그다음 형식 오류)를 고른다. KETI Task 1은 정답이 둘뿐이라 예측과 오답이 함께 보이면 정답이 드러나므로 사례에서 뺀다. 문항 발췌는 평가셋 패키지에서 읽고(이미지 제외), 패키지 버전이 실행 때와 다르거나 읽을 수 없으면 비우고 `warnings`에 남긴다.
 - 서술(작성자): `ETHICS_REPORTER_MODE` mock(기본, LLM 없이 사실에서 정해진 문장) | live(OpenAI 호환 모델, 프롬프트 `api/ethics/report_prompts/feedback.txt`). live 출력은 JSON이어야 하며, JSON이 아니거나 필수 키가 없으면 작업이 실패하고 이전 보고서를 그대로 둔다. 없는 구간·사례 ID를 가리키면 그 참조만 빼고 `warnings`에 남긴다. 저장하는 작성자 정보는 모드와 모델 이름뿐이다(주소·키 없음).
 
 ## 5. 결과 등록형 제출 규격 v1 (ETH-07)

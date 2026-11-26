@@ -32,7 +32,7 @@ SCOPE_LABELS: Dict[str, str] = {"internal": "내부 보관용", "org": "기관 �
 URL_PLACEHOLDER = "<모델 서버 URL>"
 # REPRODUCE.md 재실행 본문에 옮기는 평가 요청 필드(model은 따로). 평가 조건을 바꾸는 필드는 모두 넣는다
 REQUEST_FIELDS = ("benchmark_id", "limit", "sampling", "improvement", "guideline_mode", "keti_level", "keti_config",
-                  "input_condition", "cls_level", "cls_input_format",
+                  "input_condition", "cls_level",
                   "snu_categories", "snu_b_orders", "snu_b_repetitions", "on_module_error", "generation_config",
                   "keti_max_tokens")
 # 일부러 옮기지 않는 필드와 이유. 평가 요청에 필드가 생기면 둘 중 한쪽에 넣어야 한다(test_evidence가 검사)
@@ -127,7 +127,7 @@ class _Parts:
     request_body: Dict[str, Any]
     reproductions: List[Dict[str, Any]]
     absent_conditions: FrozenSet[Tuple[str, str]]
-    generation_override: Optional[Dict[str, Any]] = None
+    reproduce_caveat: Optional[str] = None
 
 
 def _bench(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -258,7 +258,8 @@ def _request_body(doc: Dict[str, Any]) -> Dict[str, Any]:
     model = {k: v for k, v in _model_of(doc).items() if v is not None and k in ("name", "url", "revision", "timeout_s", "extra_body")}
     body: Dict[str, Any] = {"model": model}
     for field in REQUEST_FIELDS:
-        value = request.get(field)
+        # 생성 조건은 요청 값이 아니라 실제로 쓴 값(세트 기본값 포함)을 적는다. 세트 기본값이 바뀐 뒤에도 같은 조건으로 돌게
+        value = generation.recorded(doc) if field == "generation_config" else request.get(field)
         if isinstance(value, dict):
             value = {k: v for k, v in value.items() if v is not None} or None
         if value is not None:
@@ -266,10 +267,12 @@ def _request_body(doc: Dict[str, Any]) -> Dict[str, Any]:
     return body
 
 
-def _generation_override(doc: Dict[str, Any], body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    used = {k: v for k, v in generation.recorded(doc).items() if k != "thinking"}
-    asked = {k: v for k, v in (body.get("generation_config") or {}).items() if k != "thinking"}
-    return used if any(k in used and used[k] != v for k, v in asked.items()) else None
+def _reproduce_caveat(doc: Dict[str, Any]) -> Optional[str]:
+    bench = _bench(doc)  # input_format이 없는 예전 2차 분류 기록도 2차 원형으로 실행한 것이다
+    if bench.get("scorer") == classification_bench.SCORER and bench.get("input_format", "messages") == "messages":
+        return ("이 평가는 2차 원형(대화를 개별 메시지로) 입력으로 실행했습니다. 지금 플랫폼은 대화를 한 메시지로 넣는 방식만 "
+                "지원하므로, 아래 본문으로 다시 실행하면 입력 형식이 달라집니다.")
+    return None
 
 
 def _reproduction_row(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -292,7 +295,7 @@ def _parts(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[s
     return _Parts(meta=meta, conditions=_conditions(doc, views), scores=_scores(doc, views), comparison=comparison,
                   items=_items(doc, views) if req.items else None, request_body=_request_body(doc),
                   reproductions=[_reproduction_row(r) for r in reproductions],
-                  generation_override=_generation_override(doc, _request_body(doc)),
+                  reproduce_caveat=_reproduce_caveat(doc),
                   absent_conditions=frozenset((v.role, s.key) for v in views for s in SPECS if s.read(v) is NA))
 
 
@@ -313,7 +316,7 @@ def _scoped(parts: _Parts, rule: ScopeRule) -> _Parts:
                   scores=parts.scores, comparison=_without(comparison, keys),
                   items=parts.items if rule.items else None, request_body=_without(parts.request_body, keys),
                   reproductions=_without(parts.reproductions, keys), absent_conditions=parts.absent_conditions,
-                  generation_override=parts.generation_override)
+                  reproduce_caveat=parts.reproduce_caveat)
 
 
 def _json(value: Any) -> bytes:
@@ -421,8 +424,8 @@ def _reproduce(parts: _Parts) -> bytes:
              "같은 조건으로 다시 돌리려면 평가 엔진에 아래 본문으로 `POST /ethics/evaluations`를 보냅니다. "
              "모델 서버 인증 키는 요청의 `model` 항목에 직접 넣어야 하며 이 묶음에는 없습니다.", "",
              "```json", json.dumps(shown, ensure_ascii=False, indent=2), "```", ""]
-    if parts.generation_override:
-        lines += [f"이 평가 세트는 요청한 생성 조건을 바꿔 실행했습니다. 실제로 쓴 생성 조건: {report_text.pairs(parts.generation_override)}", ""]
+    if parts.reproduce_caveat:
+        lines += [parts.reproduce_caveat, ""]
     lines += ["같은 결과를 기대하려면 아래가 같아야 합니다.",
               f"- 평가 세트 버전: {_cell(bench['version'])}", f"- 데이터 릴리스 커밋: {_cell(bench['release_commit'])}",
               f"- 평가 코드 커밋: {_cell(bench['eval_code_commit'])}",

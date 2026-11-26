@@ -50,7 +50,6 @@ class BenchmarkInfo(_Open):
     conditions: Optional[List[str]] = Field(None, description="입력 조건 (서강대 K-Culture-VQA: image_dialogue | image_only)")
     review_status: Optional[str] = Field(None, description="데이터 검수 상태 (서강대: pending이면 검수 전 초안)")
     levels: Optional[List[str]] = Field(None, description="고를 수 있는 범위 (KETI KoEVD-Compact level, 2차 분류 난이도)")
-    input_formats: Optional[List[str]] = Field(None, description="입력 형식 (2차 분류: messages | transcript)")
     level_counts: Optional[Dict[str, int]] = Field(None, description="난이도별 문항 수 (2차 분류)")
     feedback_report: bool = Field(False, description="평가 요청에서 개선 보고서를 고를 수 있는 세트 (문항 결과를 읽는 채점 방식)")
 

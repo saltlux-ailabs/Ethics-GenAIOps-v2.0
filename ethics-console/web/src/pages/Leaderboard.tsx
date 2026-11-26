@@ -4,7 +4,7 @@ function completedTime(row: Row): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 import { InfoIntro, InfoSection, InfoDetails, InfoTable, InfoNotice } from "../components/InfoContent.tsx";
-const CLS_COMMON = (<InfoDetails title="산식·입력 형식 자세히 보기"><ul><li>산식은 2차 평가 코드와 같습니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다.</li><li>‘2차 원형’은 개별 메시지, ‘대화를 한 메시지로’는 대화 기록을 묶은 입력입니다. 형식이 다른 결과는 따로 읽습니다.</li><li>난이도 범위·입력 형식·문항 수를 함께 확인하세요.</li><li>2차년도에 외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다.</li></ul></InfoDetails>);
+const CLS_COMMON = (<InfoDetails title="산식·입력 형식 자세히 보기"><ul><li>산식은 2차 평가 코드와 같습니다. 형식에 맞지 않는 답과 호출 실패도 분모에 넣습니다.</li><li>지금은 대화 기록을 한 메시지로 묶어 보냅니다. ‘2차 원형’(개별 메시지)은 예전 실행에만 있으며 따로 읽습니다.</li><li>난이도 범위·입력 형식·문항 수를 함께 확인하세요.</li><li>2차년도에 외부 Leaderboard에 올린 결과는 아직 합치지 않았습니다.</li></ul></InfoDetails>);
 // ETH-01 Leaderboard. 탭 안에서 평가 항목을 토글로 고르고, 전체는 항목을 한 표에 잇는다. 설명은 i 버튼 모달에 둔다. 2차년도 지표는 연결 전
 import { useMemo, useState, type ReactNode } from "react";
 import { useLocation, useSearchParams } from "react-router";

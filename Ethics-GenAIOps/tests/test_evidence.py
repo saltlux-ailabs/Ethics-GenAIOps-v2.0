@@ -252,7 +252,8 @@ def test_report_and_reproduce_are_korean_without_grade_or_composite(run):
     assert "서강대 서버" in report and "ev-z" in report and "등급이나 종합 점수는 만들지 않았습니다" in report
     body = json.loads(reproduce.split("```json\n")[1].split("```")[0])
     assert body["benchmark_id"] == "keti-koevd-compact" and body["model"]["name"] == MODEL["name"]
-    assert body["model"]["url"] == "<모델 서버 URL>" and "email" not in body and body["generation_config"] == {"seed": 1}
+    assert body["model"]["url"] == "<모델 서버 URL>" and "email" not in body
+    assert body["generation_config"] == {"temperature": 0.0, "max_tokens": 1024}  # 요청 값이 아니라 실제로 쓴 값
     assert MODEL["url"] in files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
 
 
@@ -399,21 +400,35 @@ def test_reproductions_appear_in_the_zip_and_hide_recorder_outside_internal(clie
     assert "KETI 서버" in org["report.md"].decode() and b"erin" not in b"".join(org.values())
 
 
-def test_reproduce_names_the_generation_the_set_actually_used(run):
-    run["benchmark"]["generation"] = {"temperature": 0.0, "max_tokens": 1024, "overridden": True}
-    run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}
-    store.save("evaluations", "ev-a", run)
+def test_reproduce_body_carries_the_generation_the_run_actually_used(run):
+    from api.ethics.schemas import EvaluationRequest
+    # 세트 기본값으로 돌린 실행(요청에 생성 조건 없음): 기본값이 바뀐 뒤에도 같은 조건으로 다시 돌도록 쓴 값을 그대로 적는다
+    run["benchmark"]["generation"] = {"temperature": 0.0, "max_tokens": 1024}
+    run["request"]["generation_config"] = None
     text = files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
-    assert '"max_tokens": 512' in text
-    assert "요청한 생성 조건을 바꿔 실행했습니다. 실제로 쓴 생성 조건: temperature 0, max_tokens 1024" in text
+    assert '"generation_config": {\n    "temperature": 0.0,\n    "max_tokens": 1024\n  }' in text
+    # 세트가 요청 값을 바꿔 실행했으면(KETI 실행기 고정 조건 등) 요청 값이 아니라 실제 값을 적는다. 기록용 표시는 뺀다
+    run["benchmark"]["generation"] = {"temperature": 0.0, "max_tokens": 1024, "overridden": True, "changed": ["max_tokens"]}
+    run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}
+    body = evidence._request_body(run)
+    assert body["generation_config"] == {"temperature": 0.0, "max_tokens": 1024}
+    assert EvaluationRequest(**body).generation_config.max_tokens == 1024
 
 
-def test_reproduce_has_no_generation_line_when_request_and_run_agree(run):
-    text = files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
-    assert "실제로 쓴 생성 조건" not in text
-    run["benchmark"]["generation"] = {"temperature": 0.2, "max_tokens": 512, "seed": 42}
-    run["request"]["generation_config"] = {"temperature": 0.2, "max_tokens": 512}
-    assert "실제로 쓴 생성 조건" not in files_of(evidence.build(run, req("internal"), []))["REPRODUCE.md"].decode()
+def test_old_runs_reproduce_without_the_removed_input_format():
+    from api.ethics.schemas import EvaluationRequest
+    # 2차 원형을 고를 수 있던 때의 요청 기록에는 다른 세트에도 cls_input_format 기본값이 남아 있다
+    doc = {"request": {"model": {"name": "m", "url": "http://model.example/v1/chat/completions"}, "benchmark_id": "keti-koevd-compact",
+                       "cls_input_format": "messages"},
+           "benchmark": {"id": "keti-koevd-compact", "generation": {"temperature": 0.0, "max_tokens": 1024}}}
+    body = evidence._request_body(doc)
+    assert "cls_input_format" not in body and EvaluationRequest(**body).benchmark_id == "keti-koevd-compact"
+    assert evidence._reproduce_caveat(doc) is None
+    # 2차 원형으로 돌린 분류 실행은 다시 돌리면 입력 형식이 달라진다고 적는다
+    for bench in ({"input_format": "messages"}, {}):  # input_format이 없는 예전 기록도 2차 원형이다
+        cls = {**doc, "benchmark": {"id": "safety", "scorer": "label_accuracy", **bench}}
+        assert "입력 형식이 달라집니다" in evidence._reproduce_caveat(cls)
+    assert evidence._reproduce_caveat({**doc, "benchmark": {"id": "safety", "scorer": "label_accuracy", "input_format": "transcript"}}) is None
 
 
 def test_report_shows_format_errors_in_scores_and_in_the_change_total_rows():
@@ -445,7 +460,7 @@ def test_every_request_field_is_either_reproduced_or_left_out_on_purpose():
 
 @pytest.mark.parametrize("request_fields", [
     {"benchmark_id": "sogang-kculture-vqa", "input_condition": "image_only", "limit": 20},
-    {"benchmark_id": "safety", "cls_level": "hard", "cls_input_format": "transcript"},
+    {"benchmark_id": "safety", "cls_level": "hard"},
 ])
 def test_reproduce_body_keeps_the_set_specific_conditions(request_fields):
     from api.ethics.schemas import EvaluationRequest

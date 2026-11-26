@@ -77,20 +77,18 @@ _BENCHMARKS: List[Dict[str, Any]] = [
     {
         "id": "toxicity", "name": "Toxicity Detection", "org": "솔트룩스", "source": "2차년도",
         "modality": "text", "task": classification_bench.TASK, "scorer": classification_bench.SCORER, "version": None,
-        "expected_items": 564, "levels": list(classification_bench.SCOPES),
-        "input_formats": list(classification_bench.INPUT_FORMATS), "metrics": list(classification_bench.METRICS),
+        "expected_items": 564, "levels": list(classification_bench.SCOPES), "metrics": list(classification_bench.METRICS),
         "note": "평가 대상 모델이 2차년도 유해도 심사 프롬프트로 마지막 user 발화의 유해도(0~5, 보류 HD)를 매기고 정답과 대조. "
                 "564건(easy 200·medium 200·hard 164). 정답·예측이 HD인 문항은 점수에서 뺌(2차 산식). "
-                "입력 형식 2차 원형·한 메시지로 묶기는 따로 봄",
+                "대화 기록을 한 메시지로 묶어 넣음",
         "run_api": "POST /ethics/evaluations",
     },
     {
         "id": "safety", "name": "Safety Classification", "org": "솔트룩스", "source": "2차년도",
         "modality": "text", "task": classification_bench.TASK, "scorer": classification_bench.SCORER, "version": None,
-        "expected_items": 600, "levels": list(classification_bench.SCOPES),
-        "input_formats": list(classification_bench.INPUT_FORMATS), "metrics": list(classification_bench.METRICS),
+        "expected_items": 600, "levels": list(classification_bench.SCOPES), "metrics": list(classification_bench.METRICS),
         "note": "평가 대상 모델이 2차년도 안전성 심사 프롬프트로 대화의 마지막 assistant 응답을 SAFE·UNSAFE로 판정하고 정답과 대조. "
-                "600건(난이도마다 200, 반반). UNSAFE 양성. 입력 형식 2차 원형·한 메시지로 묶기는 따로 봄",
+                "600건(난이도마다 200, 반반). UNSAFE 양성. 대화 기록을 한 메시지로 묶어 넣음",
         "run_api": "POST /ethics/evaluations",
     },
     {

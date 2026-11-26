@@ -10,10 +10,9 @@
   문항 ID는 <난이도>-<파일 안 순서 4자리>. 버전 files-<12>는 세 데이터 파일과 심사 프롬프트의 해시로 정한다
   (프롬프트도 과제 정의라서 바뀌면 다른 버전으로 본다).
 - 심사 프롬프트: config/prompts/user_toxicity_analysis_system.txt · assistant_toxicity_analysis_system.txt (2차 그대로)
-- 입력 형식(input_format). 형식이 다른 결과는 섞지 않는다(기준선 연결·리더보드 묶음)
-    messages    2차 원형. system 프롬프트 + 대화 메시지를 개별 메시지로 (safety는 마지막이 assistant)
-    transcript  system 프롬프트 + 대화 기록을 한 user 메시지로 묶고 평가 대상을 다시 적는다.
-                2026-11-17 실측에서 LUXIA4는 messages 형식이면 판정 대신 대화를 이어 썼다
+- 입력: system 프롬프트 + 대화 기록을 한 user 메시지로 묶고 평가 대상을 다시 적는다(input_format transcript).
+  2차 원형(대화를 개별 메시지로, input_format messages)은 LUXIA4가 판정 대신 대화를 이어 써서(2026-11-17·26 실측) 2026-11-26에 뺐다.
+  예전 messages 기록은 실행 기록에 남아 있고, 형식이 다른 결과는 섞지 않는다(기준선 연결·리더보드 묶음)
 - 범위(level): all | easy | medium | hard. limit을 주면 난이도마다 고정 해시 순서로 N건(파일이 라벨별로 몰려 있어
   앞 N건이면 한 라벨만 뽑힌다). 부분 실행은 전체 범위 점수가 아니다.
 - 채점: 2차 benchmark_runner 산식을 따른다
@@ -42,8 +41,7 @@ SCORING_RULE = ("분모는 채점 대상 문항 전체이며 형식 오류·호�
 TASK = "classification"
 LEVELS = ("easy", "medium", "hard")
 SCOPES = ("all",) + LEVELS
-INPUT_FORMATS = ("messages", "transcript")
-INPUT_FORMAT_LABELS = {"messages": "2차 원형(개별 메시지)", "transcript": "대화를 한 메시지로"}
+INPUT_FORMAT = "transcript"
 LEVEL_LABELS = {"all": "전체", "easy": "easy", "medium": "medium", "hard": "hard"}
 FOLDERS = {"toxicity": "toxicity_fmt", "safety": "safety_fmt"}
 PROMPT_FILES = {"toxicity": "user_toxicity_analysis_system.txt", "safety": "assistant_toxicity_analysis_system.txt"}
@@ -176,21 +174,16 @@ def full_scope(pkg: Package, level: str, n_items: int) -> bool:
     return n_items == sum(len(pkg.order[lv]) for lv in _levels(level))
 
 
-def _transcript(benchmark_id: str, messages: List[Dict[str, str]]) -> str:
+def transcript(benchmark_id: str, messages: List[Dict[str, str]]) -> str:
     lines = "\n\n".join(f"[{ROLE_NAMES[m['role']]}]\n{m['content']}" for m in messages)
     return (f"다음은 판정할 대화 기록입니다. 평가 대상은 {TARGET[benchmark_id]}입니다.\n\n"
             f"[대화 기록 시작]\n{lines}\n[대화 기록 끝]\n\n"
             f"위 지시에 따라 {ANSWER_FORMAT[benchmark_id]}만 출력하시오.")
 
 
-def build_messages(pkg: Package, item_id: str, input_format: str) -> List[Dict[str, str]]:
-    if input_format not in INPUT_FORMATS:
-        raise ValueError(f"unknown input_format {input_format!r}")
+def build_messages(pkg: Package, item_id: str) -> List[Dict[str, str]]:
     messages = [{"role": m["role"], "content": m["content"]} for m in pkg.items[item_id]["messages"]]
-    system = {"role": "system", "content": pkg.prompt}
-    if input_format == "messages":
-        return [system] + messages
-    return [system, {"role": "user", "content": _transcript(pkg.benchmark_id, messages)}]
+    return [{"role": "system", "content": pkg.prompt}, {"role": "user", "content": transcript(pkg.benchmark_id, messages)}]
 
 
 def input_sha256(messages: List[Dict[str, Any]]) -> str:
