@@ -433,3 +433,26 @@ def test_score_table_without_reader_has_no_format_error_column():
     doc = make_run("ev-s", ["correct"], accuracy=0.5, scorer="snu_multiturn", benchmark_id="snu-multiturn-vlm")
     report = files_of(evidence.build(doc, req("org"), []))["report.md"].decode()
     assert "형식 오류" not in _section(report, "점수")
+
+
+def test_every_request_field_is_either_reproduced_or_left_out_on_purpose():
+    from api.ethics.schemas import EvaluationRequest
+    fields = set(EvaluationRequest.model_fields) - {"model"}
+    reproduced, left_out = set(evidence.REQUEST_FIELDS), set(evidence.REQUEST_FIELDS_LEFT_OUT)
+    assert not reproduced & left_out
+    assert fields == reproduced | left_out, f"재실행 본문에 넣을지 정하지 않은 필드: {sorted(fields - reproduced - left_out)}"
+
+
+@pytest.mark.parametrize("request_fields", [
+    {"benchmark_id": "sogang-kculture-vqa", "input_condition": "image_only", "limit": 20},
+    {"benchmark_id": "safety", "cls_level": "hard", "cls_input_format": "transcript"},
+])
+def test_reproduce_body_keeps_the_set_specific_conditions(request_fields):
+    from api.ethics.schemas import EvaluationRequest
+    doc = {"request": {"model": {"name": "m", "url": "http://model.example/v1/chat/completions", "api_key": "secret"},
+                       **request_fields, "visibility": "internal", "feedback_report": True}}
+    body = evidence._request_body(doc)
+    assert "api_key" not in body["model"] and "visibility" not in body and "feedback_report" not in body
+    again = EvaluationRequest(**body)
+    for field, value in request_fields.items():
+        assert getattr(again, field) == value

@@ -1129,6 +1129,12 @@ export interface components {
             /** Evaluation Id */
             evaluation_id: string;
             /**
+             * Feedback Report
+             * @description 평가 요청에서 개선 보고서를 골랐는지 (완료 뒤 자동 작성 대기를 화면이 알 수 있게)
+             * @default false
+             */
+            feedback_report?: boolean;
+            /**
              * Full Scope
              * @description KETI 범위를 끝까지 실행했는지. false면 일부 문항만 실행
              */
@@ -1406,7 +1412,7 @@ export interface components {
             cand?: number | null;
             /**
              * Ci
-             * @description 비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald)
+             * @description 비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald). 공식 점수가 호출 실패를 틀린 것으로 세는 지표(정답률)는 구간도 그렇게 세어 delta와 같은 문항을 본다
              */
             ci?: [
                 number,

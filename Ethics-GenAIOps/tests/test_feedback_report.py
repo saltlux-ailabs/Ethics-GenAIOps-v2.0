@@ -400,7 +400,8 @@ def test_start_rejects_sets_without_a_report(client, benchmark_id):
 
 def test_report_is_started_when_the_evaluation_completes_if_requested(client):
     eid = run_eval(client, {"feedback_report": True})
-    assert client.get(f"/ethics/evaluations/{eid}/status").json()["status"] == "completed"
+    status = client.get(f"/ethics/evaluations/{eid}/status").json()
+    assert status["status"] == "completed" and status["feedback_report"] is True  # 화면이 자동 작성 대기를 안다
     deadline = time.time() + 20
     while time.time() < deadline and not (report_of(client, eid).get("report_job") or {}).get("finished_at"):
         time.sleep(0.02)
@@ -412,6 +413,7 @@ def test_report_is_started_when_the_evaluation_completes_if_requested(client):
 
 def test_no_report_is_started_when_it_was_not_requested(client):
     eid = run_eval(client, {})
+    assert client.get(f"/ethics/evaluations/{eid}/status").json()["feedback_report"] is False
     time.sleep(0.3)
     body = report_of(client, eid)
     assert "report_job" not in body and body["feedback_report"] is None

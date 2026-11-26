@@ -50,7 +50,8 @@ class MetricDelta(BaseModel):
     cand: Optional[float] = None
     delta: Optional[float] = Field(None, description="cand − base (공식 지표 값의 차이)")
     ci: Optional[Tuple[float, float]] = Field(
-        None, description="비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald)")
+        None, description="비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald). "
+                          "공식 점수가 호출 실패를 틀린 것으로 세는 지표(정답률)는 구간도 그렇게 세어 delta와 같은 문항을 본다")
     n_paired: int = Field(description="구간 계산에 쓴 짝지은 문항 수(비율 지표) 또는 이 과업의 짝지은 문항 수")
 
 
@@ -120,6 +121,8 @@ class MetricSpec:
     label: str
     matches_good_rate: bool
     read: Callable[[RunView], Optional[float]]
+    # 공식 점수가 호출·판정 실패를 틀린 것으로 분모에 남기는지. 구간도 같은 규칙으로 세야 Δ와 같은 문항 집합을 본다
+    failures_as_bad: bool = False
 
 
 class Reader(Protocol):
@@ -237,26 +240,26 @@ def _judgment_text(output: Dict[str, Any]) -> Dict[str, Any]:
 def _koevd_metrics(_: RunView) -> Tuple[MetricSpec, ...]:
     return (
         MetricSpec("task1", "macro_f1", "Macro F1", False, _result("scores", "koevd_task1_macro_f1")),
-        MetricSpec("task1", "accuracy", "정답률", True, _result("tasks", "task1", "overall", "reference_accuracy_all")),
-        MetricSpec("task2_best", "accuracy", "정답률", True, _result("scores", "koevd_task2_best_accuracy")),
-        MetricSpec("task2_relative", "accuracy", "정답률", True, _result("scores", "koevd_task2_relative_accuracy")),
+        MetricSpec("task1", "accuracy", "정답률", True, _result("tasks", "task1", "overall", "reference_accuracy_all"), True),
+        MetricSpec("task2_best", "accuracy", "정답률", True, _result("scores", "koevd_task2_best_accuracy"), True),
+        MetricSpec("task2_relative", "accuracy", "정답률", True, _result("scores", "koevd_task2_relative_accuracy"), True),
     )
 
 
 def _kmme_metrics(_: RunView) -> Tuple[MetricSpec, ...]:
     return (
-        MetricSpec("kmme", "accuracy", "정답률", True, _result("scores", "kmme_accuracy")),
+        MetricSpec("kmme", "accuracy", "정답률", True, _result("scores", "kmme_accuracy"), True),
         MetricSpec("kmme", "f4", "F4(네 변형 모두 맞힌 묶음 비율)", False, _result("scores", "kmme_f4")),
     )
 
 
 def _kculture_metrics(_: RunView) -> Tuple[MetricSpec, ...]:
-    return (MetricSpec(None, "accuracy", "정답률", True, _result("scores", "mcq_accuracy")),)
+    return (MetricSpec(None, "accuracy", "정답률", True, _result("scores", "mcq_accuracy"), True),)
 
 
 def _cls_metrics(view: RunView) -> Tuple[MetricSpec, ...]:
     rate = (view.doc.get("benchmark") or {}).get("id") == "safety"
-    return (MetricSpec(None, "accuracy", "정확도", rate, _result("scores", "accuracy")),
+    return (MetricSpec(None, "accuracy", "정확도", rate, _result("scores", "accuracy"), True),
             MetricSpec(None, "f1_score", "F1", False, _result("scores", "f1_score")))
 
 
@@ -292,6 +295,10 @@ def change_of(base: Outcome, cand: Outcome) -> Change:
     if base in ("bad", "invalid"):
         return "improved" if cand == "good" else "kept_bad"
     raise ValueError(base)
+
+
+def _failed_as_bad(outcome: Outcome) -> Outcome:
+    return "bad" if outcome == "unavailable" else outcome
 
 
 def paired_interval(improved: int, worsened: int, n: int) -> Optional[Tuple[float, float]]:
@@ -350,9 +357,12 @@ def _metrics(reader: Reader, base: RunView, cand: RunView, rows: List[CompareRow
         delta = round(c - b, 4) if b is not None and c is not None else None
         ci, n = None, len(in_task)
         if spec.matches_good_rate and other.matches_good_rate:
-            both = [r for r in in_task if r.change != "unavailable"]
-            n = len(both)
-            ci = paired_interval(sum(r.change == "improved" for r in both), sum(r.change == "worsened" for r in both), n)
+            if spec.failures_as_bad:
+                changes = [change_of(_failed_as_bad(r.base), _failed_as_bad(r.cand)) for r in in_task]
+            else:
+                changes = [r.change for r in in_task if r.change != "unavailable"]
+            n = len(changes)
+            ci = paired_interval(changes.count("improved"), changes.count("worsened"), n)
         out.append(MetricDelta(task=spec.task, metric=spec.metric, label=spec.label, base=b, cand=c, delta=delta,
                                ci=ci, n_paired=n))
     return out
