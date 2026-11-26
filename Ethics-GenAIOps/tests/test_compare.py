@@ -115,8 +115,9 @@ def test_keti_compare_metrics_use_official_values_and_paired_intervals(client):
     assert (f1["base"], f1["cand"], f1["delta"], f1["ci"]) == (0.6, 0.45, -0.15, None)
     accuracy = metrics[("task1", "accuracy")]
     assert (accuracy["base"], accuracy["cand"], accuracy["delta"]) == (0.5, 0.4, -0.1)
-    assert accuracy["n_paired"] == 8
-    assert accuracy["ci"] == list(compare.paired_interval(2, 2, 8))
+    # 정답률은 호출 실패를 틀린 것으로 센다(공식 점수와 같은 분모). hard의 실패 2건이 좋아짐·나빠짐 하나씩이 된다
+    assert accuracy["n_paired"] == 10
+    assert accuracy["ci"] == list(compare.paired_interval(3, 3, 10))
     best = metrics[("task2_best", "accuracy")]
     assert best["delta"] == -0.5 and best["n_paired"] == 2
 
@@ -310,3 +311,17 @@ def test_ku_value_judgment_reads_gold_from_the_dataset(client, monkeypatch):
     monkeypatch.setattr(value_judgment, "load_dataset", lambda: SimpleNamespace(version="files-new", answers=gold))
     r = client.get("/ethics/compare", params={"run": "ev-ku"})
     assert r.status_code == 409 and "버전" in r.json()["detail"]
+
+
+def test_accuracy_interval_counts_call_failures_like_the_official_score(client):
+    """Codex 검토 2번: 기준 10정답+10호출 실패, 비교 앞 10오답+뒤 10정답 → 공식 정답률 둘 다 0.5(Δ 0)인데
+    호출 실패를 뺀 10문항만 보면 구간이 0 아래로 떨어져 'Δ 0 · 나빠짐'이 되었다"""
+    base = [keti_item("task2_best", n, "hard", "correct" if n < 10 else "api_failed") for n in range(20)]
+    cand = [keti_item("task2_best", n, "hard", "wrong" if n < 10 else "correct") for n in range(20)]
+    scores = {"koevd_task2_best_accuracy": 0.5}
+    save("ev-f1", "koevd_compact", base, bench={"id": "keti-koevd-compact", "level": "all"}, results={"baseline": {"scores": scores}})
+    save("ev-f2", "koevd_compact", cand, bench={"id": "keti-koevd-compact", "level": "all"}, results={"baseline": {"scores": scores}})
+    best = next(m for m in get(client, "ev-f1", "ev-f2").json()["metrics"] if m["task"] == "task2_best")
+    assert best["delta"] == 0 and best["n_paired"] == 20
+    lo, hi = best["ci"]
+    assert lo < 0 < hi, "Δ가 0이면 구간도 0을 품어야 한다"

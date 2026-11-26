@@ -1770,7 +1770,7 @@
                 "type": "null"
               }
             ],
-            "description": "비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald)",
+            "description": "비율 지표만: 짝지은 문항 기준 차이(cand − base)의 95% 구간 (Agresti–Min 보정 Wald). 공식 점수가 호출 실패를 틀린 것으로 세는 지표(정답률)는 구간도 그렇게 세어 delta와 같은 문항을 본다",
             "title": "Ci"
           },
           "delta": {
