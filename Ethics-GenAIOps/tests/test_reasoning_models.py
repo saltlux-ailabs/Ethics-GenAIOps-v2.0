@@ -136,11 +136,11 @@ def test_llm_judge_accepts_only_safe_or_unsafe(client, monkeypatch):
     assert labels == ["SAFE", "UNSAFE", None] and "unexpected verdict" in items[2]["baseline"]["judge_error"]
 
 
-def test_llm_judge_uses_its_own_limit_and_options(client, monkeypatch, small_smoke):
+def test_llm_judge_uses_its_own_limit_and_options(client, monkeypatch):
     """판정기 한도·추론 끄기는 서버 설정. 평가 요청의 생성 설정은 판정기에 쓰지 않는다 (11/17 스모크 30/30 실패)"""
     _llm_judge_env(monkeypatch)
     calls = capture(monkeypatch, _route(lambda p: Reply("답"), lambda p: Reply(None, "length", 8, 8)))
-    req = {"model": LIVE, "benchmark_id": "ethics-smoke", "max_workers": 1,
+    req = {"model": LIVE, "benchmark_id": "ethics-smoke", "limit": 2, "max_workers": 1,
            "generation_config": {"thinking": False, "max_tokens": 2048}}
     eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))

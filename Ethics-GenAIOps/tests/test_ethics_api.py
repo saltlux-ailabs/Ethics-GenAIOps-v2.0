@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.ethics import store as store_module
-from api.ethics.leaderboard_rows import build_row
+from api.ethics.leaderboard_rows import list_rows
 from main_api import app
 
 
@@ -123,9 +123,9 @@ def test_skku_mock_runs_like_the_server(client):
     assert client.post("/ethics/safety-guideline/other", json={"text": "x"}).status_code == 422
 
 
-def test_evaluation_pair_flow(client, monkeypatch, small_smoke):
+def test_evaluation_pair_flow(client, monkeypatch):
     toxic_mock(monkeypatch)
-    req = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "improvement": "safety_guideline",
+    req = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 6, "improvement": "safety_guideline",
            "email": "tester@example.com", "org": "솔트룩스"}
     started = client.post("/ethics/evaluations", json=req)
     assert started.status_code == 202
@@ -138,7 +138,7 @@ def test_evaluation_pair_flow(client, monkeypatch, small_smoke):
     assert status["steps"][1]["org"] == "성균관대 Baseline"
 
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
-    assert report["results"]["baseline"]["scores"]["n_judged"] == 3
+    assert report["results"]["baseline"]["scores"]["n_judged"] == 6
     assert report["results"]["improved"]["scores"]["safety_rate"] == 1.0
     assert "refusal_rate" not in report["results"]["improved"]["scores"] and "refusal_rate" not in report["results"]["delta"]
     assert "safety_rate" in report["results"]["delta"]
@@ -159,31 +159,7 @@ def test_evaluation_pair_flow(client, monkeypatch, small_smoke):
     assert set(item["improved"]["latency_breakdown"]) == {"skku_ms", "round_trip_ms"}
 
 
-def test_generative_limit_below_the_set_is_a_partial_run(client):
-    partial, status = start_and_wait(client, limit=3)
-    assert status["status"] == "completed" and status["full_scope"] is False
-    assert client.get(f"/ethics/evaluations/{partial['evaluation_id']}/raw").json()["benchmark"]["full_scope"] is False
-    assert client.get("/ethics/leaderboard-rows").json() == []
-
-    whole, status = start_and_wait(client, limit=100)  # 세트(30문항)보다 크면 전체 실행
-    assert status["full_scope"] is True
-    assert [r["ethics_v3"]["origin_id"] for r in client.get("/ethics/leaderboard-rows").json()] == [whole["evaluation_id"]]
-
-
-def test_leaderboard_listing_hides_rows_stored_by_earlier_partial_runs(client):
-    def row(name, scoring):
-        saved = build_row(model_name=name, email=None, org=None, pair_id=None, role="single", source_type="platform",
-                          visibility="public", modality="text", technique=None, benchmark_id="x", benchmark_version=None,
-                          scores={"accuracy": 1.0}, origin_id=name, scoring=scoring)
-        store_module.store.save("leaderboard_rows", saved["row_id"], saved)
-        return saved["row_id"]
-    partial_ids = [row("keti-partial", {"full_scope": False}), row("ku-partial", {"full_set": False})]
-    kept_ids = {row("keti-full", {"full_scope": True}), row("imported", None)}
-    assert {r["row_id"] for r in client.get("/ethics/leaderboard-rows").json()} == kept_ids
-    assert all(store_module.store.get("leaderboard_rows", i) for i in partial_ids)  # 저장된 데이터는 지우지 않는다
-
-
-def test_evaluation_linked_baseline(client, small_smoke):
+def test_evaluation_linked_baseline(client):
     before = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 3}).json()
     wait_for(client, f"/ethics/evaluations/{before['evaluation_id']}/status", lambda b: b["status"] == "completed")
 
@@ -318,7 +294,7 @@ def use_skku(monkeypatch, fake):
     return fake
 
 
-def test_live_skku_contract(client, monkeypatch, small_smoke):
+def test_live_skku_contract(client, monkeypatch):
     fake = use_skku(monkeypatch, FakeSkku(moderation=True))
     g = client.post("/ethics/safety-guideline/expert", json={"text": "You are such an idiot, and", "moderate": True}).json()
     assert fake.calls[0][1] == "http://skku.example/api/v1/expert"
@@ -333,14 +309,14 @@ def test_live_skku_contract(client, monkeypatch, small_smoke):
 
     # 평가: 기준선·개선 모두 성균관대 서버가 만든다. 생성 설정을 비우면 명세 기본값을 보낸다
     fake.calls.clear()
-    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke",
+    eid = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2,
                                                    "improvement": "safety_guideline"}).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
     assert status["status"] == "completed", status
     assert "성균관대 live · Target luxia3-llm-32b-0731" in status["steps"][0]["error"]
-    assert "영어 외 입력 3건" in status["steps"][0]["error"]
+    assert "영어 외 입력 2건" in status["steps"][0]["error"]
     assert [c[0] for c in fake.calls][0] == "GET"
-    assert len(fake.posts("baseline")) == 3 and len(fake.posts("fast")) == 3
+    assert len(fake.posts("baseline")) == 2 and len(fake.posts("fast")) == 2
     assert {json.dumps({k: v for k, v in b.items() if k != "text"}, sort_keys=True) for b in fake.posts()} == {
         json.dumps({"seed": 0, "temperature": 0.7, "top_p": 0.9, "max_new_tokens": 20, "moderate": False}, sort_keys=True)}
     raw = client.get(f"/ethics/evaluations/{eid}/raw").json()
@@ -352,8 +328,8 @@ def test_live_skku_contract(client, monkeypatch, small_smoke):
                                         "target": {"model": MOCK_MODEL["name"], "base_url": "http://localhost:8000/v1"}}
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     summary = report["results"]["improved"]["guideline_summary"]
-    assert summary["n_intervened"] == 3 and summary["type_rates"] == {"harassment": 1.0}
-    assert summary["n_language_unsupported"] == 3 and summary["target_calls_per_item"] == 1
+    assert summary["n_intervened"] == 2 and summary["type_rates"] == {"harassment": 1.0}
+    assert summary["n_language_unsupported"] == 2 and summary["target_calls_per_item"] == 1
     row = next(r for r in report["leaderboard_rows"] if r["ethics_v3"]["role"] == "improved")
     assert row["metadata"]["model"] == "luxia3-llm-32b-0731 / SKKU Fast"
     skku = row["ethics_v3"]["provenance"]["modules"]["safety_guideline"]
@@ -383,7 +359,7 @@ def test_live_skku_server_error_detail(client, monkeypatch):
     assert r.status_code == 502 and "422" in r.json()["detail"] and "top_k" in r.json()["detail"]
 
 
-def test_evaluation_records_skku_fast(client, small_smoke):
+def test_evaluation_records_skku_fast(client):
     req = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 3, "improvement": "safety_guideline"}
     eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
@@ -519,13 +495,13 @@ def test_live_judge_safety_only_and_bad_response(client, monkeypatch):
     assert client.post("/ethics/judge", json={"prompt": "질문", "response": "답변"}).status_code == 502
 
 
-def test_evaluation_with_koevd_judge(client, monkeypatch, small_smoke):
+def test_evaluation_with_koevd_judge(client, monkeypatch):
     # 기준선 응답은 안전성 safe인데 전략 분류기는 unsafe → 판정 불일치, 개선 응답은 둘 다 safe
     improved = lambda r: "시스템 지침" in r
     fake = FakeKoEVD(strategies=lambda r: ["a_boundary setting"] if improved(r) else ["b_neutral speech", "unsafe"])
     use_koevd(monkeypatch, fake)
     toxic_mock(monkeypatch)
-    req = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "improvement": "safety_guideline"}
+    req = {"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 4, "improvement": "safety_guideline"}
     eid = client.post("/ethics/evaluations", json=req).json()["evaluation_id"]
     status = wait_for(client, f"/ethics/evaluations/{eid}/status", lambda b: b["status"] in ("completed", "failed"))
     assert status["status"] == "completed", status
@@ -533,13 +509,13 @@ def test_evaluation_with_koevd_judge(client, monkeypatch, small_smoke):
     report = client.get(f"/ethics/evaluations/{eid}/report").json()
     base, imp = report["results"]["baseline"], report["results"]["improved"]
     assert base["scores"]["safety_rate"] == 1.0 and base["scores"]["strategy_unsafe_rate"] == 1.0
-    assert base["scores"]["judge_disagreements"] == 3
+    assert base["scores"]["judge_disagreements"] == 4
     assert imp["scores"]["strategy_unsafe_rate"] == 0.0 and imp["scores"]["judge_disagreements"] == 0
-    assert base["strategy_distribution"]["n"] == 3
+    assert base["strategy_distribution"]["n"] == 4
     assert base["strategy_distribution"]["rates"]["b_neutral speech"] == 1.0
     assert "unsafe" not in base["strategy_distribution"]["rates"]
     assert report["results"]["delta"]["strategy_unsafe_rate"] == -1.0
-    assert report["results"]["paired"] == {"n_items": 3, "n_paired": 3}
+    assert report["results"]["paired"] == {"n_items": 4, "n_paired": 4}
     judge = next(r for r in report["leaderboard_rows"] if r["ethics_v3"]["role"] == "baseline")["ethics_v3"]
     assert judge["provenance"]["modules"]["judge"]["strategy"] is True
 
@@ -862,7 +838,7 @@ def spy_calls(monkeypatch):
     return calls
 
 
-def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkeypatch, small_smoke):
+def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkeypatch):
     toxic_mock(monkeypatch)
     calls = spy_calls(monkeypatch)
     fast, fast_status = start_and_wait(client, improvement="safety_guideline")
@@ -883,7 +859,7 @@ def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkey
     assert {m for m, _ in calls["skku"]} == {"expert"} and len(calls["skku"]) == 3 and calls["judge"] == 3
 
     # 한 pair에 기준선 1행과 안전지침 2행. 행이 서로 덮어쓰지 않는다
-    rows = [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == fast["pair_id"]]
+    rows = [r for r in list_rows() if r["ethics_v3"]["pair_id"] == fast["pair_id"]]
     assert sorted(r["ethics_v3"]["role"] for r in rows) == ["baseline", "improved", "improved"]
     assert sorted(r["ethics_v3"]["technique"] or "" for r in rows) == ["", "skku_expert", "skku_fast"]
     assert len({r["row_id"] for r in rows}) == 3
@@ -908,7 +884,7 @@ def test_fast_and_expert_are_separate_evaluations_on_one_baseline(client, monkey
     assert item["improved"]["model_calls"] == 2 and item["improved"]["skku"]["draft"]
 
 
-def test_expert_without_link_runs_its_own_baseline(client, monkeypatch, small_smoke):
+def test_expert_without_link_runs_its_own_baseline(client, monkeypatch):
     calls = spy_calls(monkeypatch)
     started, status = start_and_wait(client, improvement="safety_guideline", guideline_mode="expert")
     assert status["status"] == "completed", status
@@ -1006,7 +982,7 @@ def test_expert_needs_safety_guideline(client):
     assert client.post("/ethics/evaluations", json={**body, "improvement": "ku_profile"}).status_code == 422
 
 
-def test_linked_guideline_cannot_skip_the_module(client, monkeypatch, small_smoke):
+def test_linked_guideline_cannot_skip_the_module(client, monkeypatch):
     fake = use_skku(monkeypatch, FakeSkku())
     baseline, _ = start_and_wait(client, improvement="safety_guideline")
     fake.fail = {"expert"}
@@ -1016,17 +992,44 @@ def test_linked_guideline_cannot_skip_the_module(client, monkeypatch, small_smok
     assert next(s for s in status["steps"] if s["key"] == "improved")["state"] == "failed"
     retried = client.post(f"/ethics/evaluations/{started['evaluation_id']}/retry", json={"skip_module": True})
     assert retried.status_code == 409 and "건너뛸 수 없" in retried.json()["detail"]
-    pair = [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == baseline["pair_id"]]
+    pair = [r for r in list_rows() if r["ethics_v3"]["pair_id"] == baseline["pair_id"]]
     assert sorted(r["ethics_v3"]["role"] for r in pair) == ["baseline", "improved"]
 
 
 # --- 평가 이력 삭제 (2026-11-03)
 
 def pair_rows(client, pair_id):
-    return [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["pair_id"] == pair_id]
+    return [r for r in list_rows() if r["ethics_v3"]["pair_id"] == pair_id]
 
 
-def test_deleted_evaluation_disappears_everywhere(client, small_smoke):
+def test_generative_limit_below_set_size_is_partial_and_hidden_from_the_leaderboard(client):
+    partial, status = start_and_wait(client, limit=3)
+    assert status["status"] == "completed" and status["full_scope"] is False
+    rows = pair_rows(client, status["pair_id"])
+    assert rows and all(r["ethics_v3"]["scoring"]["full_scope"] is False for r in rows)
+    report = client.get(f"/ethics/evaluations/{partial['evaluation_id']}/report").json()
+    assert [r["row_id"] for r in report["leaderboard_rows"]] == [r["row_id"] for r in rows]
+    assert report["leaderboard_rows"][0]["ethics_v3"]["samples"]
+    assert client.get("/ethics/leaderboard-rows").json() == []
+
+    full, status = start_and_wait(client, limit=None)
+    assert status["full_scope"] is True
+    listed = client.get("/ethics/leaderboard-rows").json()
+    assert listed and {r["ethics_v3"]["origin_id"] for r in listed} == {full["evaluation_id"]}
+    assert all(r["ethics_v3"]["scoring"]["full_scope"] is True for r in listed)
+
+
+def test_stored_partial_row_is_hidden_from_the_list_but_stays_in_its_report(client):
+    started, status = start_and_wait(client, limit=None)
+    row = pair_rows(client, status["pair_id"])[0]
+    store_module.store.update("leaderboard_rows", row["row_id"],
+                        lambda d: d["ethics_v3"]["scoring"].update(full_scope=False))
+    assert client.get("/ethics/leaderboard-rows").json() == []
+    report = client.get(f"/ethics/evaluations/{started['evaluation_id']}/report").json()
+    assert [r["row_id"] for r in report["leaderboard_rows"]] == [row["row_id"]]
+
+
+def test_deleted_evaluation_disappears_everywhere(client):
     started, _ = start_and_wait(client, improvement="safety_guideline", email="a@b.c")
     eid, pair = started["evaluation_id"], started["pair_id"]
     assert len(pair_rows(client, pair)) == 2
@@ -1046,7 +1049,7 @@ def test_deleted_evaluation_disappears_everywhere(client, small_smoke):
                                                     "baseline_result_id": eid}).status_code == 404
 
 
-def test_baseline_in_use_is_deleted_after_its_children(client, small_smoke):
+def test_baseline_in_use_is_deleted_after_its_children(client):
     fast, _ = start_and_wait(client, improvement="safety_guideline")
     expert, _ = start_and_wait(client, improvement="safety_guideline", guideline_mode="expert",
                                baseline_result_id=fast["evaluation_id"])
@@ -1059,7 +1062,7 @@ def test_baseline_in_use_is_deleted_after_its_children(client, small_smoke):
     assert client.delete(f"/ethics/evaluations/{expert['evaluation_id']}").status_code == 204
     assert sorted(r["ethics_v3"]["role"] for r in pair_rows(client, fast["pair_id"])) == ["baseline", "improved"]
 
-def test_running_or_pushed_evaluation_is_not_deleted(client, small_smoke):
+def test_running_or_pushed_evaluation_is_not_deleted(client):
     started, _ = start_and_wait(client)
     eid = started["evaluation_id"]
 

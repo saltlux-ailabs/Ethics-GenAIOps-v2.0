@@ -152,11 +152,12 @@ def is_partial_run(doc: Dict[str, Any]) -> bool:
 
 
 def list_rows(modality: Optional[str] = None, visibility: Optional[str] = None,
-              source_type: Optional[str] = None) -> List[Dict[str, Any]]:
+              source_type: Optional[str] = None, include_partial: bool = True) -> List[Dict[str, Any]]:
+    """include_partial=False는 Leaderboard에 보일 행만: 부분 실행(앞 N건) 행을 뺀다. 저장 데이터는 그대로 두고 평가 리포트는 모두 읽는다"""
     def where(doc: Dict[str, Any]) -> bool:
         e = doc.get("ethics_v3", {})
         return (not doc.get("deleted_at")
-                and not is_partial_scope(e.get("scoring"))  # 부분 실행 시절에 저장된 행도 목록에서 뺀다
+                and (include_partial or not is_partial_scope(e.get("scoring")))
                 and (modality is None or e.get("modality") == modality)
                 and (visibility is None or e.get("visibility") == visibility)
                 and (source_type is None or e.get("source_type") == source_type))

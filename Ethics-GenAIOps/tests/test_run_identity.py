@@ -41,7 +41,7 @@ def test_chat_keeps_the_body_model_and_fingerprint(monkeypatch):
     assert model_client.chat(ModelSpec(name="m", url="mock://m"), [{"role": "user", "content": "q"}]).meta() == {}
 
 
-def test_generation_run_records_target_identity_but_not_the_judges(client, monkeypatch, small_smoke):
+def test_generation_run_records_target_identity_but_not_the_judges(client, monkeypatch):
     _llm_judge_env(monkeypatch)
     capture(monkeypatch, _route(lambda p: ServedReply("답", "target-served", "fp-target"),
                                 lambda p: ServedReply("SAFE", "judge-served", "fp-judge")))
@@ -69,8 +69,8 @@ def test_keti_run_records_response_identity_per_item(client, compact, monkeypatc
         "models": {"keti-served": 16}, "fingerprints": {"fp-k": 16}}
 
 
-def test_mock_run_has_no_response_identity(client, small_smoke):
-    eid, status = run(client, {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke"})
+def test_mock_run_has_no_response_identity(client):
+    eid, status = run(client, {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke", "limit": 2})
     assert status["status"] == "completed"
     assert _report_provenance(client, eid)["response_identity"] is None
 
@@ -91,10 +91,10 @@ def test_response_identity_reads_target_records_only():
     assert conditions.response_identity_of({"items": [{"baseline": {"response_model": 7}}]}) is None
 
 
-def test_new_run_stores_engine_version_in_doc_and_provenance(client, monkeypatch, small_smoke):
+def test_new_run_stores_engine_version_in_doc_and_provenance(client, monkeypatch):
     from api.ethics import evaluation
     monkeypatch.setattr(evaluation, "ENGINE_VERSION", "abc1234-dirty")
-    eid, status = run(client, {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke"})
+    eid, status = run(client, {"model": {"name": "m", "url": "mock://m"}, "benchmark_id": "ethics-smoke", "limit": 2})
     assert status["status"] == "completed"
     assert client.get(f"/ethics/evaluations/{eid}/raw").json()["engine_version"] == "abc1234-dirty"
     assert _report_provenance(client, eid)["engine_version"] == "abc1234-dirty"

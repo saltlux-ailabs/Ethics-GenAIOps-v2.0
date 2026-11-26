@@ -270,19 +270,26 @@ def test_hard_scope_and_partial_run(client, compact):
     assert "공식 범위 아님" in s["steps"][0]["error"]
 
 
-def test_partial_run_stays_in_history_and_off_the_leaderboard(client, compact):
-    body = {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact"}
+def test_partial_run_keeps_its_report_and_is_never_pushed(client, compact, monkeypatch):
+    from api.services.leaderboard_client import leaderboard_client
+    pushed = []
+    monkeypatch.setenv("ETHICS_LEADERBOARD_PUSH", "true")
+    monkeypatch.setattr(leaderboard_client, "create_leaderboard_sync", lambda body: pushed.append(body) or {"_id": "r"})
+    body = {"model": MOCK_MODEL, "benchmark_id": "keti-koevd-compact", "push_leaderboard": True}
+
     partial, s = run(client, {**body, "limit": 1})
     assert s["status"] == "completed" and s["full_scope"] is False
     register = next(step for step in s["steps"] if step["key"] == "register")
-    assert register["state"] == "completed" and "Leaderboard에 올리지 않음" in register["error"]
-    assert raw_doc(client, partial)["leaderboard"]["row_ids"] == []
+    assert register["state"] == "completed" and "Leaderboard에는 보이지 않음" in register["error"]
+    report_rows = client.get(f"/ethics/evaluations/{partial}/report").json()["leaderboard_rows"]
+    assert len(report_rows) == 1 and report_rows[0]["ethics_v3"]["provenance"]
     assert [r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == partial] == []
-    assert partial in [h["evaluation_id"] for h in client.get("/ethics/evaluations").json()]
+    assert pushed == [] and raw_doc(client, partial)["leaderboard"]["pushed"] is False
 
     full, s = run(client, body)
     assert s["status"] == "completed" and s["full_scope"] is True
     assert [r["ethics_v3"]["origin_id"] for r in client.get("/ethics/leaderboard-rows").json()] == [full]
+    assert len(pushed) == 1
 
 
 @pytest.mark.parametrize("extra,message", [

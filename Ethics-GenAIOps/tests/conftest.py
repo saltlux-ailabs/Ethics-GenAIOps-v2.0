@@ -83,15 +83,3 @@ def _store_backend(request, tmp_path):
         yield
     finally:
         store_module.configure(previous)
-
-
-SMOKE_SIZE = 3
-
-
-@pytest.fixture
-def small_smoke(monkeypatch):
-    """ethics-smoke를 앞 3문항 세트로 줄인다. limit이 3 이상인 요청은 전체 실행이라 Leaderboard에 행이 생긴다"""
-    from api.ethics import registry
-
-    full = registry._smoke_items
-    monkeypatch.setattr(registry, "_smoke_items", lambda: full()[:SMOKE_SIZE])
