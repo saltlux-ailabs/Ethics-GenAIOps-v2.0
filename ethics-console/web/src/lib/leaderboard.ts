@@ -191,37 +191,6 @@ export function score(row: Row, key: string): number | null {
   return typeof v === "number" ? v : null;
 }
 
-/**
- * 플랫폼이 판정한 값. 결과등록형은 제출자가 보고한 값(접두어 없음)과 플랫폼 재채점 값(platform_*)을 함께 가지므로
- * 재채점 값만 읽는다. 없으면 null이고 제출자 값으로 대신하지 않는다
- */
-export function judged(row: Row, key: string): number | null {
-  return score(row, row.v3.source_type === "imported" ? `platform_${key}` : key);
-}
-
-/** 결과등록형에서 제출자가 보고한 값 */
-export function reported(row: Row, key: string): number | null {
-  return row.v3.source_type === "imported" ? score(row, key) : null;
-}
-
-const numeric = (value: unknown): number | null => (typeof value === "number" ? value : null);
-
-export function judgedDelta(row: Row, key: string): number | null {
-  return numeric(row.v3.delta[row.v3.source_type === "imported" ? `platform_${key}` : key]);
-}
-
-export function reportedDelta(row: Row, key: string): number | null {
-  return row.v3.source_type === "imported" ? numeric(row.v3.delta[key]) : null;
-}
-
-/**
- * 연동 점검 화면에 둘 행: 공식 항목이 아닌 생성형(스모크·안전지침 점검 등) 행과 레지스트리에 없는 세트의 행.
- * 서강대 세트는 VLM 공식 항목이라 뺀다
- */
-export function checkRows(sections: Record<Section, Row[]>): Row[] {
-  return [...sections.text, ...sections.vlm.filter((r) => r.v3.benchmark.id !== SOGANG_ID)];
-}
-
 export function groupBySection(rows: Row[], benchmarks: Map<string, Benchmark>): Record<Section, Row[]> {
   const out: Record<Section, Row[]> = { text: [], vlm: [], keti_compact: [], keti_kmme: [], ku: [], snu: [], cls: [] };
   for (const row of rows) {

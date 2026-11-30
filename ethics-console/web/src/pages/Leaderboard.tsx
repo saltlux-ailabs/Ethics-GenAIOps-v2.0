@@ -673,7 +673,7 @@ const TABLE_GUIDE = (
   <section>
     <dl className="kv">
       <dt>모델 아래</dt><dd>기관, 평가 세트·범위·문항 수처럼 점수를 읽을 때 알아야 할 조건입니다</dd>
-      <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후 등)입니다. 스모크 세트와 성균관대 Fast·Expert 점검 결과는 Evaluation History의 연동 점검에서 봅니다</dd>
+      <dt>└ 행</dt><dd>기준선을 연결한 평가(학습 전·후 등)입니다. 스모크 세트와 성균관대 Fast·Expert 점검 결과는 Evaluation History의 실행 목록에서 봅니다</dd>
       <dt>결과등록형</dt><dd>외부에서 제출해 승인된 결과입니다. 재채점은 플랫폼이 다시 채점한 값, 자가보고는 제출한 점수입니다</dd>
       <dt>내부</dt><dd>요청자 본인과 권한 사용자에게만 보입니다</dd>
       <dt>예시</dt><dd>화면 확인용 더미 값입니다. 실제 평가 결과가 아닙니다</dd>

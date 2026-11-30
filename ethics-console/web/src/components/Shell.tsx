@@ -23,7 +23,6 @@ export function Shell() {
       <header className="top">
         <div className="brand"><span className="brand-mark" aria-hidden="true" />LUXIA PLATFORM</div>
         <nav className="topnav" aria-label="상단 메뉴"><span>Dashboard</span><b>Playground</b><span>Docs</span><span>AI Search</span></nav>
-        <span className="proto-tag">개발 환경 · 임시 인증</span>
         <div className="top-actions">
           {me && (
             <span className="user-chip">

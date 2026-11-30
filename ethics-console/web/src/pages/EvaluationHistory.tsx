@@ -8,7 +8,6 @@ import { useBenchmarks, useChangeEvaluationVisibility, useDeleteEvaluation, useE
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { EvaluationRunResult } from "../components/EvaluationRunResult.tsx";
-import { HistoryTabs } from "../components/HistoryTabs.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
 import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
@@ -220,7 +219,6 @@ export function EvaluationHistoryPage() {
           <Link className="btn ghost" to={EVALUATION_RUNS_PATH}>Evaluation Runs</Link>
           {can("evaluation:request") && <Link className="btn" to="/request">Model Evaluation</Link>}
         </div>} />
-      <HistoryTabs active="runs" />
       <div className="row">
         <div className="row">
           <button type="button" className="pill" aria-pressed={!mine} disabled={deleting} onClick={() => { setMine(false); changeSelection(new Set()); }}>전체</button>
