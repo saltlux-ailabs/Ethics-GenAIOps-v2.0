@@ -8,7 +8,6 @@ import { EvaluationDetailPage, EvaluationHistoryPage, EvaluationRunsPage } from 
 import { EvaluationRequestPage } from "./pages/EvaluationRequest.tsx";
 import { LeaderboardPage } from "./pages/Leaderboard.tsx";
 import { LoginPage } from "./pages/Login.tsx";
-import { ChecksPage } from "./pages/Checks.tsx";
 import { ModelScoreHistoryPage } from "./pages/ModelScoreHistory.tsx";
 import { ReportPage } from "./pages/Report.tsx";
 import { RunComparisonPage } from "./pages/RunComparison.tsx";
@@ -32,7 +31,6 @@ const router = createBrowserRouter([
       { path: "history", element: <EvaluationHistoryPage /> },
       { path: "history/runs", element: <EvaluationRunsPage /> },
       { path: "history/model", element: <ModelScoreHistoryPage /> },
-      { path: "history/checks", element: <ChecksPage /> },
       { path: "history/compare", element: <RunComparisonPage /> },
       { path: "history/:id", element: <EvaluationDetailPage /> },
       { path: "report/:id", element: <ReportPage /> },

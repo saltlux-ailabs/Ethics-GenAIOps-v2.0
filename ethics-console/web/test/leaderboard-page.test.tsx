@@ -229,7 +229,7 @@ describe("LeaderboardPage", () => {
     await screen.findByRole("region", { name: "평가 결과 표" });
     const keti = inTable().getByText("nbpo").closest("tr")!;
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Text LLM", "Multimodal VLM", "Personalized Judgment"]);
-    // 생성 응답 점검 결과는 리더보드가 아니라 Evaluation History의 연동 점검에 있다
+    // 생성 응답 점검 결과는 리더보드가 아니라 Evaluation History의 실행 목록에 있다
     expect(toggles()).toEqual(["전체 표", "차트"]);
     expect(screen.getByRole("button", { name: "전체 표" }).getAttribute("aria-pressed")).toBe("true");
 

@@ -488,11 +488,7 @@ th .small { white-space: normal; font-weight: 400; }
 .chart-toggle[aria-expanded="false"]::before { content: "▸ "; }
 .chart-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
 .chart-tools .chart-excluded { margin-left: auto; }
-.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 24px; margin-top: 8px; }
-.chart-panel { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .chart-title { font-weight: 700; font-size: 12.5px; }
-.chart-section { display: flex; flex-direction: column; gap: 2px; }
-.chart-section-label { margin-top: 4px; }
 .chart-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .chart-row { display: grid; grid-template-columns: minmax(96px, 34%) 1fr 52px; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; color: var(--fg); text-decoration: none; }
 .chart-row:hover, .chart-row:focus-visible { background: var(--panel-2); }
@@ -500,16 +496,12 @@ th .small { white-space: normal; font-weight: 400; }
 .chart-row.selected .chart-name { color: var(--fg); font-weight: 700; }
 .chart-sel { color: var(--accent); }
 .chart-track { position: relative; height: 12px; border-radius: 0 4px 4px 0; background: var(--panel-2); }
-.chart-bar { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--chart-muted); }
-.chart-row.selected .chart-bar { background: var(--accent); }
 .chart-track-five { background: none; }
 .chart-track-five::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--line); }
 .chart-dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--chart-muted); box-shadow: 0 0 0 2px var(--panel); }
 .chart-row.selected .chart-dot { background: var(--accent); }
 .chart-value { text-align: right; font-size: 12.5px; color: var(--muted); }
 .chart-row.selected .chart-value { color: var(--fg); font-weight: 700; }
-.chart-axis { display: grid; grid-template-columns: minmax(96px, 34%) 1fr 52px; gap: 8px; padding: 0 4px; }
-.chart-ticks { display: flex; justify-content: space-between; }
 .chart-note { margin: 0; font-size: 12px; }
 /* 범주 비교: 고른 모델(강조색)과 비교 모델(회색)의 점 두 개를 한 축에 */
 .compare-card { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; }
@@ -523,14 +515,6 @@ th .small { white-space: normal; font-weight: 400; }
 .compare-value { white-space: nowrap; }
 .compare-row.small-n .chart-dot { opacity: 0.45; }
 .compare-small { color: var(--warn); font-weight: 400; }
-/* Evaluation History 보기 전환(실행 목록 | 연동 점검). lb-seg 버튼과 같은 모양의 링크 */
-.history-tabs { align-self: flex-start; }
-.lb-seg a { border-radius: 8px; padding: 6px 12px; min-height: 32px; display: inline-flex; align-items: center; font-size: 13px; color: var(--muted); text-decoration: none; }
-.lb-seg a:hover { color: var(--fg); }
-.lb-seg a[aria-current="page"] { background: var(--panel); color: var(--fg); font-weight: 700; box-shadow: 0 1px 2px rgba(20, 24, 33, 0.12); }
-/* 연동 점검 표: 모델 이름 칸만 줄바꿈하고 나머지는 한 줄(좁으면 표가 가로로 스크롤된다) */
-.check-table td:not(:first-child), .check-table th { white-space: nowrap; }
-.check-table td:first-child { min-width: 180px; }
 /* 모델 평가 현황(.ov-*): 세트별 최근 결과 카드. 순위·등급 색 없이 원값·분모·상태 배지 */
 .ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
 .ov-card { font: inherit; color: inherit; text-align: left; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }

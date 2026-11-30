@@ -324,7 +324,7 @@ describe("screen API", () => {
     assert.equal(viewer.rows[0].email, undefined);
     assert.equal(viewer.rows[0].metadata.model_url, undefined);
     assert.deepEqual(viewer.rows[0].ethics_v3.provenance.model, { name: "m1" });
-    // mock:// 주소는 연동 점검 표시에 쓰므로 남긴다
+    // mock:// 주소는 mock 배지 표시에 쓰므로 남긴다
     assert.equal(viewer.rows[1].metadata.model_url, "mock://m3");
     assert.equal(viewer.rows[1].email, undefined);
     assert.equal(viewer.sources.legacy.status, "not_connected");
