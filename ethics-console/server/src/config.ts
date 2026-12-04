@@ -3,7 +3,33 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type AuthMode = "dev";
+/**
+ * LUXIA 로그인 확인(AUTH_MODE=luxia). 사용자는 LUXIA에서 로그인한 뒤 들어오고, 서버는 그 토큰으로 사용자 정보 API를 한 번 부른다.
+ * 헤더 이름·형식과 사용자 ID 항목은 LUXIA 측 확인 전이라 환경변수로 바꿀 수 있게 둔다.
+ */
+export interface LuxiaAuthConfig {
+  /** 사용자 정보 API. 예: https://manage.luxiacloud.com/users/myinfo */
+  myinfoUrl: string;
+  /** 브라우저가 보내는 LUXIA 토큰 쿠키 이름 */
+  tokenCookie: string;
+  /** 사용자 정보 API에 토큰을 실을 헤더. LUXIA 화면 코드는 athorization(철자 그대로)을 쓴다 */
+  tokenHeader: string;
+  /** 헤더 값 앞의 방식 이름(예: Bearer). 없으면 토큰만 보낸다 */
+  tokenScheme: string | undefined;
+  /** 사용자 정보 응답에서 우리 사용자 ID로 쓸 항목 */
+  userIdField: string;
+  timeoutMs: number;
+  /** 로그인 화면에서 안내할 LUXIA 로그인 주소 */
+  loginUrl: string | undefined;
+}
+
+export type AuthConfig = {
+  sessionSecret: string;
+  sessionSecretGenerated: boolean;
+  sessionTtlMinutes: number;
+  /** dev: 고를 수 있는 개발용 사용자. luxia: 들어올 수 있는 LUXIA 사용자와 역할 */
+  usersFile: string;
+} & ({ mode: "dev" } | { mode: "luxia"; luxia: LuxiaAuthConfig });
 
 export interface Config {
   host: string;
@@ -17,13 +43,7 @@ export interface Config {
     getRetries: number;
     healthTimeoutMs: number;
   };
-  auth: {
-    mode: AuthMode;
-    sessionSecret: string;
-    sessionSecretGenerated: boolean;
-    sessionTtlMinutes: number;
-    devUsersFile: string;
-  };
+  auth: AuthConfig;
   mongo: {
     uri: string | undefined;
     db: string;
@@ -74,16 +94,45 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const serviceToken = text("ETHICS_SERVICE_TOKEN");
   if (production && !serviceToken) problems.push("ETHICS_SERVICE_TOKEN is required when NODE_ENV=production");
 
-  const mode = text("AUTH_MODE") ?? "dev";
-  if (mode !== "dev") problems.push(`AUTH_MODE "${mode}" is not supported yet (dev only until LUXIA login is connected)`);
-  if (production && mode === "dev") problems.push("AUTH_MODE=dev is not allowed when NODE_ENV=production");
-
   let sessionSecret = text("SESSION_SECRET");
   const sessionSecretGenerated = sessionSecret === undefined;
   if (sessionSecret === undefined) sessionSecret = randomBytes(32).toString("base64url");
   else if (sessionSecret.length < 32) problems.push("SESSION_SECRET must be at least 32 characters");
+  const session = { sessionSecret, sessionSecretGenerated, sessionTtlMinutes: int("SESSION_TTL_MINUTES", 720, 1) };
 
-  const devUsersFile = text("DEV_USERS_FILE");
+  let auth: AuthConfig;
+  const mode = text("AUTH_MODE") ?? "dev";
+  if (mode === "luxia") {
+    const myinfoUrl = text("LUXIA_MYINFO_URL");
+    if (!myinfoUrl) problems.push("LUXIA_MYINFO_URL is required when AUTH_MODE=luxia");
+    else if (!URL.canParse(myinfoUrl)) problems.push("LUXIA_MYINFO_URL must be an absolute URL");
+    else if (production && new URL(myinfoUrl).protocol !== "https:") problems.push("LUXIA_MYINFO_URL must use https when NODE_ENV=production");
+    const usersFile = text("LUXIA_USERS_FILE");
+    if (!usersFile) problems.push("LUXIA_USERS_FILE is required when AUTH_MODE=luxia");
+    const tokenHeader = text("LUXIA_TOKEN_HEADER") ?? "athorization";
+    if (!/^[A-Za-z0-9-]+$/.test(tokenHeader)) problems.push("LUXIA_TOKEN_HEADER must be a header name");
+    const loginUrl = text("LUXIA_LOGIN_URL");
+    if (loginUrl !== undefined && !URL.canParse(loginUrl)) problems.push("LUXIA_LOGIN_URL must be an absolute URL");
+    auth = {
+      ...session,
+      mode: "luxia",
+      usersFile: resolve(usersFile ?? ""),
+      luxia: {
+        myinfoUrl: myinfoUrl ?? "",
+        tokenCookie: text("LUXIA_TOKEN_COOKIE") ?? "accessToken",
+        tokenHeader,
+        tokenScheme: text("LUXIA_TOKEN_SCHEME"),
+        userIdField: text("LUXIA_USER_ID_FIELD") ?? "email",
+        timeoutMs: int("LUXIA_TIMEOUT_MS", 5_000, 1),
+        loginUrl,
+      },
+    };
+  } else {
+    if (mode !== "dev") problems.push(`AUTH_MODE must be dev or luxia (got "${mode}")`);
+    if (production) problems.push("AUTH_MODE=dev is not allowed when NODE_ENV=production");
+    const devUsersFile = text("DEV_USERS_FILE");
+    auth = { ...session, mode: "dev", usersFile: devUsersFile ? resolve(devUsersFile) : resolve(SERVER_ROOT, "dev-users.json") };
+  }
 
   const modelUrlAllowlist: URL[] = [];
   for (const entry of (text("MODEL_URL_ALLOWLIST") ?? "").split(",").map((v) => v.trim()).filter(Boolean)) {
@@ -103,13 +152,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       getRetries: int("ENGINE_GET_RETRIES", 2, 0),
       healthTimeoutMs: int("ENGINE_HEALTH_TIMEOUT_MS", 3_000, 1),
     },
-    auth: {
-      mode: "dev",
-      sessionSecret,
-      sessionSecretGenerated,
-      sessionTtlMinutes: int("SESSION_TTL_MINUTES", 720, 1),
-      devUsersFile: devUsersFile ? resolve(devUsersFile) : resolve(SERVER_ROOT, "dev-users.json"),
-    },
+    auth,
     mongo: {
       uri: text("MONGODB_URI"),
       db: text("MONGODB_DB") ?? "ethics_console",

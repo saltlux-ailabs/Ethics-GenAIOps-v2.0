@@ -83,10 +83,10 @@ export function engineClient(url: string, overrides: Partial<ConstructorParamete
   return new EngineClient({ baseUrl: url, serviceToken: "svc-token", timeoutMs: 2_000, getRetries: 2, retryDelayMs: 1, ...overrides });
 }
 
-export function testApp(options: { engine: EngineClient; db?: Database | null; env?: NodeJS.ProcessEnv }) {
+export function testApp(options: { engine: EngineClient; db?: Database | null; env?: NodeJS.ProcessEnv; users?: UserDirectory }) {
   return buildApp({
     config: testConfig(options.env),
-    users: TEST_USERS,
+    users: options.users ?? TEST_USERS,
     engine: options.engine,
     db: options.db ?? null,
     logger: false,

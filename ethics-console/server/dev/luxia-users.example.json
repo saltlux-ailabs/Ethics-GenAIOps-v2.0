@@ -1,0 +1,8 @@
+{
+  "_comment": "AUTH_MODE=luxia에서 들어올 수 있는 LUXIA 사용자와 역할(LUXIA_USERS_FILE). 표에 없는 계정은 막는다. id는 LUXIA_USER_ID_FIELD 값이며 이메일이면 소문자로 적는다",
+  "users": [
+    { "id": "viewer@example.com", "name": "열람자 예시", "roles": ["viewer"] },
+    { "id": "requester@example.com", "name": "요청자 예시", "roles": ["viewer", "requester"] },
+    { "id": "admin@example.com", "name": "관리자 예시", "roles": ["admin"] }
+  ]
+}

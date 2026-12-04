@@ -9,7 +9,7 @@ React 화면(web/)  ──HTTP──▶  Node.js 서버(server/)  ──서비�
 | 폴더 | 상태 (2026-10-30) |
 |---|---|
 | `server/` | N-1 골격, N-2 엔진 클라이언트, N-3 임시 인증·역할, N-4 화면용 API(레지스트리·리더보드·평가) 완료. N-5 결과 JSON 제출·N-6 승인 흐름은 2026-11-15 콘솔에서 제거(엔진 `/ethics/results` API는 남음) |
-| `web/` | 공통 셸·개발용 로그인, ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트. 연동 점검(`/history/checks`)은 2026-11-26 제거. ETH-07 결과 제출·검토는 2026-11-15 제거. ETH-05는 "준비 중" 화면. 다이퀘스트 Router·DataOps 연동은 2026-11-03 제거 |
+| `web/` | 공통 셸·로그인(개발용 사용자 고르기 또는 LUXIA 로그인 확인), ETH-01 리더보드, ETH-02 평가 요청, ETH-03 평가 이력, ETH-04 리포트. 연동 점검(`/history/checks`)은 2026-11-26 제거. ETH-07 결과 제출·검토는 2026-11-15 제거. ETH-05는 "준비 중" 화면. 다이퀘스트 Router·DataOps 연동은 2026-11-03 제거 |
 
 개발 계획: `C:/SaltLux/사회윤리/output/LUXIA_프론트·백엔드_개발계획_20261030.md` 단계 2.
 
@@ -41,7 +41,7 @@ npm run build     # dist/ (git 제외)
 
 - 엔진 타입은 `server/src/engine/ethics-api.ts`를 타입으로만 가져온다(번들에 들어가지 않음).
 - 화면은 서버 응답을 그대로 표시하고 점수·규칙을 다시 계산하지 않는다. 행을 어느 구역·순서로 보일지만 `web/src/lib/leaderboard.ts`에서 정한다.
-- 개발용 로그인 토큰은 sessionStorage(탭을 닫으면 사라짐), 저장소를 못 쓰면 메모리에 둔다.
+- 로그인 토큰(dev·luxia 같음)은 sessionStorage(탭을 닫으면 사라짐), 저장소를 못 쓰면 메모리에 둔다.
 
 ## server API (현재)
 
@@ -49,8 +49,10 @@ npm run build     # dist/ (git 제외)
 |---|---|---|
 | `GET /api/health/live` | 불필요 | 프로세스 확인 |
 | `GET /api/health` | 불필요 | 엔진(`/ethics/modules`로 연결·서비스 토큰 확인)과 MongoDB 상태. 하나라도 실패하면 503 `degraded` |
-| `GET /api/auth/dev-users` | 불필요 | 임시 인증에서 고를 수 있는 개발용 사용자 |
-| `POST /api/auth/dev-login` | 불필요 | `{ "userId" }` → `{ token, expiresAt, user }`. 이후 `Authorization: Bearer <token>` |
+| `GET /api/auth/mode` | 불필요 | `{ mode: "dev" \| "luxia", loginUrl }`. 화면이 어떤 로그인을 쓸지 정한다 |
+| `GET /api/auth/dev-users` | 불필요 | (dev만) 임시 인증에서 고를 수 있는 개발용 사용자 |
+| `POST /api/auth/dev-login` | 불필요 | (dev만) `{ "userId" }` → `{ token, expiresAt, user }`. 이후 `Authorization: Bearer <token>` |
+| `POST /api/auth/luxia-login` | 불필요 | (luxia만) 본문 없음. LUXIA 토큰 쿠키를 확인해 `{ token, expiresAt, user }`. 쿠키 없음·만료 401 `luxia_login_required`, 사용자 표에 없음 403, LUXIA 장애 502 |
 | `GET /api/me` | 필요 | 사용자·역할·권한 목록 |
 | `GET /api/modules` | `registry:read` | 엔진 모듈 연동 상태를 그대로 전달 |
 | `GET /api/benchmarks?modality=&include_hidden=` | `registry:read` (숨긴 세트는 `registry:hidden`) | 평가 세트 레지스트리 |
@@ -73,7 +75,8 @@ npm run build     # dist/ (git 제외)
   - 모든 호출에 `X-Ethics-Service-Token`, 사용자 요청이면 `X-Ethics-Actor`(로그인 사용자 ID)를 붙인다.
   - 조회(GET)만 연결 실패·시간 초과·502/503/504에서 재시도한다(`ENGINE_GET_RETRIES`). POST는 재시도하지 않는다.
   - 엔진의 4xx(검증 실패·없음·충돌)는 상태와 `detail`을 그대로 넘긴다. 엔진 401/403은 502 `engine_auth_failed`, 5xx는 502 `engine_error`(내부 메시지는 숨김), 연결 실패는 503, 시간 초과는 504.
-- **임시 인증 (`AUTH_MODE=dev`, 결정 D-3):** `dev-users.json`의 사용자를 골라 로그인한다(비밀번호 없음). 토큰은 `SESSION_SECRET`으로 서명하고, 역할은 요청마다 사용자 목록에서 다시 읽는다. `NODE_ENV=production`에서는 dev 인증으로 시작하지 않는다. LUXIA 로그인 방식을 받으면 `src/auth/`만 바꾼다.
+- **임시 인증 (`AUTH_MODE=dev`, 결정 D-3):** `dev-users.json`의 사용자를 골라 로그인한다(비밀번호 없음). 토큰은 `SESSION_SECRET`으로 서명하고, 역할은 요청마다 사용자 목록에서 다시 읽는다. `NODE_ENV=production`에서는 dev 인증으로 시작하지 않는다.
+- **LUXIA 로그인 (`AUTH_MODE=luxia`, `src/auth/luxia.ts`, LUXIA 측 명세 확인 전 골격):** 사용자는 LUXIA에서 로그인하고 플랫폼 버튼으로 새 창을 연다. 화면이 `POST /api/auth/luxia-login`을 부르면 서버가 `accessToken` 쿠키(우리 서비스가 `*.luxiacloud.com` 하위 도메인일 때 함께 옴)로 LUXIA 사용자 정보 API(`LUXIA_MYINFO_URL`)를 한 번 부르고, 사용자 ID를 `LUXIA_USERS_FILE` 표에서 찾아 우리 세션 토큰을 준다. 그 뒤 요청은 dev와 같다. LUXIA 토큰은 저장·기록하지 않고, 서명 비밀키와 refreshToken은 받지 않는다. 헤더 이름·형식과 사용자 ID 항목은 환경변수로 바꾼다(`.env.example`). 로컬 확인은 `npm run mock:luxia`(토큰 `mock:<이메일>`).
 - **역할·권한 (`src/auth/roles.ts`, 개발 초안):** 열람자·요청자·승인자·관리자. 기능별 허용 역할 표 하나로 관리하고, 관리자는 모든 권한을 가진다. 공개범위 `internal` 결과는 본인과 `internal:read`(승인자·관리자)만 본다(COM-04). LUXIA 권한 체계를 받으면 표를 맞춘다.
 - **경로는 기본 로그인 필요.** 로그인 전에 열어야 하는 경로만 route config에 `public: true`를 둔다.
 - **MongoDB:** `MONGODB_URI`가 있으면 헬스체크에서 ping한다. 감사 로그·승인 이력 저장(N-6·N-7)은 아직 없다.
