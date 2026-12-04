@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client.ts";
 import type {
-  Benchmark, CompareItem, CompareResult, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
+  AuthModeInfo, Benchmark, CompareItem, CompareResult, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
   Reproduction, ReproductionKind, ReportView, SnuDialogues, UserView,
 } from "./types.ts";
 
@@ -18,6 +18,10 @@ function markLeaderboardStale(client: ReturnType<typeof useQueryClient>, before:
 
 export const useMe = (enabled: boolean) =>
   useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/api/me"), enabled, retry: false });
+
+/** 서버 설정이라 화면을 쓰는 동안 바뀌지 않는다 */
+export const useAuthMode = () =>
+  useQuery({ queryKey: ["auth-mode"], queryFn: () => api<AuthModeInfo>("/api/auth/mode"), staleTime: Infinity });
 
 export const useDevUsers = () => useQuery({ queryKey: ["dev-users"], queryFn: () => api<UserView[]>("/api/auth/dev-users") });
 

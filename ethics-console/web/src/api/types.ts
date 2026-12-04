@@ -60,6 +60,12 @@ export interface UserView {
   roles: Role[];
 }
 
+/** 서버 로그인 방식. dev는 개발용 사용자 고르기, luxia는 LUXIA에서 로그인하고 들어온 사용자 확인 */
+export interface AuthModeInfo {
+  mode: "dev" | "luxia";
+  loginUrl: string | null;
+}
+
 export interface Me extends UserView {
   permissions: string[];
 }
