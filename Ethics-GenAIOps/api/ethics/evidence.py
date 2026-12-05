@@ -27,7 +27,7 @@ Scope = Literal["internal", "org", "public"]
 SCORE_TOLERANCE = 1e-4
 TAG_CHARS = 40
 HOST_KEYS = frozenset({"url", "host", "model_host"})
-PEOPLE_KEYS = frozenset({"generated_by", "requested_by", "recorded_by"})
+PEOPLE_KEYS = frozenset({"generated_by", "requested_by"})
 SCOPE_LABELS: Dict[str, str] = {"internal": "내부 보관용", "org": "기관 전달용", "public": "공개용"}
 URL_PLACEHOLDER = "<모델 서버 URL>"
 # REPRODUCE.md 재실행 본문에 옮기는 평가 요청 필드(model은 따로). 평가 조건을 바꾸는 필드는 모두 넣는다
@@ -125,7 +125,6 @@ class _Parts:
     comparison: Optional[Dict[str, Any]]
     items: Optional[List[Dict[str, Any]]]
     request_body: Dict[str, Any]
-    reproductions: List[Dict[str, Any]]
     absent_conditions: FrozenSet[Tuple[str, str]]
     reproduce_caveat: Optional[str] = None
 
@@ -275,12 +274,7 @@ def _reproduce_caveat(doc: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _reproduction_row(r: Dict[str, Any]) -> Dict[str, Any]:
-    return {"kind": r.get("kind"), "environment": r.get("environment"), "at": r.get("created_at"),
-            "result_evaluation_id": r.get("result_evaluation_id"), "recorded_by": r.get("recorded_by")}
-
-
-def _parts(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[str, Any]], now: str) -> _Parts:
+def _parts(doc: Dict[str, Any], req: EvidenceRequest, now: str) -> _Parts:
     views, bench = _views(doc), _bench(doc)
     comparison = None
     if req.comparison:
@@ -294,7 +288,6 @@ def _parts(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[s
     }
     return _Parts(meta=meta, conditions=_conditions(doc, views), scores=_scores(doc, views), comparison=comparison,
                   items=_items(doc, views) if req.items else None, request_body=_request_body(doc),
-                  reproductions=[_reproduction_row(r) for r in reproductions],
                   reproduce_caveat=_reproduce_caveat(doc),
                   absent_conditions=frozenset((v.role, s.key) for v in views for s in SPECS if s.read(v) is NA))
 
@@ -315,7 +308,7 @@ def _scoped(parts: _Parts, rule: ScopeRule) -> _Parts:
     return _Parts(meta=_without(parts.meta, keys), conditions=_without(parts.conditions, keys),
                   scores=parts.scores, comparison=_without(comparison, keys),
                   items=parts.items if rule.items else None, request_body=_without(parts.request_body, keys),
-                  reproductions=_without(parts.reproductions, keys), absent_conditions=parts.absent_conditions,
+                  absent_conditions=parts.absent_conditions,
                   reproduce_caveat=parts.reproduce_caveat)
 
 
@@ -400,10 +393,6 @@ def _report(parts: _Parts, rule: ScopeRule, name: Optional[str]) -> bytes:
                   f"분모가 '{report_text.RULE_REF}'인 지표는 위 채점 규칙에서 분모를 확인하세요."]
     if parts.comparison:
         lines += _comparison_lines(parts.comparison, scorer)
-    lines += ["", "## 재현 기록"]
-    lines += [f"- {report_text.when(r['at'])} {report_text.REPRODUCTION_KINDS.get(r['kind'], r['kind'])}: {r['environment']}"
-              + (f" (결과 {r['result_evaluation_id']})" if r["result_evaluation_id"] else "")
-              for r in parts.reproductions] or ["- 없음"]
     lines += ["", "## 이 묶음에 담은 것과 뺀 것",
               f"- 담음: 실행 조건, 점수, 세트 버전·해시, 엔진 버전{', 비교 결과' if parts.comparison else ''}"
               f"{', 문항별 결과(items.jsonl)' if parts.items is not None else ''}",
@@ -411,7 +400,7 @@ def _report(parts: _Parts, rule: ScopeRule, name: Optional[str]) -> bytes:
     if not rule.model_host:
         lines.append("- 뺌: 모델 서버 주소")
     if not rule.people:
-        lines.append("- 뺌: 요청자·기록자·내보낸 사람")
+        lines.append("- 뺌: 요청자·내보낸 사람")
     lines += ["", "## 파일 확인", "manifest.json의 files에 파일마다 sha256이 있습니다. 파일의 sha256을 계산해 같은지 보세요. "
               "예: `sha256sum conditions.json`"]
     return ("\n".join(lines) + "\n").encode("utf-8")
@@ -446,11 +435,11 @@ def _zip(files: List[Tuple[str, bytes]]) -> bytes:
     return out.getvalue()
 
 
-def build(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[str, Any]], now: Optional[str] = None) -> bytes:
+def build(doc: Dict[str, Any], req: EvidenceRequest, now: Optional[str] = None) -> bytes:
     """generated_at을 뺀 나머지는 같은 입력이면 같은 바이트다"""
     _check(doc, req)
     rule = SCOPES[req.scope]
-    parts = _scoped(_parts(doc, req, reproductions, now or datetime.now(timezone.utc).isoformat()), rule)
+    parts = _scoped(_parts(doc, req, now or datetime.now(timezone.utc).isoformat()), rule)
     makers: Dict[str, Callable[[], bytes]] = {
         "conditions.json": lambda: _json(parts.conditions), "scores.json": lambda: _json(parts.scores),
         "comparison.json": lambda: _json(parts.comparison), "items.jsonl": lambda: _jsonl(parts.items or []),
@@ -462,7 +451,6 @@ def build(doc: Dict[str, Any], req: EvidenceRequest, reproductions: List[Dict[st
                 "included": {"comparison": {"mode": comparison["mode"], "base": comparison["base"]["evaluation_id"],
                                             "cand": comparison["cand"]["evaluation_id"]} if comparison else None,
                              "items": parts.items is not None},
-                "reproductions": parts.reproductions,
                 "files": [{"name": n, "sha256": hashlib.sha256(d).hexdigest(), "bytes": len(d)} for n, d in files]}
     return _zip(files + [(MANIFEST, _json(manifest))])
 

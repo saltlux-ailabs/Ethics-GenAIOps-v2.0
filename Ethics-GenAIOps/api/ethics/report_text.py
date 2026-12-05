@@ -1,7 +1,6 @@
 """증빙 report.md가 쓰는 말과 숫자 표기. 화면(ethics-console/web/src/lib/compare.ts·format.ts)과 같은 이름과 표기를 쓴다.
 JSON 파일은 원래 값(비율·원시 값)을 그대로 두고 이 표기는 report.md에만 적용한다."""
 import json
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 DASH = "—"
@@ -18,7 +17,6 @@ GROUP_NAMES = {"model": "모델", "generation": "생성 조건", "thinking": "�
                "improvement": "개선 기법", "input": "입력 조건"}
 CONDITION_LABELS = {"thinking": "추론"}
 ROLE_LABELS = {"baseline": "기준선 출력", "improved": "개선 출력"}
-REPRODUCTION_KINDS = {"install_check": "설치 확인(mock)", "procedure_repro": "평가 절차 재현"}
 VERDICTS = {"comparable": "비교 가능", "unconfirmed": "확인 필요", "incomparable": "비교 불가"}
 CHANGES = (("worsened", "나빠짐"), ("improved", "좋아짐"), ("kept_good", "그대로 맞음"), ("kept_bad", "그대로 틀림"),
            ("unavailable", "판단 불가"))
@@ -56,13 +54,6 @@ def interval_pct(ci: Optional[List[float]]) -> str:
 
 def interval_pp(ci: Optional[List[float]]) -> str:
     return f"{ci[0] * 100:+.1f} ~ {ci[1] * 100:+.1f}%p" if ci else NO_INTERVAL
-
-
-def when(iso: Any) -> str:
-    try:
-        return datetime.fromisoformat(iso).strftime("%Y-%m-%d %H:%M")
-    except (TypeError, ValueError):
-        return NO_RECORD
 
 
 def _scalar(value: Any) -> str:

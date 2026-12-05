@@ -620,7 +620,6 @@ button.cmp-seg:hover { filter: brightness(0.9); }
 .ev-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .choice > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .nowrap { white-space: nowrap; }
-.btn.ev-danger { background: var(--bad); color: #fff; }
 .kv .badge { white-space: normal; overflow-wrap: anywhere; }
 .lb-view-icon { width: 18px; height: 18px; flex: none; }
 .lb-display-nav { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }

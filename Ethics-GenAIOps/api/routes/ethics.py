@@ -12,7 +12,7 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from api.ethics import compare as run_compare
-from api.ethics import evidence, reproductions
+from api.ethics import evidence
 from api.ethics import keti_bench, registry, snu_multiturn, value_judgment
 from api.ethics import results as results_service
 from api.ethics import value_judgment_report as ku_report
@@ -342,43 +342,13 @@ def evaluation_evidence(evaluation_id: str, scope: evidence.Scope = Query(...),
             if base is None:
                 raise HTTPException(status_code=404, detail=f"evaluation not found: {compare_base}")
             comparison = (*run_compare.views_of_runs(base, doc), "runs")
-        body = evidence.build(doc, evidence.EvidenceRequest(scope, comparison, items, generated_by),
-                              reproductions.listing(doc))
+        body = evidence.build(doc, evidence.EvidenceRequest(scope, comparison, items, generated_by))
     except evidence.BadEvidenceRequest as e:
         raise HTTPException(status_code=400, detail=str(e))
     except (evidence.NotExportable, run_compare.NotComparable) as e:
         raise HTTPException(status_code=409, detail=str(e))
     return Response(body, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="evidence-{evaluation_id}-{scope}.zip"'})
-
-
-@router.get("/evaluations/{evaluation_id}/reproductions", response_model=List[reproductions.Reproduction],
-            summary="재현 기록 (최신순)",
-            description="result_found는 결과 평가가 이 저장소의 같은 세트 완료 실행인지. 없는 평가 404. 접근 제어는 Node.js 화면 API가 맡는다.")
-def list_reproductions(evaluation_id: str) -> List[Dict[str, Any]]:
-    return reproductions.listing(_run(evaluation_id))
-
-
-@router.post("/evaluations/{evaluation_id}/reproductions", response_model=reproductions.Reproduction,
-             status_code=status.HTTP_201_CREATED, summary="재현 기록 추가",
-             description="recorded_by는 X-Ethics-Actor. 절차 재현(procedure_repro)은 결과 평가 ID 필요, 결과가 원 실행과 같거나 "
-                         "이 저장소의 다른 세트 실행이면 400(이 저장소에 없으면 그대로 저장하고 result_found false). 없는 평가 404.")
-def add_reproduction(evaluation_id: str, req: reproductions.ReproductionRequest,
-                     recorded_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
-    run = _run(evaluation_id)
-    try:
-        return reproductions.add(run, req, recorded_by)
-    except reproductions.InvalidReproduction as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.delete("/evaluations/{evaluation_id}/reproductions/{reproduction_id}", status_code=status.HTTP_204_NO_CONTENT,
-               summary="재현 기록 삭제", description="목록에서 뺀다(문서에는 삭제 표시만 남김). 없는 평가·기록 404. 권한은 Node.js 화면 API가 확인한다.")
-def delete_reproduction(evaluation_id: str, reproduction_id: str) -> None:
-    try:
-        reproductions.remove(_run(evaluation_id), reproduction_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="reproduction not found")
 
 
 def _ku_evaluation(evaluation_id: str) -> Tuple[Dict[str, Any], value_judgment.Dataset]:
