@@ -44,14 +44,6 @@ export interface EvidenceOptions {
   scopes: EvidenceScopeOption[];
 }
 
-export type ReproductionKind = Schemas["Reproduction"]["kind"];
-export type Reproduction = Omit<Schemas["Reproduction"], "result_found" | "recorded_by" | "result_evaluation_id"> & {
-  recorded_by: string | null;
-  result_evaluation_id: string | null;
-  result_link: boolean;
-  can_delete: boolean;
-};
-
 export type Role = "viewer" | "requester" | "approver" | "admin";
 
 export interface UserView {
