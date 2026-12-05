@@ -53,7 +53,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerErrorHandling(app);
   registerAuth(app, { secret: config.auth.sessionSecret, users: deps.users });
   registerHealthRoutes(app, { engine, db, healthTimeoutMs: config.engine.healthTimeoutMs, version: VERSION });
-  registerAuthRoutes(app, { users: deps.users, secret: config.auth.sessionSecret, ttlMinutes: config.auth.sessionTtlMinutes });
+  registerAuthRoutes(app, { users: deps.users, auth: config.auth });
   registerRegistryRoutes(app, { engine });
   registerLeaderboardRoutes(app, { engine, publicCategorySets: config.publicCategorySets });
   registerEvaluationRoutes(app, { engine, config });

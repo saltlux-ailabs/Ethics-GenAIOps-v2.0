@@ -1,5 +1,6 @@
 // LUXIA Playground 셸 모양(상단 바 + 좌측 메뉴 그룹)을 따른 화면 틀. LUXIA 셸로 옮길 때는 메뉴 항목과 <Outlet />만 가져간다
 import { NavLink, Outlet, useLocation } from "react-router";
+import { useAuthMode } from "../api/hooks.ts";
 import { useSession } from "../auth/session.tsx";
 import { PageBack } from "./PageBack.tsx";
 
@@ -17,6 +18,8 @@ function Group({ name, color }: { name: string; color: string }) {
 
 export function Shell() {
   const { me, logout } = useSession();
+  // LUXIA 로그인으로 들어오면 사용자는 LUXIA 계정으로 정해지므로 바꾸는 버튼을 두지 않는다
+  const devLogin = useAuthMode().data?.mode === "dev";
   const location = useLocation();
   return (
     <>
@@ -28,7 +31,7 @@ export function Shell() {
             <span className="user-chip">
               <b>{me.name}</b>
               <span>{me.roles.map((r) => ROLE_LABELS[r] ?? r).join("·")}</span>
-              <button type="button" className="chip-btn" onClick={logout}>사용자 바꾸기</button>
+              {devLogin && <button type="button" className="chip-btn" onClick={logout}>사용자 바꾸기</button>}
             </span>
           )}
         </div>

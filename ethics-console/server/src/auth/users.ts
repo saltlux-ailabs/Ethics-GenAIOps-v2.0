@@ -1,10 +1,10 @@
-// 임시 인증용 사용자 목록 (dev-users.json). 비밀번호는 없다
+// 사용자 목록과 역할. AUTH_MODE=dev는 고를 수 있는 개발용 사용자(dev-users.json), luxia는 들어올 수 있는 LUXIA 사용자(LUXIA_USERS_FILE)
 import { readFile } from "node:fs/promises";
 import { ConfigError } from "../config.ts";
 import { ROLES, type AuthUser, type Role } from "./roles.ts";
 
 // 엔진의 X-Ethics-Actor 형식과 같다
-const USER_ID = /^[A-Za-z0-9_.@+-]{1,128}$/;
+export const USER_ID = /^[A-Za-z0-9_.@+-]{1,128}$/;
 
 export class UserDirectory {
   readonly #users: Map<string, AuthUser>;
@@ -22,7 +22,7 @@ export class UserDirectory {
   }
 }
 
-export function parseUsers(data: unknown, source = "dev users"): AuthUser[] {
+export function parseUsers(data: unknown, source = "users file"): AuthUser[] {
   const problems: string[] = [];
   const entries = data !== null && typeof data === "object" && "users" in data ? (data as { users: unknown }).users : undefined;
   if (!Array.isArray(entries) || entries.length === 0) throw new ConfigError([`${source}: "users" must be a non-empty array`]);
@@ -55,7 +55,7 @@ export async function loadUserDirectory(file: string): Promise<UserDirectory> {
   try {
     data = JSON.parse(await readFile(file, "utf8"));
   } catch (error) {
-    throw new ConfigError([`cannot read DEV_USERS_FILE ${file}: ${(error as Error).message}`]);
+    throw new ConfigError([`cannot read users file ${file}: ${(error as Error).message}`]);
   }
   return new UserDirectory(parseUsers(data, file));
 }

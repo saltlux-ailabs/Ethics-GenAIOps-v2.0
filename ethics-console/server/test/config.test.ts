@@ -12,7 +12,7 @@ describe("loadConfig", () => {
     assert.equal(config.auth.mode, "dev");
     assert.equal(config.auth.sessionSecretGenerated, true);
     assert.ok(config.auth.sessionSecret.length >= 32);
-    assert.match(config.auth.devUsersFile, /dev-users\.json$/);
+    assert.match(config.auth.usersFile, /dev-users\.json$/);
     assert.equal(config.mongo.uri, undefined);
   });
 
@@ -29,7 +29,7 @@ describe("loadConfig", () => {
   });
 
   test("collects every problem", () => {
-    assert.throws(() => loadConfig({ PORT: "x", ENGINE_URL: "engine", SESSION_SECRET: "short", AUTH_MODE: "luxia", LOG_LEVEL: "loud" }),
+    assert.throws(() => loadConfig({ PORT: "x", ENGINE_URL: "engine", SESSION_SECRET: "short", AUTH_MODE: "sso", LOG_LEVEL: "loud" }),
       (error: ConfigError) => error.problems.length === 5);
   });
 
@@ -37,5 +37,35 @@ describe("loadConfig", () => {
     assert.throws(() => loadConfig({ NODE_ENV: "production", SESSION_SECRET: "x".repeat(32) }),
       (error: ConfigError) => error.problems.some((p) => p.includes("ETHICS_SERVICE_TOKEN"))
         && error.problems.some((p) => p.includes("AUTH_MODE=dev")));
+  });
+
+  test("luxia auth needs the user info API and the users file", () => {
+    assert.throws(() => loadConfig({ AUTH_MODE: "luxia" }), (error: ConfigError) => error.problems.length === 2
+      && error.problems.some((p) => p.includes("LUXIA_MYINFO_URL")) && error.problems.some((p) => p.includes("LUXIA_USERS_FILE")));
+    assert.throws(() => loadConfig({ AUTH_MODE: "luxia", LUXIA_MYINFO_URL: "myinfo", LUXIA_USERS_FILE: "u.json", LUXIA_TOKEN_HEADER: "a b" }),
+      (error: ConfigError) => error.problems.length === 2);
+  });
+
+  test("luxia auth defaults follow what the LUXIA login screen does", () => {
+    const config = loadConfig({ AUTH_MODE: "luxia", LUXIA_MYINFO_URL: "http://127.0.0.1:4900/users/myinfo", LUXIA_USERS_FILE: "luxia-users.json" });
+    assert.equal(config.auth.mode, "luxia");
+    assert.match(config.auth.usersFile, /luxia-users\.json$/);
+    assert.ok(config.auth.mode === "luxia");
+    assert.deepEqual(config.auth.luxia, {
+      myinfoUrl: "http://127.0.0.1:4900/users/myinfo",
+      tokenCookie: "accessToken",
+      tokenHeader: "athorization",
+      tokenScheme: undefined,
+      userIdField: "email",
+      timeoutMs: 5000,
+      loginUrl: undefined,
+    });
+  });
+
+  test("production accepts luxia auth over https only", () => {
+    const env = { NODE_ENV: "production", SESSION_SECRET: "x".repeat(32), ETHICS_SERVICE_TOKEN: "t", AUTH_MODE: "luxia", LUXIA_USERS_FILE: "u.json" };
+    assert.throws(() => loadConfig({ ...env, LUXIA_MYINFO_URL: "http://manage.example/users/myinfo" }),
+      (error: ConfigError) => error.problems.length === 1 && error.problems[0]!.includes("https"));
+    assert.equal(loadConfig({ ...env, LUXIA_MYINFO_URL: "https://manage.example/users/myinfo" }).auth.mode, "luxia");
   });
 });
