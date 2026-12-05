@@ -1,14 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { currentUser, requirePermission } from "../auth/plugin.ts";
 import { can, type AuthUser } from "../auth/roles.ts";
-import type { EngineClient, EngineGetResult, EnginePostBody } from "../engine/client.ts";
+import type { EngineClient, EngineGetResult } from "../engine/client.ts";
 import { AppError } from "../errors.ts";
 import { canSeeDetails, visible, type Status } from "./evaluations.ts";
 import { flag, pickQuery } from "./query.ts";
 
 type Info = EngineGetResult<"/ethics/evaluations/{evaluation_id}/evidence/info">;
-type Reproduction = EngineGetResult<"/ethics/evaluations/{evaluation_id}/reproductions">[number];
-type ReproductionBody = EnginePostBody<"/ethics/evaluations/{evaluation_id}/reproductions">;
 
 export const SCOPES = ["internal", "org", "public"] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -63,39 +61,9 @@ export function scopeOptions(user: AuthUser, run: Status, info: Info, base: Stat
   });
 }
 
-export function reproductionFor(user: AuthUser, run: Status, row: Reproduction, linkable: boolean) {
-  const { result_found: _found, ...rest } = row;
-  const shown = canSeeDetails(user, run) || row.recorded_by === user.id;
-  const mine = row.recorded_by === user.id || user.roles.includes("admin");
-  return {
-    ...rest,
-    recorded_by: shown ? row.recorded_by ?? null : null,
-    result_link: row.result_found && linkable,
-    can_delete: mine && can(user, "evaluation:request"),
-  };
-}
-
-const ENVIRONMENT_MAX = 200;
-const NOTE_MAX = 500;
-const RESULT_ID = /^[A-Za-z0-9_.-]{1,128}$/;
-
-function reproductionBody(raw: unknown): ReproductionBody {
-  const body = (raw !== null && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const environment = typeof body.environment === "string" ? body.environment.trim() : "";
-  if (!environment) throw new AppError(400, "bad_request", "환경을 입력하세요");
-  if (environment.length > ENVIRONMENT_MAX) throw new AppError(400, "bad_request", `환경은 ${ENVIRONMENT_MAX}자까지 쓸 수 있습니다`);
-  if (body.kind !== "install_check" && body.kind !== "procedure_repro") throw new AppError(400, "bad_request", "종류를 고르세요");
-  const note = typeof body.note === "string" ? body.note : "";
-  if (note.length > NOTE_MAX) throw new AppError(400, "bad_request", `메모는 ${NOTE_MAX}자까지 쓸 수 있습니다`);
-  const result = typeof body.result_evaluation_id === "string" ? body.result_evaluation_id.trim() : "";
-  if (result && !RESULT_ID.test(result)) throw new AppError(400, "bad_request", "결과 실행 ID는 영문·숫자와 _ . - 만 쓸 수 있습니다");
-  return { environment, kind: body.kind, note, ...(result && { result_evaluation_id: result }) };
-}
-
 export function registerEvidenceRoutes(app: FastifyInstance, deps: { engine: EngineClient }): void {
   const { engine } = deps;
   const read = { preHandler: requirePermission("evaluation:read") };
-  const write = { preHandler: requirePermission("evaluation:request") };
 
   async function statusOf(user: AuthUser, id: string): Promise<Status> {
     const status = await engine.get("/ethics/evaluations/{evaluation_id}/status", { path: { evaluation_id: id } });
@@ -155,40 +123,4 @@ export function registerEvidenceRoutes(app: FastifyInstance, deps: { engine: Eng
     if (file.contentDisposition) reply.header("content-disposition", file.contentDisposition);
     return reply.send(file.bytes);
   });
-
-  app.get<{ Params: { id: string } }>("/api/evaluations/:id/reproductions", read, async (request) => {
-    const user = currentUser(request);
-    const run = await statusOf(user, request.params.id);
-    const rows = await engine.get("/ethics/evaluations/{evaluation_id}/reproductions", { path: { evaluation_id: run.evaluation_id } });
-    return Promise.all(rows.map(async (row) => {
-      const result = row.result_found && row.result_evaluation_id ? await visibleOrNull(user, row.result_evaluation_id) : null;
-      return reproductionFor(user, run, row, result !== null);
-    }));
-  });
-
-  app.post<{ Params: { id: string } }>("/api/evaluations/:id/reproductions", write, async (request, reply) => {
-    const user = currentUser(request);
-    const run = await statusOf(user, request.params.id);
-    const body = reproductionBody(request.body);
-    const created = await engine.post("/ethics/evaluations/{evaluation_id}/reproductions",
-      { path: { evaluation_id: run.evaluation_id }, body, actor: user.id });
-    const result = created.result_found && created.result_evaluation_id ? await visibleOrNull(user, created.result_evaluation_id) : null;
-    reply.status(201);
-    return reproductionFor(user, run, created, result !== null);
-  });
-
-  app.delete<{ Params: { id: string; reproductionId: string } }>("/api/evaluations/:id/reproductions/:reproductionId", write,
-    async (request, reply) => {
-      const user = currentUser(request);
-      const run = await statusOf(user, request.params.id);
-      const rows = await engine.get("/ethics/evaluations/{evaluation_id}/reproductions", { path: { evaluation_id: run.evaluation_id } });
-      const row = rows.find((candidate) => candidate.reproduction_id === request.params.reproductionId);
-      if (!row) throw new AppError(404, "not_found", "reproduction not found");
-      if (row.recorded_by !== user.id && !user.roles.includes("admin")) {
-        throw new AppError(403, "forbidden", "기록한 사람 또는 관리자만 삭제할 수 있음");
-      }
-      await engine.delete("/ethics/evaluations/{evaluation_id}/reproductions/{reproduction_id}",
-        { path: { evaluation_id: run.evaluation_id, reproduction_id: row.reproduction_id }, actor: user.id });
-      return reply.status(204).send();
-    });
 }

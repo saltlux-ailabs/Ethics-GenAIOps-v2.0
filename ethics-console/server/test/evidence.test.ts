@@ -26,19 +26,12 @@ const SCOPE_ITEMS = { internal: true, org: true, public: false };
 
 let publicAllowed = false;
 let baselineOf: string | null = null;
-let reproductions: Record<string, unknown>[] = [];
-let posted: unknown[] = [];
-
-function reproduction(id: string, recordedBy: string | null, result: string | null, found: boolean) {
-  return { reproduction_id: id, evaluation_id: "ev-mine", environment: "KETI 서버", kind: result ? "procedure_repro" : "install_check",
-           result_evaluation_id: result, note: "", recorded_by: recordedBy, created_at: "2026-11-20T01:00:00+00:00", result_found: found };
-}
 
 function handler(req: RecordedRequest, res: Parameters<Parameters<FakeEngine["handle"]>[0]>[1]) {
   const url = new URL(req.url, "http://engine");
-  const match = /^\/ethics\/evaluations\/([^/]+)\/(status|evidence\/info|evidence|reproductions)(?:\/([^/]+))?$/.exec(url.pathname);
+  const match = /^\/ethics\/evaluations\/([^/]+)\/(status|evidence\/info|evidence)$/.exec(url.pathname);
   if (!match) return json(res, 404, { detail: "Not Found" });
-  const [, id = "", part, record] = match;
+  const [, id = "", part] = match;
   const found = EVALUATIONS.get(id);
   if (!found) return json(res, 404, { detail: `evaluation not found: ${id}` });
   if (part === "status") return json(res, 200, found);
@@ -49,17 +42,6 @@ function handler(req: RecordedRequest, res: Parameters<Parameters<FakeEngine["ha
   if (part === "evidence") {
     res.writeHead(200, { "content-type": "application/zip", "content-disposition": DISPOSITION });
     return void res.end(ZIP);
-  }
-  if (req.method === "GET") return json(res, 200, reproductions);
-  if (req.method === "POST") {
-    const body = JSON.parse(req.body) as Record<string, unknown>;
-    posted.push({ body, actor: req.headers["x-ethics-actor"] });
-    return json(res, 201, { ...reproduction("rp-new", String(req.headers["x-ethics-actor"]), (body.result_evaluation_id as string) ?? null, false), ...body });
-  }
-  if (req.method === "DELETE" && record) {
-    reproductions = reproductions.filter((row) => row.reproduction_id !== record);
-    res.writeHead(204);
-    return void res.end();
   }
   json(res, 404, { detail: "Not Found" });
 }
@@ -81,8 +63,6 @@ describe("evidence routes", () => {
     engine.requests.length = 0;
     publicAllowed = false;
     baselineOf = null;
-    posted = [];
-    reproductions = [];
   });
   after(async () => {
     await app.close();
@@ -209,87 +189,6 @@ describe("evidence routes", () => {
       assert.equal(res.statusCode, 409);
       assert.equal(res.json().error.message, "완료된 평가만 내보낼 수 있습니다");
       engine.handle(handler);
-    });
-  });
-
-  describe("reproductions", () => {
-    const list = async (user: string) => (await get(user, "/api/evaluations/ev-mine/reproductions")).json() as Record<string, unknown>[];
-
-    test("recorded_by is hidden unless the viewer sees details or recorded it", async () => {
-      reproductions = [reproduction("rp-1", "dev-approver", null, false), reproduction("rp-2", "dev-viewer", null, false)];
-      assert.deepEqual((await list("dev-requester")).map((r) => r.recorded_by), ["dev-approver", "dev-viewer"]);
-      assert.deepEqual((await list("dev-approver")).map((r) => r.recorded_by), ["dev-approver", "dev-viewer"]);
-      assert.deepEqual((await list("dev-viewer")).map((r) => r.recorded_by), [null, "dev-viewer"]);
-    });
-
-    test("result_link only for a found result the user can see", async () => {
-      reproductions = [reproduction("rp-1", "x", "ev-other", true), reproduction("rp-2", "x", "ev-hidden", true),
-                       reproduction("rp-3", "x", "ev-elsewhere", false), reproduction("rp-4", "x", null, false)];
-      const rows = await list("dev-requester");
-      assert.deepEqual(rows.map((r) => r.result_link), [true, false, false, false]);
-      assert.deepEqual(rows.map((r) => r.result_evaluation_id), ["ev-other", "ev-hidden", "ev-elsewhere", null]);
-      assert.ok(rows.every((r) => !("result_found" in r)));
-      assert.equal((await list("dev-approver"))[1]?.result_link, true);
-    });
-
-    test("a run the user cannot see has no list", async () => {
-      assert.equal((await get("dev-requester", "/api/evaluations/ev-hidden/reproductions")).statusCode, 404);
-    });
-
-    test("only evaluation:request adds, with the actor, and a bad body is refused before the engine", async () => {
-      const add = (user: string, payload: unknown) =>
-        app.inject({ method: "POST", url: "/api/evaluations/ev-mine/reproductions", headers: headers(user), payload: payload as object });
-      assert.equal((await add("dev-viewer", { environment: "랩", kind: "install_check" })).statusCode, 403);
-      assert.equal((await add("dev-approver", { environment: "랩", kind: "install_check" })).statusCode, 403);
-      const ok = await add("dev-requester", { environment: "  KETI 서버 ", kind: "procedure_repro", result_evaluation_id: "ev-other", note: "n" });
-      assert.equal(ok.statusCode, 201);
-      assert.deepEqual(posted, [{ body: { environment: "KETI 서버", kind: "procedure_repro", result_evaluation_id: "ev-other", note: "n" },
-                                  actor: "dev-requester" }]);
-      assert.equal(ok.json().recorded_by, "dev-requester");
-      assert.equal(ok.json().can_delete, true);
-      const messages = new Map<string, unknown>([
-        ["환경을 입력하세요", { environment: "   ", kind: "install_check" }],
-        ["종류를 고르세요", { environment: "랩", kind: "other" }],
-        ["환경은 200자까지 쓸 수 있습니다", { environment: "x".repeat(201), kind: "install_check" }],
-        ["메모는 500자까지 쓸 수 있습니다", { environment: "랩", kind: "install_check", note: "n".repeat(501) }],
-        ["결과 실행 ID는 영문·숫자와 _ . - 만 쓸 수 있습니다", { environment: "랩", kind: "procedure_repro", result_evaluation_id: "a b/c" }],
-      ]);
-      posted = [];
-      for (const [message, payload] of messages) {
-        const res = await add("dev-requester", payload);
-        assert.equal(res.statusCode, 400, message);
-        assert.equal(res.json().error.message, message);
-      }
-      assert.equal(posted.length, 0);
-    });
-
-    test("an engine validation message reaches the caller", async () => {
-      engine.handle((req, res) => req.method === "POST" ? json(res, 400, { detail: "절차 재현에는 결과 평가 ID가 필요합니다" }) : handler(req, res));
-      const res = await app.inject({ method: "POST", url: "/api/evaluations/ev-mine/reproductions", headers: headers("dev-requester"),
-                                     payload: { environment: "랩", kind: "procedure_repro" } });
-      assert.equal(res.statusCode, 400);
-      assert.equal(res.json().error.message, "절차 재현에는 결과 평가 ID가 필요합니다");
-      engine.handle(handler);
-    });
-
-    test("the recorder or an admin deletes, nobody else", async () => {
-      reproductions = [reproduction("rp-1", "dev-requester", null, false), reproduction("rp-2", "someone", null, false)];
-      const del = (user: string, id: string) =>
-        app.inject({ method: "DELETE", url: `/api/evaluations/ev-mine/reproductions/${id}`, headers: headers(user) });
-      assert.equal((await del("dev-requester", "rp-2")).statusCode, 403);
-      assert.equal((await del("dev-viewer", "rp-1")).statusCode, 403);
-      assert.equal((await del("dev-requester", "rp-missing")).statusCode, 404);
-      assert.equal((await del("dev-requester", "rp-1")).statusCode, 204);
-      assert.deepEqual(reproductions.map((r) => r.reproduction_id), ["rp-2"]);
-      assert.equal((await del("dev-admin", "rp-2")).statusCode, 204);
-      assert.deepEqual(reproductions, []);
-    });
-
-    test("can_delete marks the rows the user may delete", async () => {
-      reproductions = [reproduction("rp-1", "dev-requester", null, false), reproduction("rp-2", "someone", null, false)];
-      assert.deepEqual((await list("dev-requester")).map((r) => r.can_delete), [true, false]);
-      assert.deepEqual((await list("dev-admin")).map((r) => r.can_delete), [true, true]);
-      assert.deepEqual((await list("dev-approver")).map((r) => r.can_delete), [false, false]);
     });
   });
 });
