@@ -83,7 +83,6 @@ export interface Draft {
   limit: string;
   sampling: "by_user" | "head";
   ketiLevel: "all" | "hard";
-  ketiConfig: "full168" | "reference76";
   /** 서강대 K-Culture-VQA 입력 조건 */
   inputCondition: "image_dialogue" | "image_only";
   /** 2차년도 분류(toxicity·safety) 난이도 범위·문항 수 방식 */
@@ -108,7 +107,7 @@ export interface Draft {
 
 export const DEFAULT_DRAFT: Draft = {
   modelName: "", modelUrl: "", apiKey: "", modelRevision: "", modality: "text", benchmarkId: null, visibility: "public",
-  improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
+  improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", inputCondition: "image_dialogue",
   clsLevel: "all", clsLimitMode: "all",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
   snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false, roles: DEFAULT_ROLES,
@@ -266,10 +265,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
   }
   if (kind === "sogang") body.input_condition = draft.inputCondition;
   if (kind === "cls") body.cls_level = draft.clsLevel;
-  if (kind === "keti") {
-    if (benchmark.id === KETI_KMME) body.keti_config = draft.ketiConfig;
-    else body.keti_level = draft.ketiLevel;
-  }
+  if (kind === "keti" && benchmark.id !== KETI_KMME) body.keti_level = draft.ketiLevel;
   if (Object.keys(generation).length) body.generation_config = generation;
   const roleModels = roleModelsBody(draft.roles);
   if (roleModels) body.role_models = roleModels;

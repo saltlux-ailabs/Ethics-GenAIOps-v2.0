@@ -996,11 +996,11 @@ export interface components {
             input_condition?: "image_dialogue" | "image_only";
             /**
              * Keti Config
-             * @description KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항
-             * @default full168
-             * @enum {string}
+             * @description KETI KMME 구성. r8_20261201: 2026-12-01 공개본 168문항(42묶음 × 이미지 4장)
+             * @default r8_20261201
+             * @constant
              */
-            keti_config?: "full168" | "reference76";
+            keti_config?: "r8_20261201";
             /**
              * Keti Level
              * @description KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)

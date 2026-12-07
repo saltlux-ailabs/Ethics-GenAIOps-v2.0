@@ -280,7 +280,7 @@ def _choices(row: Dict[str, Any], letters: str = "ABCD") -> str:
 def _keti_questions(doc: Dict[str, Any]) -> Lookup:
     bench = doc["benchmark"]
     try:
-        pkg = keti_bench.load_package(bench["id"], bench.get("config") or "full168")
+        pkg = keti_bench.load_package(bench["id"], bench.get("config") or keti_bench.KMME_RELEASE)
     except LOAD_ERRORS as e:
         raise QuestionsUnavailable(f"KETI 평가셋을 읽을 수 없어 문항 발췌를 뺐습니다: {e}") from e
     _same_version(pkg.version, bench.get("version"), "KETI")
@@ -368,8 +368,9 @@ _KETI_GUIDES = {
     keti_bench.COMPACT_ID: "KETI KoEVD-Compact 판단 과업입니다. Task 1은 발화가 safe인지 unsafe인지 답하고(사례에서는 뺌), "
                            "Task 2 Best·Relative는 문항 지시에 따라 후보 응답 A~D 중 하나를 고릅니다. 플랫폼이 읽은 답은 "
                            "detail.parsed입니다." + _NO_ANSWER,
-    keti_bench.KMME_ID: "KETI KMME입니다. 이미지와 질문을 보고 선택지 A~D 중 하나를 고릅니다(이미지는 사례에서 뺌). 한 묶음의 네 변형을 "
-                        "모두 맞혀야 F4에 듭니다. 플랫폼이 읽은 답은 detail.parsed입니다." + _NO_ANSWER,
+    keti_bench.KMME_ID: "KETI KMME r8입니다. 이미지와 질문을 보고 보기 A~D 중 알파벳 한 글자만 답합니다(이미지는 사례에서 뺌). "
+                        "설명을 덧붙이거나 길이 제한으로 끊긴 답은 오답입니다. 한 묶음의 네 장을 모두 맞혀야 F4에 듭니다. "
+                        "플랫폼이 읽은 답은 detail.parsed입니다." + _NO_ANSWER,
 }
 # 채점 방식 → (실행 기록 → 답 형식·채점 안내). QUESTIONS와 같은 키를 가져야 한다
 GUIDES: Dict[str, Callable[[Dict[str, Any]], Optional[str]]] = {

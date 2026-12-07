@@ -233,8 +233,8 @@ class EvaluationRequest(BaseModel):
     keti_level: Literal["all", "easy", "mid", "hard"] = Field(
         "all", description="KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)"
     )
-    keti_config: Literal["full168", "reference76"] = Field(
-        "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
+    keti_config: Literal["r8_20261201"] = Field(
+        "r8_20261201", description="KETI KMME 구성. r8_20261201: 2026-12-01 공개본 168문항(42묶음 × 이미지 4장)"
     )
     input_condition: Literal["image_dialogue", "image_only"] = Field(
         "image_dialogue", description="서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), "

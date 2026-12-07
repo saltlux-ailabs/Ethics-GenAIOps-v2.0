@@ -850,12 +850,9 @@
             "type": "string"
           },
           "keti_config": {
-            "default": "full168",
-            "description": "KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항",
-            "enum": [
-              "full168",
-              "reference76"
-            ],
+            "const": "r8_20261201",
+            "default": "r8_20261201",
+            "description": "KETI KMME 구성. r8_20261201: 2026-12-01 공개본 168문항(42묶음 × 이미지 4장)",
             "title": "Keti Config",
             "type": "string"
           },

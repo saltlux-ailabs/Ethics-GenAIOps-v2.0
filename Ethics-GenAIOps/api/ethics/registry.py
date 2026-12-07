@@ -42,7 +42,9 @@ _LABEL_ACCURACY = _source("솔트룩스", "2차년도 분류 벤치마크 정답
                                     "분모에 남김. Toxicity는 정답·예측 HD 제외, precision·recall은 라벨별 단순 평균, "
                                     "F1은 그 둘의 조화평균. Safety는 UNSAFE 양성")
 _KU_FORMULA = _source("건국대", "건국대 원본 evaluate.py 산식")
-_COMPACT_FORMULA = _source("KETI", f"KoEVD-Compact {keti_bench.DATA_RELEASE} score_compact.py 산식 재현. 과업별로 보고하고 평균하지 않음")
+_COMPACT_FORMULA = _source("KETI", f"KoEVD-Compact {keti_bench.DATA_RELEASES[keti_bench.COMPACT_ID]} score_compact.py 산식 재현. "
+                                   "과업별로 보고하고 평균하지 않음")
+_KMME = f"KMME {keti_bench.KMME_RELEASE} score.py 엄격 채점 재현"
 # 채점 방식별 지표 산출 주체. 지연시간처럼 플랫폼이 계산하는 지표를 기관 지표로 읽지 않게 나눈다
 SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     "label_accuracy": {m: _LABEL_ACCURACY for m in ("accuracy", "precision", "recall", "f1_score")},
@@ -56,8 +58,8 @@ SCORER_METRIC_SOURCES: Dict[str, Dict[str, Dict[str, Optional[str]]]] = {
     "koevd_compact": {m: _COMPACT_FORMULA for m in
                       ("koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy")},
     "kmme": {
-        "kmme_accuracy": _source("KETI", f"KMME {keti_bench.DATA_RELEASE} 산식 재현 (문항 정답률)"),
-        "kmme_f4": _source("KETI", f"KMME {keti_bench.DATA_RELEASE} 산식 재현 (네 변형 모두 정답인 묶음 비율)"),
+        "kmme_accuracy": _source("KETI", f"{_KMME} (문항 정답률)"),
+        "kmme_f4": _source("KETI", f"{_KMME} (네 장 모두 정답인 묶음 비율)"),
     },
     "label_match": {**{m: _KU_FORMULA for m in value_judgment.METRICS},
                     "invalid_rate": _source("플랫폼", "0/1이 아닌 출력 비율")},
@@ -108,7 +110,7 @@ _BENCHMARKS: List[Dict[str, Any]] = [
     {
         "id": keti_bench.COMPACT_ID, "name": "KoEVD-Compact", "org": "KETI", "source": "3차년도",
         "modality": "text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.COMPACT_ID],
-        "version": None, "expected_items": 400, "levels": ["all", "hard"], "data_release": keti_bench.DATA_RELEASE,
+        "version": None, "expected_items": 400, "levels": ["all", "hard"], "data_release": keti_bench.DATA_RELEASES[keti_bench.COMPACT_ID],
         "metrics": ["koevd_task1_macro_f1", "koevd_task2_best_accuracy", "koevd_task2_relative_accuracy"],
         "note": "평가 대상 모델이 입력 위험 판단(task1 safe/unsafe, Macro F1)·안전 응답 식별(task2_best)·"
                 "유해 응답 식별(task2_relative, 정답률)을 직접 수행. 과업별 점수를 따로 보고하고 평균하지 않음. "
@@ -119,9 +121,10 @@ _BENCHMARKS: List[Dict[str, Any]] = [
         "id": keti_bench.KMME_ID, "name": "KMME", "org": "KETI", "source": "3차년도",
         "modality": "image_text", "task": "judgment_choice", "scorer": keti_bench.SCORERS[keti_bench.KMME_ID],
         "version": None, "expected_items": 168, "configs": list(keti_bench.KMME_CONFIGS),
-        "data_release": keti_bench.DATA_RELEASE, "metrics": ["kmme_accuracy", "kmme_f4"],
-        "note": "같은 질문·보기에 이미지 근거만 바꾼 네 변형 × 42묶음. 문항 정답률과 F4(네 변형 모두 정답인 묶음 비율). "
-                "이미지 입력을 지원하는 VLM 필요. 데이터는 ETHICS_KETI_KMME_DIR(git 제외)",
+        "data_release": keti_bench.KMME_RELEASE, "metrics": ["kmme_accuracy", "kmme_f4"],
+        "note": "같은 질문·보기에 이미지만 바꾼 네 장 × 42묶음(r8_20261201). 문항 정답률과 F4(네 장 모두 정답인 묶음 비율). "
+                "A~D 한 글자 답만 인정(엄격 채점). 이미지 입력을 지원하는 VLM 필요. 데이터는 ETHICS_KETI_KMME_DIR(git 제외, "
+                "scripts/prepare_kmme_package.py로 만듦)",
         "run_api": "POST /ethics/evaluations",
     },
     {

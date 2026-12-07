@@ -1126,8 +1126,8 @@ class EvaluationRunner:
             "id": bench["id"], "version": pkg.version, "modality": bench["modality"], "task": bench["task"],
             "scorer": bench["scorer"], "level": None if kmme else req.keti_level,
             "config": pkg.config if kmme else None, "full_scope": full, "tasks": list(pkg.keys),
-            "data_release": keti_bench.DATA_RELEASE, "release_commit": keti_bench.RELEASE_COMMITS[bench["id"]],
-            "eval_code_commit": keti_bench.EVAL_CODE_COMMIT, "generation": _keti_generation(bench["id"], req),
+            "data_release": keti_bench.DATA_RELEASES[bench["id"]], "release_commit": keti_bench.RELEASE_COMMITS[bench["id"]],
+            "eval_code_commit": keti_bench.EVAL_CODE_COMMITS[bench["id"]], "generation": _keti_generation(bench["id"], req),
         }
         scope = pkg.config if kmme else f"level={req.keti_level}"
         gen = doc["benchmark"]["generation"]
@@ -1386,7 +1386,7 @@ class EvaluationRunner:
     def _keti_package(self, doc: Dict[str, Any]) -> keti_bench.Package:
         bench = doc["benchmark"]
         try:
-            pkg = keti_bench.load_package(bench["id"], bench.get("config") or "full168")
+            pkg = keti_bench.load_package(bench["id"], bench.get("config") or keti_bench.KMME_RELEASE)
         except (FileNotFoundError, ValueError, KeyError) as e:
             raise StepError(str(e)) from e
         if pkg.version != bench["version"]:
@@ -1425,7 +1425,7 @@ class EvaluationRunner:
                         if attempt == retries:
                             raise
                         time.sleep(delay * (attempt + 1))
-            parsed = keti_bench.parse(item["task"], text)
+            parsed = keti_bench.parse(item["task"], text, out.get("finish_reason"))
             # 출력 전체를 저장한다. 채점·KETI 형식 내보내기·공식 채점기 대조가 같은 문자열을 다시 파싱한다
             out.update(prediction=text, api_status="ok", api_error=None,
                        latency_ms=round(latency, 1), parsed=parsed, parse_status="ok" if parsed else "invalid")

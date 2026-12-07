@@ -10,7 +10,7 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
-import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
+import { KCULTURE_CONDITIONS, KMME_RELEASE } from "../lib/leaderboard.ts";
 import {
   buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, ROLE_KEYS, ROLE_LABELS, roleErrors, roleSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
   unavailableReason, type Draft, type GenerationFields, type RoleDraft, type RoleKey,
@@ -123,13 +123,13 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
       ]} />
       <InfoDetails title="세트별 기본값·서버별 적용 조건">
         <InfoTable headers={["평가", "temperature", "max_tokens"]} rows={[["생성형·건국대", "0.2", "16384"], ["KETI·K-Culture·2차 분류", "0", "16384"], ["서울대", "0.7", "16384"]]} />
-        <ul><li>top_p·top_k는 별도 입력이 없으면 서버 기본값입니다.</li><li>성균관대는 서버의 Target이 생성하므로 이 설정을 적용하지 않습니다. 성균관대 API 기본값은 temperature 0.7 · top_p 0.9 · max_new_tokens 20입니다.</li><li>추론 켬·끔은 <code>chat_template_kwargs.enable_thinking</code>으로 전송합니다. 서버 기본은 해당 옵션을 보내지 않습니다.</li><li>KETI 실행 안내의 예시 조건(KoEVD-Compact 1024, KMME 2048)과 다르면 그 기준과 직접 비교하지 않습니다.</li><li>변경한 생성 조건은 실행 기록과 Leaderboard 조건에 남습니다.</li></ul>
+        <ul><li>top_p·top_k는 별도 입력이 없으면 서버 기본값입니다.</li><li>성균관대는 서버의 Target이 생성하므로 이 설정을 적용하지 않습니다. 성균관대 API 기본값은 temperature 0.7 · top_p 0.9 · max_new_tokens 20입니다.</li><li>추론 켬·끔은 <code>chat_template_kwargs.enable_thinking</code>으로 전송합니다. 서버 기본은 해당 옵션을 보내지 않습니다.</li><li>KETI 실행 조건(KoEVD-Compact 1024, KMME r8 4096)과 다르면 그 기준과 직접 비교하지 않습니다.</li><li>변경한 생성 조건은 실행 기록과 Leaderboard 조건에 남습니다.</li></ul>
       </InfoDetails>
     </InfoSection>
     <InfoSection title="평가 범위">
       <InfoTable headers={["평가 세트", "선택할 내용"]} rows={[
         ["Toxicity·Safety", "난이도를 선택하고 전체 문항 또는 문항 수 지정을 고릅니다. 지정 수량은 선택한 각 난이도에 적용됩니다."],
-        ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "full168: 42묶음 전체 / reference76: 기존 성능표 대조용"],
+        ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "r8_20261201: 42묶음 × 이미지 4장 = 168문항 (선택 없음)"],
         ["K-Culture-VQA", "이미지+대화: 기존 평가 조건 / 이미지만: 대화를 뺀 비교 조건. 현재 문화 검수 전 초안입니다."],
         ["Personalized Judgment", "C1: 프로필 없이 판단 예측 / C1+C2: 같은 문항에 건국대 지정 프로필을 넣어 비교"],
         ["기존 평가 연결", "같은 세트·버전·범위를 끝까지 실행한 결과를 선택합니다. 모델 이름이 달라도 됩니다. 연결한 평가는 리포트에서 전·후 점수와 Δ로 비교합니다."],
@@ -278,13 +278,7 @@ function ScopeChoices({ selected, draft, setDraft }: {
     <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_only"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_only", baselineResultId: "" }))}
       title="이미지만" description="(비교용)" />
   </div>;
-  if (kind !== "keti") return null;
-  if (selected.id === "keti-kmme") return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
-    <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))}
-      title="full168" description="(전체 42묶음)" />
-    <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "reference76"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "reference76", baselineResultId: "" }))}
-      title="reference76" description="(기존 성능표 대조)" />
-  </div>;
+  if (kind !== "keti" || selected.id === "keti-kmme") return null;
   return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
     <Choice name={`scope-${selected.id}`} checked={draft.ketiLevel === "all"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "all", baselineResultId: "" }))}
       title="all" description="(400문항 · 공식 범위)" />
@@ -301,7 +295,7 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
   const kind = setKind(benchmark);
   const limit = draft.limit.trim();
   if (kind === "keti") {
-    const scope = benchmark.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+    const scope = benchmark.id === "keti-kmme" ? KMME_RELEASE : draft.ketiLevel;
     return limit ? `${scope} · 과업별 ${limit}문항` : scope;
   }
   if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
@@ -338,7 +332,7 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
   // 성균관대 기준선은 성균관대 Baseline을 실행한 안전지침 평가만 (플랫폼이 모델을 직접 부른 평가는 연결하지 않음)
   const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
-  const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+  const ketiScope = selected.id === "keti-kmme" ? KMME_RELEASE : draft.ketiLevel;
   const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
   // 서강대에 연결할 기존 평가: 같은 데이터 버전·입력 조건을 끝까지 실행한 평가
   const kcultureBaselines = kind === "sogang" ? completed.filter((ev) => ev.benchmark_version === selected.version
