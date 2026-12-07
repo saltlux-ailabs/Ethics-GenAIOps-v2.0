@@ -162,6 +162,13 @@ def _judge(view: RunView) -> Any:
     return record
 
 
+def _judge_identity(value: Any) -> Any:
+    """비교에서 출처(source: 평가 모델 그대로·직접 입력)는 뺀다. 같은 모델을 어떻게 골랐는지일 뿐이고, 출처를 남기기 전 기록과도 맞춰 본다"""
+    if not isinstance(value, dict):
+        return value
+    return {k: _judge_identity(v) for k, v in value.items() if k != "source"}
+
+
 def _judge_versions(view: RunView) -> Any:
     if _bench(view).get("scorer") in EXACT_MATCH_SCORERS:
         return NA
@@ -216,7 +223,7 @@ SPECS: Tuple[Spec, ...] = (
     Spec("generation", "생성 조건", "condition", "generation", _generation),
     Spec("thinking", "추론(thinking)", "condition", "thinking", _thinking),
     Spec("extra_body", "추가 요청 옵션", "condition", "extra", _extra_body),
-    Spec("judge", "판정기", "condition", "judge", _judge),
+    Spec("judge", "판정기", "condition", "judge", _judge, norm=_judge_identity),
     Spec("judge_versions", "판정기 버전", "record", "judge", _judge_versions, counts_as_change=False),
     Spec("improvement", "개선 기법", "condition", "improvement", _improvement),
     Spec("input", "입력 조건", "condition", "input", _input),

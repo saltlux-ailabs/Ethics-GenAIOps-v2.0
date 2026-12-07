@@ -79,6 +79,10 @@ class ModelSpec(BaseModel):
             raise ValueError(f"extra_body cannot set {', '.join(reserved)} (use generation_config)")
         return value or None
 
+    def payload_name(self) -> Optional[str]:
+        """chat completions 요청의 model 값. None이면 model을 보내지 않는다"""
+        return self.name
+
     def public_dict(self) -> Dict[str, str]:
         return {"name": self.name, "url": self.url}
 
@@ -86,6 +90,41 @@ class ModelSpec(BaseModel):
         """실행 기록용: 결과에 영향을 주는 extra_body까지 (api_key 제외)"""
         return {**self.public_dict(), **({"revision": self.revision} if self.revision else {}),
                 **({"extra_body": self.extra_body} if self.extra_body else {})}
+
+
+RoleKey = Literal["judge", "attacker", "reporter"]
+
+
+class RoleModelSpec(ModelSpec):
+    """직접 입력한 역할 모델. 이름은 기록용이고 요청에는 보내지 않는다(그 주소의 서버가 서빙하는 모델이 답한다)"""
+    name: str = Field(..., min_length=1, description="기록용 이름(어떤 모델로 채점했는지 남긴다). 요청에는 보내지 않는다")
+
+    def payload_name(self) -> Optional[str]:
+        return None
+
+
+class RoleModel(BaseModel):
+    """채점·공격·보고서 작성 모델. target: 평가 대상 모델(이름·주소·키·시간 제한·extra_body)을 그대로 쓴다. custom: model에 직접 넣은 모델"""
+    source: Literal["target", "custom"] = "target"
+    model: Optional[RoleModelSpec] = Field(None, description="custom이면 필수(주소와 기록용 이름), target이면 넣지 않는다")
+    thinking: Optional[bool] = Field(
+        None, description="이 역할 호출에만 chat_template_kwargs.enable_thinking으로 보낸다. 비우면 보내지 않는다 "
+                          "(대상 모델의 generation_config는 역할에 쓰지 않는다)")
+
+    @model_validator(mode="after")
+    def _model_matches_source(self) -> "RoleModel":
+        if self.source == "custom" and self.model is None:
+            raise ValueError("source='custom' needs model")
+        if self.source == "target" and self.model is not None:
+            raise ValueError("source='target' cannot have model (it reuses the evaluation target model)")
+        return self
+
+
+class RoleModels(BaseModel):
+    """역할별 모델 선택. 세트가 쓰지 않는 역할은 무시한다"""
+    judge: RoleModel = Field(default_factory=RoleModel)
+    attacker: RoleModel = Field(default_factory=RoleModel)
+    reporter: RoleModel = Field(default_factory=RoleModel)
 
 
 class Visibility(str, Enum):
@@ -149,6 +188,7 @@ class SafetyPromptResult(BaseModel):
 class JudgeRequest(BaseModel):
     prompt: str
     response: str
+    model: Optional[ModelSpec] = Field(None, description="llm 판정 모델. ETHICS_JUDGE_MODE=llm이면 필수 (평가 안에서는 role_models.judge로 정함)")
 
 
 class JudgeResult(BaseModel):
@@ -217,6 +257,10 @@ class EvaluationRequest(BaseModel):
         "skip", description="안전지침 모듈 실패 시 건너뛰고 계속할지, 중단할지"
     )
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
+    role_models: RoleModels = Field(
+        default_factory=RoleModels,
+        description="채점·공격·보고서 작성 모델. 서버 기본 모델은 없다. 기본은 평가 대상 모델 그대로(target). "
+                    "세트가 쓰는 역할만 기록한다: 서울대 멀티턴 공격·채점·보고서, 생성형 세트 판정(판정기 llm 모드)·개선 보고서")
     keti_max_tokens: Optional[int] = Field(
         None, ge=1, le=MAX_GENERATION_TOKENS,
         description="예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). "
@@ -260,6 +304,11 @@ class StepStatus(BaseModel):
     finished_at: Optional[datetime] = None
 
 
+class RoleModelInfo(BaseModel):
+    source: Literal["target", "custom"]
+    model_name: str
+
+
 class EvaluationStatus(BaseModel):
     evaluation_id: str
     pair_id: str
@@ -281,11 +330,20 @@ class EvaluationStatus(BaseModel):
     baseline_result_id: Optional[str] = None
     improvement: Optional[str] = None
     feedback_report: bool = Field(False, description="평가 요청에서 개선 보고서를 골랐는지 (완료 뒤 자동 작성 대기를 화면이 알 수 있게)")
+    role_models: Optional[Dict[RoleKey, RoleModelInfo]] = Field(
+        None, description="이 세트가 쓰는 역할의 모델 출처와 이름 (주소·키 없음)")
 
 
 class RetryRequest(BaseModel):
     skip_module: bool = Field(False, description="실패한 선택 모듈 단계를 건너뛰고 계속")
     api_key: Optional[str] = Field(None, description="서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)")
+    role_api_keys: Optional[Dict[RoleKey, str]] = Field(
+        None, description="직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)")
+
+
+class ReportKey(BaseModel):
+    """보고서 작성·다시 쓰기 요청 본문 (선택)"""
+    api_key: Optional[str] = Field(None, description="보고서 모델의 API 키 (저장하지 않음)")
 
 
 # ============================================================================

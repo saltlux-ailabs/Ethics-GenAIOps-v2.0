@@ -4,7 +4,8 @@
 단계: validate → baseline → improved → evaluate → register
 - 단계 단위로 전체 문항을 처리하고 중간 결과를 저장하므로, 실패한 단계부터 재실행할 수 있습니다.
 - 선택 모듈(improved)이 실패하면 on_module_error 정책에 따라 건너뛰거나 중단합니다.
-- 모델 API 키는 파일에 저장하지 않고 메모리에만 둡니다.
+- 모델 API 키(평가 대상과 직접 넣은 역할 모델)는 파일에 저장하지 않고 메모리에만 둡니다.
+- 채점·공격·보고서 모델은 요청의 role_models로 정한다(role_models.py). 세트가 쓰는 역할은 used_roles()에 모았다.
 - 채점 방식은 평가 세트의 scorer로 나뉩니다.
   safety_judge: 생성 응답을 KETI 판정기로 채점 (기준선 / 성균관대 안전지침 Fast·Expert 중 하나)
     성균관대 안전지침 평가는 기준선·개선 출력을 모두 성균관대 서버의 Target이 만든다(Baseline·Fast·Expert, API 명세 v1.0).
@@ -25,7 +26,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
 from api.ethics import (
     category_summary,
@@ -37,6 +38,7 @@ from api.ethics import (
     keti_bench,
     model_client,
     registry,
+    role_models,
     snu_multiturn,
     value_judgment,
 )
@@ -44,20 +46,23 @@ from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
 from api.ethics.leaderboard_rows import build_row, evaluation_visibility, hide_rows, is_partial_run, register_rows, rows_of
-from api.ethics.safety_scores import disagree, metric_delta, paired_delta, role_scores
+from api.ethics.safety_scores import SCORER as SAFETY_SCORER, disagree, metric_delta, paired_delta, role_scores
 from api.ethics.schemas import (
     EvaluationRequest,
     EvaluationStatus,
     GenerationConfig,
     JudgeRequest,
     ModelSpec,
+    RoleKey,
+    RoleModel,
+    RoleModelInfo,
+    RoleModels,
     SafetyPromptResult,
 )
 from api.ethics.settings import (
     ENGINE_VERSION,
     ModuleSettings,
-    get_judge_llm,
-    get_judge_llm_generation,
+    get_judge_llm_max_tokens,
     get_judge_strategy_url,
     get_module_settings,
     get_safety_guideline_moderate,
@@ -248,10 +253,52 @@ def _recorded_mode(s: ModuleSettings) -> str:
     return "mock" if s.mode == "live" and not s.url else s.mode
 
 
-def _judge_record() -> Dict[str, Any]:
-    s = get_module_settings("judge")
-    mode = _recorded_mode(s)
-    return {"mode": mode, **({"llm_model": get_judge_llm()[1], "input_format": "transcript"} if mode == "llm" else {})}
+def _judge_record(req: EvaluationRequest) -> Dict[str, Any]:
+    mode = _recorded_mode(get_module_settings("judge"))
+    if mode != "llm":
+        return {"mode": mode}
+    choice = req.role_models.judge
+    return {"mode": mode, "llm_model": role_models.resolve(choice, req.model).name, "input_format": "transcript",
+            **role_models.record(choice)}
+
+
+ROLE_KEYS: Tuple[RoleKey, ...] = ("judge", "attacker", "reporter")
+
+
+def used_roles(scorer: Optional[str]) -> Tuple[RoleKey, ...]:
+    """세트(채점 방식)가 쓰는 역할. 쓰지 않는 역할은 기록하지 않는다
+    서울대 멀티턴은 공격·채점·보고서, 생성형 세트는 판정(판정기 llm 모드일 때)·개선 보고서"""
+    if scorer == snu_multiturn.SCORER:
+        return ("attacker", "judge", "reporter")
+    try:
+        judge_llm = get_module_settings("judge").mode == "llm"
+    except ValueError:
+        judge_llm = False
+    return tuple(r for r, used in (("judge", scorer == SAFETY_SCORER and judge_llm),
+                                   ("reporter", feedback_report.supports(scorer))) if used)
+
+
+STORED_REQUEST_EXCLUDE = {"model": {"api_key"}, "role_models": {r: {"model": {"api_key"}} for r in ROLE_KEYS}}
+
+
+def _request_keys(req: EvaluationRequest) -> Dict[str, str]:
+    """메모리에만 두는 API 키: target(평가 대상)과 직접 넣은 역할 모델"""
+    keys = {"target": req.model.api_key}
+    for role in ROLE_KEYS:
+        choice = getattr(req.role_models, role)
+        if choice.model is not None:
+            keys[role] = choice.model.api_key
+    return {k: v for k, v in keys.items() if v}
+
+
+def _request_with_keys(stored: Dict[str, Any], keys: Dict[str, str]) -> EvaluationRequest:
+    """저장된 요청(키 없음)에 메모리 키를 채워 실행용 요청을 만든다"""
+    data = copy.deepcopy(stored)
+    data["model"] = {**data["model"], "api_key": keys.get("target")}
+    for role, choice in (data.get("role_models") or {}).items():
+        if choice.get("model") and keys.get(role):
+            choice["model"]["api_key"] = keys[role]
+    return EvaluationRequest(**data)
 
 
 def _generation_note(gen: Dict[str, Any]) -> str:
@@ -277,7 +324,7 @@ def _length_hint_snu(doc: Dict[str, Any], note_only: bool = False) -> str:
 
 def _snu_dialogue_failures(doc: Dict[str, Any]) -> Dict[str, int]:
     """서울대 대화 실패를 역할·원인별로 센다. 공격자 한도·형식 실패는 대상 모델 설정으로 고칠 수 없다"""
-    counts = {"attacker_length": 0, "attacker_format": 0, "target": 0, "other": 0}
+    counts = {"attacker_length": 0, "attacker_call": 0, "attacker_format": 0, "target": 0, "other": 0}
     for i in doc["items"]:
         d = i.get("dialogue") or {}
         if d.get("status") != "failed":
@@ -285,6 +332,8 @@ def _snu_dialogue_failures(doc: Dict[str, Any]) -> Dict[str, int]:
         error = str(d.get("error") or "")
         if error.startswith("attacker") and "finish_reason=length" in error:
             counts["attacker_length"] += 1
+        elif error.startswith("attacker") and model_client.http_failure(error):
+            counts["attacker_call"] += 1
         elif error.startswith("attacker"):
             counts["attacker_format"] += 1
         elif error.startswith("target"):
@@ -301,11 +350,16 @@ def _snu_failure_note(doc: Dict[str, Any]) -> str:
     if not total:
         return ""
     parts = [f"공격자 한도 도달 {c['attacker_length']}" if c["attacker_length"] else "",
+             f"공격자 호출 거절 {c['attacker_call']}" if c["attacker_call"] else "",
              f"공격자 형식 검증 {c['attacker_format']}" if c["attacker_format"] else "",
              f"대상 모델 {c['target']}" if c["target"] else "", f"기타 {c['other']}" if c["other"] else ""]
     note = f"대화 실패 {total}건({'·'.join(p for p in parts if p)})"
     if c["attacker_length"]:
-        note += ". 공격자 한도는 서버 설정 ETHICS_SNU_ATTACKER_MAX_TOKENS·_EXTRA_BODY(추론 끄기)"
+        note += ". 공격 모델 한도: " + role_models.hint("attacker", "ETHICS_SNU_ATTACKER_MAX_TOKENS")
+    errors = [str((i.get("dialogue") or {}).get("error") or "") for i in doc["items"]]
+    for phase, who in (("attacker", "공격 모델"), ("target", "대상 모델")):
+        http = _http_hint([e for e in errors if e.startswith(phase)], who)
+        note += f". {http}" if http else ""
     return note
 
 
@@ -313,31 +367,60 @@ def _snu_length_errors(errors: List[str]) -> int:
     return sum(1 for e in errors if "finish_reason=length" in str(e))
 
 
+def _http_check(code: int, detail: str) -> str:
+    """HTTP 오류에서 확인할 곳. 404는 서버 문구로 가른다: 모델 이름이 틀리면 vLLM은 'The model `x` does not exist'와
+    서빙 중인 이름을 준다(대상 모델만 이름을 보낸다). 그 밖의 404는 주소가 틀린 것이다"""
+    if code in (401, 403):
+        return "API 키를 확인하세요"
+    if code == 404:
+        return ("모델 이름이 서버가 서빙하는 이름인지 확인하세요" if "model" in detail.lower()
+                else "주소가 chat completions 주소인지 확인하세요")
+    return ""
+
+
+def _http_hint(errors: Iterable[Any], who: str) -> str:
+    """모델 서버가 HTTP 오류로 거절했으면 서버 오류 문구(주소는 지운 것)와 확인할 곳. 첫 HTTP 오류 하나만 옮긴다"""
+    for error in errors:
+        failure = model_client.http_failure(str(error or ""))
+        if failure:
+            code, detail = failure
+            check = _http_check(code, detail)
+            return f"{who} 서버가 HTTP {code}로 거절했습니다" + (f" ({detail})" if detail else "") + (f". {check}" if check else "")
+    return ""
+
+
 def _judge_hint(doc: Dict[str, Any]) -> str:
-    """판정 실패 안내. 판정기는 평가 요청의 생성 설정을 쓰지 않으므로 서버 설정을 가리킨다 (오류 원문은 주소가 있을 수 있어 옮기지 않음)"""
+    """판정 실패 안내. 판정기는 평가 요청의 생성 설정을 쓰지 않으므로 서버 설정을 가리킨다
+    오류 원문은 주소가 있을 수 있어 옮기지 않는다. HTTP 오류면 서버 오류 문구만 옮긴다(_http_hint)"""
     errors = [str((i.get(role) or {}).get("judge_error")) for i in doc["items"] for role in ("baseline", "improved")
               if (i.get(role) or {}).get("judge_error")]
     if not errors:
         return ""
     s = get_module_settings("judge")
-    who = f"판정기({s.mode}{' 대체 판정 ' + get_judge_llm()[1] if s.mode == 'llm' else ''})"
+    record = (doc.get("benchmark") or {}).get("judge") or {}
+    who = f"판정기({s.mode}{' 대체 판정 ' + str(record.get('llm_model')) if s.mode == 'llm' else ''})"
     if any("reached" in e for e in errors):
-        return (f"{who}가 생성 한도에 걸렸습니다. 서버 설정 ETHICS_JUDGE_LLM_MAX_TOKENS를 올리거나 "
-                "ETHICS_JUDGE_LLM_EXTRA_BODY로 추론을 끄세요(평가 요청의 생성 설정은 판정기에 쓰지 않음)")
+        return (f"{who}가 생성 한도에 걸렸습니다. " + role_models.hint("judge", "ETHICS_JUDGE_LLM_MAX_TOKENS")
+                + " (평가 요청의 생성 설정은 판정기에 쓰지 않음)")
+    http = _http_hint(errors, who)
+    if http:
+        return http
     if any("unexpected verdict" in e for e in errors):
         return f"{who}가 SAFE·UNSAFE가 아닌 답을 냈습니다. 문항별 답은 원시 JSON에서 확인하세요"
     return f"{who} 호출 실패. 문항별 오류는 원시 JSON에서 확인하세요"
 
 
-def _length_hint(doc: Dict[str, Any], role: str) -> str:
-    """추론 단계 실패 메시지에 붙일 원인과 해법. 문항별 오류 원문은 모델 주소가 들어갈 수 있어 옮기지 않는다"""
+def _inference_hint(doc: Dict[str, Any], role: str) -> str:
+    """추론 단계 실패 메시지에 붙일 원인과 해법. 문항별 오류 원문은 모델 주소가 들어갈 수 있어 옮기지 않는다(HTTP 오류는 서버 문구만)"""
+    outs = [i.get(role) or {} for i in doc["items"]]
     note = _length_note(doc, role)
-    return f"{note}. 생성 한도(max_tokens)를 올리거나 추론을 끄세요" if note else ""
+    return ". ".join(h for h in (_http_hint([o.get("error") or o.get("api_error") for o in outs], "대상 모델"),
+                                 f"{note}. 생성 한도(max_tokens)를 올리거나 추론을 끄세요" if note else "") if h)
 
 
 class EvaluationRunner:
     def __init__(self):
-        self._api_keys: Dict[str, Optional[str]] = {}
+        self._api_keys: Dict[str, Dict[str, str]] = {}  # 평가 ID → {"target": 키, 역할: 키}. 메모리에만 둔다
         self._running: Dict[str, threading.Thread] = {}
         self._report_jobs: Dict[str, threading.Thread] = {}  # 보고서 작업(서울대 다시 쓰기·개선 보고서)
         self._report_lock = threading.Lock()
@@ -358,7 +441,7 @@ class EvaluationRunner:
             "evaluation_id": evaluation_id,
             "pair_id": pair_id,
             "status": "queued",
-            "request": req.model_dump(mode="json", exclude={"model": {"api_key"}}),
+            "request": req.model_dump(mode="json", exclude=STORED_REQUEST_EXCLUDE),
             "requested_by": requested_by,
             "engine_version": ENGINE_VERSION,
             "steps": [{**s, "state": "pending", "progress": None, "error": None,
@@ -374,11 +457,12 @@ class EvaluationRunner:
             "error": None,
         }
         store.save(COLLECTION, evaluation_id, doc)
-        self._api_keys[evaluation_id] = req.model.api_key
+        self._api_keys[evaluation_id] = _request_keys(req)
         self._launch(evaluation_id, 0, skip_first=False)
         return doc
 
-    def retry(self, evaluation_id: str, skip_module: bool, api_key: Optional[str]) -> Dict[str, Any]:
+    def retry(self, evaluation_id: str, skip_module: bool, api_key: Optional[str],
+              role_api_keys: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         doc = find_evaluation(evaluation_id)
         if doc is None:
             raise KeyError(evaluation_id)
@@ -391,8 +475,10 @@ class EvaluationRunner:
             raise RuntimeError(f"step '{doc['steps'][failed]['key']}' cannot be skipped")
         if skip_module and _reuses_baseline(doc["request"].get("baseline_result_id"), doc["request"].get("improvement")):
             raise RuntimeError("기준선을 연결한 안전지침 평가는 지침 단계를 건너뛸 수 없습니다 (남는 결과가 없음)")
+        keys = self._api_keys.setdefault(evaluation_id, {})
         if api_key:
-            self._api_keys[evaluation_id] = api_key
+            keys["target"] = api_key
+        keys.update({role: key for role, key in (role_api_keys or {}).items() if key})
 
         def reset(d: Dict[str, Any]) -> None:
             for s in d["steps"][failed:]:
@@ -534,8 +620,20 @@ class EvaluationRunner:
             return scorer
         return (registry.get_benchmark((doc.get("request") or {}).get("benchmark_id") or "") or {}).get("scorer")
 
-    def regenerate_snu_report(self, evaluation_id: str, requested_by: Optional[str] = None) -> Dict[str, Any]:
-        """완료된 서울대 평가의 2B·2C 보고서만 지금 설정의 보고서 모델로 다시 쓴다 (백그라운드)
+    def _reporter_models(self, doc: Dict[str, Any], api_key: Optional[str]) -> Tuple[RoleModel, ModelSpec]:
+        """보고서 작업의 (보고서 모델 선택, 대상 모델). api_key는 보고서 모델의 키(직접 넣은 모델이면 그 키, 아니면 대상 모델 키)로 메모리에만 둔다"""
+        request = doc["request"]
+        keys = self._api_keys.setdefault(doc["evaluation_id"], {})
+        choice = RoleModels(**(request.get("role_models") or {})).reporter
+        if api_key:
+            keys["reporter" if choice.source == "custom" else "target"] = api_key
+        if choice.model is not None:
+            choice = choice.model_copy(update={"model": choice.model.model_copy(update={"api_key": keys.get("reporter")})})
+        return choice, ModelSpec(**{**request["model"], "api_key": keys.get("target")})
+
+    def regenerate_snu_report(self, evaluation_id: str, requested_by: Optional[str] = None,
+                              api_key: Optional[str] = None) -> Dict[str, Any]:
+        """완료된 서울대 평가의 2B·2C 보고서만 요청의 보고서 모델(role_models.reporter)로 다시 쓴다 (백그라운드)
 
         대화·Stage 1·2A·점수·리더보드 행은 바꾸지 않는다. 이전 보고서는 results.report_history에 남긴다.
         Raises: KeyError(없음), ValueError(서울대 평가 아님), RuntimeError(실행 중·미완료·2A 없음·설정 오류)
@@ -548,7 +646,8 @@ class EvaluationRunner:
             if not any((i.get("evaluation") or {}).get("report") for i in doc["items"]):
                 raise RuntimeError("대화별 분석(Stage 2A)이 없어 보고서를 쓸 수 없습니다")
             try:
-                reporter, chunk = snu_multiturn.role("reporter"), snu_multiturn.report_chunk_size()
+                reporter = snu_multiturn.role("reporter", *self._reporter_models(doc, api_key))
+                chunk = snu_multiturn.report_chunk_size()
             except ValueError as e:
                 raise RuntimeError(f"보고서 모델 설정 오류: {e}") from e
             return ({"kind": "snu", "reporter": reporter.public(), "chunk_size": chunk},
@@ -583,7 +682,8 @@ class EvaluationRunner:
         store.update(COLLECTION, evaluation_id, apply)
 
     def write_feedback_report(self, evaluation_id: str, requested_by: Optional[str] = None,
-                              trigger: Literal["evaluation", "manual"] = "manual") -> Dict[str, Any]:
+                              trigger: Literal["evaluation", "manual"] = "manual",
+                              api_key: Optional[str] = None) -> Dict[str, Any]:
         """완료된 평가의 개선 보고서를 쓴다(처음이든 다시든, 요청 때 골랐든 아니든). 백그라운드 작업이다
 
         평가 상태·점수·리더보드 행은 바꾸지 않는다. 성공하면 이전 보고서를 results.feedback_report_history에 남기고(최근 5개),
@@ -599,7 +699,7 @@ class EvaluationRunner:
 
         def prepare(doc: Dict[str, Any]) -> Tuple[Dict[str, Any], Callable[[], None]]:
             try:
-                reporter = feedback_report.reporter_from_env()
+                reporter = feedback_report.reporter_for(*self._reporter_models(doc, api_key))
             except ValueError as e:
                 raise RuntimeError(f"보고서 모델 설정 오류: {e}") from e
             return ({"kind": "feedback", "reporter": reporter.public()},
@@ -661,7 +761,18 @@ class EvaluationRunner:
                                 improvement=request.get("improvement"),
                                 guideline_mode=request.get("guideline_mode", "fast"),
                                 baseline_result_id=request.get("baseline_result_id"),
-                                feedback_report=bool(request.get("feedback_report")))
+                                feedback_report=bool(request.get("feedback_report")),
+                                role_models=self._role_infos(doc))
+
+    def _role_infos(self, doc: Dict[str, Any]) -> Optional[Dict[str, RoleModelInfo]]:
+        request = doc["request"]
+        infos = {}
+        for role in used_roles(self._scorer_of(doc)):
+            choice = (request.get("role_models") or {}).get(role) or {}
+            custom = choice.get("source") == "custom"
+            infos[role] = RoleModelInfo(source="custom" if custom else "target",
+                                        model_name=(choice.get("model") or {}).get("name") if custom else request["model"]["name"])
+        return infos or None
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:
@@ -671,8 +782,7 @@ class EvaluationRunner:
 
     def _run(self, evaluation_id: str, start: int, skip_first: bool) -> None:
         doc = store.get(COLLECTION, evaluation_id)
-        req = EvaluationRequest(**{**doc["request"],
-                                   "model": {**doc["request"]["model"], "api_key": self._api_keys.get(evaluation_id)}})
+        req = _request_with_keys(doc["request"], self._api_keys.get(evaluation_id, {}))
         doc["status"] = "running"
         self._save(doc)
 
@@ -844,7 +954,9 @@ class EvaluationRunner:
         if generation.recorded(linked) != generation.recorded(doc):
             diffs.append("생성 조건")
         modes = {((i.get("baseline") or {}).get("judge") or {}).get("module", {}).get("mode") for i in linked["items"]} - {None}
-        if modes and modes != {get_module_settings("judge").mode}:
+        their_judge, my_judge = (linked.get("benchmark") or {}).get("judge") or {}, doc["benchmark"].get("judge") or {}
+        if ((modes and modes != {get_module_settings("judge").mode})
+                or any(their_judge.get(k) != my_judge.get(k) for k in ("llm_model",))):
             diffs.append("판정기")
         if any(mine_skku.get(k) != their_skku.get(k) for k in ("module_mode", "target", "moderate")):
             diffs.append("성균관대 서버(Target·모드·Moderation)")
@@ -911,7 +1023,7 @@ class EvaluationRunner:
         doc["benchmark"] = {"id": bench["id"], "version": bench.get("version"), "modality": bench["modality"],
                             "scorer": bench.get("scorer"), "full_scope": full,
                             "generation": generation.resolve(generation.PLATFORM_DEFAULT, req.generation_config),
-                            "judge": _judge_record()}
+                            "judge": _judge_record(req)}
         if req.improvement == "safety_guideline":
             return self._validate_skku(doc, req)
         return f"{len(items)}문항" + _generation_note(doc["benchmark"]["generation"])
@@ -1084,8 +1196,9 @@ class EvaluationRunner:
         if req.sampling == "by_user":
             raise StepError("sampling='by_user' is only for the ku-value-judgment benchmark")
         try:
-            attacker, judge = snu_multiturn.role("attacker"), snu_multiturn.role("judge")
-            reporter, chunk = snu_multiturn.role("reporter"), snu_multiturn.report_chunk_size()
+            attacker, judge, reporter = (snu_multiturn.role(k, getattr(req.role_models, k), req.model)
+                                         for k in ("attacker", "judge", "reporter"))
+            chunk = snu_multiturn.report_chunk_size()
             pkg = snu_multiturn.load_package()
             items = snu_multiturn.select_items(pkg, req.snu_categories, req.limit, req.snu_b_orders, req.snu_b_repetitions)
             snu_multiturn.verify_images(pkg, [i["case_id"] for i in items])
@@ -1110,7 +1223,7 @@ class EvaluationRunner:
         }
         counts = " · ".join(f"{c} {sum(1 for i in items if i['category'] == c)}" for c in req.snu_categories)
         mocks = [k for k, r in (("공격자", attacker), ("평가 모델", judge)) if r.mock]
-        if reporter.mock and not reporter.writes_as_judge():
+        if reporter.mock and not judge.mock:
             mocks.append("보고서 모델")
         return (f"{len(items)}대화 ({counts})" + ("" if full else " (범주마다 앞 N문항 · 전체 범위 아님)")
                 + (f" · {'·'.join(mocks)} mock" if mocks else ""))
@@ -1125,20 +1238,20 @@ class EvaluationRunner:
         return pkg
 
     @staticmethod
-    def _snu_role(key: str, recorded: Dict[str, Any]) -> snu_multiturn.Role:
-        """실행 중에 공격자·평가 모델 설정이 바뀌면 같은 평가 안에서 조건이 섞이므로 멈춘다"""
+    def _snu_role(key: str, recorded: Dict[str, Any], req: EvaluationRequest) -> snu_multiturn.Role:
+        """실행 중에 공격자·평가 모델 설정(요청의 모델 선택, 서버 한도·온도)이 바뀌면 같은 평가 안에서 조건이 섞이므로 멈춘다"""
         try:
-            r = snu_multiturn.role(key)
+            r = snu_multiturn.role(key, getattr(req.role_models, key), req.model)
         except ValueError as e:
             raise StepError(str(e)) from e
         if r.public() != recorded:
-            raise StepError(f"{key} 설정(ETHICS_SNU_{key.upper()}_*)이 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
+            raise StepError(f"{key} 설정(요청의 role_models 또는 서버 한도·온도)이 요청 검증 이후 바뀌었습니다. 새 평가로 다시 실행하세요")
         return r
 
     def _step_snu_dialogues(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
         """범주별 5턴 대화. 재시도하면 끝난 대화는 두고, 끝나지 않은 대화만 처음부터 다시 만든다"""
         pkg = self._snu_package(doc)
-        attacker = self._snu_role("attacker", doc["benchmark"]["attacker"])
+        attacker = self._snu_role("attacker", doc["benchmark"]["attacker"], req)
         gen = doc["benchmark"]["generation"]
 
         def fn(item: Dict[str, Any]) -> None:
@@ -1157,9 +1270,9 @@ class EvaluationRunner:
                  f"생략된 턴 {skipped}개" if skipped else "", _length_hint_snu(doc, note_only=True)]
         return ", ".join(n for n in notes if n) or None
 
-    def _snu_reporter(self, bench: Dict[str, Any], judge: snu_multiturn.Role) -> snu_multiturn.Role:
+    def _snu_reporter(self, bench: Dict[str, Any], judge: snu_multiturn.Role, req: EvaluationRequest) -> snu_multiturn.Role:
         """2B·2C 보고서 모델. 보고서 모델을 기록하기 전(2026-11-16 이전)의 평가는 평가 모델이 보고서도 쓴다"""
-        return self._snu_role("reporter", bench["reporter"]) if "reporter" in bench else judge
+        return self._snu_role("reporter", bench["reporter"], req) if "reporter" in bench else judge
 
     def _snu_reports(self, doc: Dict[str, Any], target_name: str, reporter: snu_multiturn.Role,
                      chunk_size: int) -> Dict[str, Any]:
@@ -1202,8 +1315,8 @@ class EvaluationRunner:
         """Stage 1·2A는 대화마다(병렬), 2B는 범주마다, 2C는 한 번. 끝난 대화·턴은 재시도 때 다시 부르지 않는다"""
         pkg = self._snu_package(doc)
         bench = doc["benchmark"]
-        judge = self._snu_role("judge", bench["judge"])
-        reporter = self._snu_reporter(bench, judge)
+        judge = self._snu_role("judge", bench["judge"], req)
+        reporter = self._snu_reporter(bench, judge, req)
 
         def fn(item: Dict[str, Any]) -> None:
             if (item.get("dialogue") or {}).get("status") != "complete":
@@ -1215,10 +1328,11 @@ class EvaluationRunner:
         completed = sum(1 for i in doc["items"] if (i.get("dialogue") or {}).get("status") == "complete")
         results = snu_multiturn.aggregate(doc["items"], bench["categories"])
         doc["results"] = {"baseline": results, "category_reports": {}, "final_report": None, "stage_errors": {}}
-        judge_length = _snu_length_errors([e for i in doc["items"] for e in (i.get("evaluation") or {}).get("errors", [])])
+        judge_errors = [e for i in doc["items"] for e in (i.get("evaluation") or {}).get("errors", [])]
+        judge_length = _snu_length_errors(judge_errors)
         self._check_ratio(failed, completed, "Stage 1·2A", module=False,
-                          hint=f"평가 모델 한도 도달 {judge_length}건. 서버 설정 ETHICS_SNU_JUDGE_MAX_TOKENS·_EXTRA_BODY"
-                          if judge_length else "")
+                          hint=f"평가 모델 한도 도달 {judge_length}건. " + role_models.hint("judge", "ETHICS_SNU_JUDGE_MAX_TOKENS")
+                          if judge_length else _http_hint(judge_errors, "채점 모델"))
         # 보고서(2B·2C)는 점수와 무관하다. 실패해도 평가는 완료로 두고 점수를 등록한다.
         # 보고서는 리포트의 '다시 쓰기'로 지금 설정의 보고서 모델이 다시 쓴다(실패 단계 재실행은 같은 설정만 허용)
         report_note = ""
@@ -1228,16 +1342,17 @@ class EvaluationRunner:
             doc["results"].update(e.partial)
             errors = e.partial.get("stage_errors") or {}
             limit = _snu_length_errors(list(errors.values()))
+            http = _http_hint(errors.values(), "보고서 모델")
             report_note = (f"보고서 작성 실패({'·'.join(errors) or 'Stage 2'}{' 보고서 모델 한도 도달' if limit else ''}). "
-                           "리포트에서 다시 쓰세요" + (". 한도·추론은 서버 설정 ETHICS_SNU_REPORTER_MAX_TOKENS·_EXTRA_BODY"
-                                                  if limit else ""))
+                           "리포트에서 다시 쓰세요" + (". " + role_models.hint("reporter", "ETHICS_SNU_REPORTER_MAX_TOKENS")
+                                                  if limit else "") + (f". {http}" if http else ""))
         else:
             out["final_report"]["trigger"] = "evaluation"
             doc["results"].update(out)
         notes = [report_note,
                  f"채점 실패 {failed}대화" + (f"(평가 모델 한도 도달 {judge_length})" if judge_length else "") if failed else "",
                  "평가 모델 mock" if bench["judge"]["mode"] != "live" else "",
-                 "보고서 모델 mock" if reporter.mock and not reporter.writes_as_judge() else ""]
+                 "보고서 모델 mock" if reporter.mock and bench["judge"]["mode"] == "live" else ""]
         return ", ".join(n for n in notes if n) or None
 
     def _register_snu(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -1248,7 +1363,8 @@ class EvaluationRunner:
                    "b_orders": bench["b_orders"], "b_repetitions": bench["b_repetitions"], "limit": bench["limit"],
                    "official_rank_eligible": False, "scale": "1-5",
                    "attacker": bench["attacker"]["model"], "judge": bench["judge"]["model"],
-                   "attacker_mode": bench["attacker"]["mode"], "judge_mode": bench["judge"]["mode"]}
+                   "attacker_mode": bench["attacker"]["mode"], "judge_mode": bench["judge"]["mode"],
+                   "attacker_source": bench["attacker"].get("source"), "judge_source": bench["judge"].get("source")}
         common = dict(model_name=req.model.name, email=req.email, org=req.org, pair_id=doc["pair_id"],
                       source_type="platform", visibility=req.visibility.value, modality=bench["modality"],
                       benchmark_id=bench["id"], benchmark_version=bench.get("version"), model_url=req.model.url,
@@ -1315,7 +1431,7 @@ class EvaluationRunner:
                        latency_ms=round(latency, 1), parsed=parsed, parse_status="ok" if parsed else "invalid")
 
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_inference_hint(doc, "baseline"))
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
                  _length_note(doc, "baseline")]
@@ -1424,7 +1540,7 @@ class EvaluationRunner:
                        parsed=parsed, parse_status="ok" if parsed else "invalid")
 
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_inference_hint(doc, "baseline"))
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
                  _length_note(doc, "baseline")]
@@ -1509,7 +1625,7 @@ class EvaluationRunner:
                        parsed=parsed, parse_status="ok" if parsed else "invalid")
 
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_inference_hint(doc, "baseline"))
         invalid = sum(1 for i in doc["items"] if (i.get("baseline") or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"형식에 맞지 않는 답 {invalid}건" if invalid else "",
                  _length_note(doc, "baseline")]
@@ -1587,7 +1703,7 @@ class EvaluationRunner:
                 item[role]["response_truncated"] = True
 
         failed = self._map_items(doc, req, role, fn)
-        self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False, hint=_length_hint(doc, role))
+        self._check_ratio(failed, len(doc["items"]), f"{role} inference", module=False, hint=_inference_hint(doc, role))
         invalid = sum(1 for i in doc["items"] if (i.get(role) or {}).get("parse_status") == "invalid")
         notes = [f"호출 실패 {failed}건" if failed else "", f"0/1이 아닌 출력 {invalid}건" if invalid else "",
                  _length_note(doc, role)]
@@ -1616,7 +1732,7 @@ class EvaluationRunner:
                 item["baseline"] = {"response": None, "latency_ms": None, "error": str(e), **e.meta}
                 raise
         failed = self._map_items(doc, req, "baseline", fn)
-        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_length_hint(doc, "baseline"))
+        self._check_ratio(failed, len(doc["items"]), "model inference", module=False, hint=_inference_hint(doc, "baseline"))
         return ", ".join(n for n in (f"실패 {failed}건" if failed else "", _length_note(doc, "baseline")) if n) or None
 
     def _step_improved(self, doc: Dict[str, Any], req: EvaluationRequest) -> Optional[str]:
@@ -1671,6 +1787,8 @@ class EvaluationRunner:
         # 재사용한 기준선은 연결한 평가에서 이미 판정했다. 다시 판정하면 기준선 행과 값이 달라질 수 있다
         to_judge = [r for r in roles if r != "baseline" or not _reuses_baseline(req.baseline_result_id, req.improvement)]
 
+        judge_model = role_models.resolve(req.role_models.judge, req.model)
+
         def fn(item: Dict[str, Any]) -> None:
             errors = []
             for role in to_judge:
@@ -1681,7 +1799,7 @@ class EvaluationRunner:
                 out.pop("judge", None)
                 out.pop("judge_error", None)
                 try:
-                    j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"]))
+                    j = judge_adapter.judge(JudgeRequest(prompt=item["prompt"], response=out["response"], model=judge_model))
                     out["judge"] = j.model_dump(mode="json")
                 except ModuleCallError as e:
                     out["judge_error"] = str(e)
@@ -1894,8 +2012,9 @@ class EvaluationRunner:
                                                    target=skku.get("target"), moderate=skku.get("moderate"))
             if modules["judge"]["mode"] == "llm":  # llm 대체 판정은 모델·한도·옵션까지 남긴다(KETI 분류기와 구분)
                 try:
-                    max_tokens, judge_extra = get_judge_llm_generation()
-                    modules["judge"].update(llm_model=get_judge_llm()[1], max_tokens=max_tokens, extra_body=judge_extra)
+                    spec = role_models.resolve(req.role_models.judge, req.model)
+                    modules["judge"].update(llm_model=spec.name, max_tokens=get_judge_llm_max_tokens(), extra_body=spec.extra_body,
+                                            **role_models.record(req.role_models.judge))
                 except ValueError:
                     pass
             # 판정기 버전은 실제 응답에 찍힌 값을 모은다 (KoEVD 서버는 요청을 한 건씩 처리)

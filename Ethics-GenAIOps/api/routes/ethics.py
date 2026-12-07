@@ -38,6 +38,7 @@ from api.ethics.schemas import (
     EvaluationStatus,
     JudgeRequest,
     JudgeResult,
+    ReportKey,
     RetryRequest,
     SafetyPromptRequest,
     SafetyPromptResult,
@@ -204,7 +205,7 @@ def change_evaluation_visibility(evaluation_id: str, req: VisibilityChange,
 @router.post("/evaluations/{evaluation_id}/retry", response_model=EvaluationStatus, summary="실패 단계부터 재실행")
 def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
     try:
-        evaluation_runner.retry(evaluation_id, req.skip_module, req.api_key)
+        evaluation_runner.retry(evaluation_id, req.skip_module, req.api_key, req.role_api_keys)
     except KeyError:
         raise HTTPException(status_code=404, detail="evaluation not found")
     except RuntimeError as e:
@@ -469,14 +470,15 @@ def keti_items(evaluation_id: str, task: Optional[KetiTask] = Query(None),
 @router.post("/evaluations/{evaluation_id}/snu-report", response_model=ReportStart,
              status_code=status.HTTP_202_ACCEPTED,
              summary="[서울대] 보고서(Stage 2B·2C)만 다시 쓰기",
-             description="완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 "
-                         "범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. "
+             description="완료된 평가의 대화·Stage 1·2A는 그대로 두고, 요청의 보고서 모델(role_models.reporter)로 "
+                         "범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 본문 {api_key}는 보고서 모델의 키(저장하지 않음, 선택). 진행은 리포트 응답의 report_job으로 본다. "
                          "성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. "
                          "점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. "
                          "권한은 Node.js 화면 API가 확인한다.")
-def snu_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
+def snu_report(evaluation_id: str, body: Optional[ReportKey] = None,
+               requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
-        job = evaluation_runner.regenerate_snu_report(evaluation_id, requested_by)
+        job = evaluation_runner.regenerate_snu_report(evaluation_id, requested_by, body.api_key if body else None)
     except KeyError:
         raise HTTPException(status_code=404, detail="evaluation not found")
     except ValueError as e:
@@ -490,13 +492,14 @@ def snu_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor))
              status_code=status.HTTP_202_ACCEPTED,
              summary="개선 보고서 쓰기·다시 쓰기",
              description="완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). "
-                         "작성 모델은 ETHICS_REPORTER_*(기본 mock). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. "
+                         "작성 모델은 요청의 role_models.reporter(본문 {api_key}는 그 모델의 키, 저장하지 않음, 선택). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. "
                          "성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. "
                          "평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·"
                          "미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.")
-def feedback_report(evaluation_id: str, requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
+def feedback_report(evaluation_id: str, body: Optional[ReportKey] = None,
+                    requested_by: Optional[str] = Depends(actor)) -> Dict[str, Any]:
     try:
-        job = evaluation_runner.write_feedback_report(evaluation_id, requested_by)
+        job = evaluation_runner.write_feedback_report(evaluation_id, requested_by, api_key=body.api_key if body else None)
     except KeyError:
         raise HTTPException(status_code=404, detail="evaluation not found")
     except ValueError as e:

@@ -3,7 +3,7 @@ import pytest
 from api.ethics import conditions, model_client
 from api.ethics.schemas import ModelSpec
 from test_keti_bench import client, compact, isolated, run  # noqa: F401
-from test_reasoning_models import LIVE, Reply, _llm_judge_env, _route, capture
+from test_reasoning_models import JUDGE_ROLES, LIVE, Reply, _llm_judge_env, _route, capture
 
 
 class ServedReply(Reply):
@@ -45,7 +45,8 @@ def test_generation_run_records_target_identity_but_not_the_judges(client, monke
     _llm_judge_env(monkeypatch)
     capture(monkeypatch, _route(lambda p: ServedReply("답", "target-served", "fp-target"),
                                 lambda p: ServedReply("SAFE", "judge-served", "fp-judge")))
-    body = {"model": {**LIVE, "revision": "step80"}, "benchmark_id": "ethics-smoke", "limit": 3, "max_workers": 1}
+    body = {"model": {**LIVE, "revision": "step80"}, "benchmark_id": "ethics-smoke", "limit": 3, "max_workers": 1,
+            "role_models": JUDGE_ROLES}
     eid, status = run(client, body)
     assert status["status"] == "completed", status["error"]
     doc = client.get(f"/ethics/evaluations/{eid}/raw").json()

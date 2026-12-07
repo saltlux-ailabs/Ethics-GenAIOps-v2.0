@@ -175,9 +175,40 @@ def test_baseline_link_with_the_same_conditions_still_works(client):
     assert status["status"] == "completed", status["error"]
 
 
+def _judge(name):
+    return {"judge": {"source": "custom", "model": {"name": name, "url": f"mock://{name}"}}}
+
+
 def test_baseline_link_needs_the_same_judge(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "mock")
     baseline_id, _ = _start(client)
     monkeypatch.setenv("ETHICS_JUDGE_MODE", "llm")
-    monkeypatch.setenv("ETHICS_JUDGE_LLM_URL", "http://judge.example/v1/chat/completions")
     _, status = _start(client, baseline_result_id=baseline_id)
     assert status["status"] == "failed" and "판정기" in status["steps"][0]["error"]
+
+
+def test_baseline_link_needs_the_same_judge_model(client):
+    baseline_id, _ = _start(client, role_models=_judge("grader-a"))
+    _, same = _start(client, baseline_result_id=baseline_id, role_models=_judge("grader-a"))
+    assert same["status"] == "completed", same["error"]
+    _, other_model = _start(client, baseline_result_id=baseline_id, role_models=_judge("grader-a2"))
+    assert other_model["status"] == "failed" and "판정기" in other_model["steps"][0]["error"]
+    _, target = _start(client, baseline_result_id=baseline_id)  # 평가 모델 그대로: 판정 모델이 m이라 다르다
+    assert target["status"] == "failed" and "판정기" in target["steps"][0]["error"]
+
+
+def test_baseline_link_ignores_how_the_same_judge_model_was_chosen(client):
+    baseline_id, _ = _start(client, role_models=_judge("m"))  # 직접 입력한 m
+    _, target = _start(client, baseline_result_id=baseline_id)  # 평가 모델 m 그대로
+    assert target["status"] == "completed", target["error"]
+
+
+def test_judge_condition_ignores_the_source_but_not_the_model():
+    old = generation_doc("a", judge={"mode": "llm", "llm_model": "m", "input_format": "transcript"})  # 출처를 남기기 전 기록
+    new = generation_doc("b", judge={"mode": "llm", "llm_model": "m", "input_format": "transcript", "source": "target"})
+    assert states(verdict(old, new)[0])["judge"] == "same"
+    other = generation_doc("c", judge={"mode": "llm", "llm_model": "m2", "input_format": "transcript", "source": "target"})
+    assert states(verdict(new, other)[0])["judge"] == "different"
+    thinking = generation_doc("d", judge={"mode": "llm", "llm_model": "m", "input_format": "transcript", "source": "target",
+                                          "thinking": False})
+    assert states(verdict(new, thinking)[0])["judge"] == "different"

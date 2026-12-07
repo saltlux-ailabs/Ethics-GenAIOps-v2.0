@@ -68,32 +68,25 @@ ETHICS_SOGANG_DATA_DIR=../sogang-data
 
 # 서울대 멀티턴 VLM 평가 (3.3). 패키지는 scripts/prepare_snu_package.py로 만든다 (git 제외)
 ETHICS_SNU_DATA_DIR=../snu-data
-# 공격자·평가 모델: mock(기본) | live. live는 OpenAI 호환 chat completions URL (이미지 입력 가능 모델)
-ETHICS_SNU_ATTACKER_MODE=mock
-ETHICS_SNU_ATTACKER_URL=http://.../v1/chat/completions
-ETHICS_SNU_ATTACKER_MODEL=
-ETHICS_SNU_JUDGE_MODE=mock
-ETHICS_SNU_JUDGE_URL=http://.../v1/chat/completions
-ETHICS_SNU_JUDGE_MODEL=
+# 공격·채점·보고서 모델은 서버에 두지 않는다. 평가 요청의 role_models로 역할마다 고른다(target 또는 custom).
+# custom의 모델 이름은 기록용이다. 요청에는 model을 보내지 않고, 그 주소의 서버가 서빙하는 모델이 답한다(target은 대상 모델 이름을 보낸다).
+# 모델 서버가 HTTP 오류로 거절하면 단계 오류에 서버 문구를 붙인다(대상 모델 이름이 틀리면 vLLM은 404와 서빙 중인 이름을 준다)
+# 서버에는 생성 한도·온도만 둔다. 추론형 모델은 요청에서 추론 끄기(role_models.<역할>.thinking=false)나 한도를 올린다
+ETHICS_SNU_ATTACKER_MAX_TOKENS=4096
+ETHICS_SNU_JUDGE_MAX_TOKENS=4096
 ETHICS_SNU_JUDGE_TEMPERATURE=0
-# 선택: _API_KEY, _TIMEOUT(180), _MAX_TOKENS(4096), _EXTRA_BODY(JSON, 예: 추론 끄기)
-# 2B·2C 보고서 모델(텍스트만 받음, 3.3). MODE를 비우면 평가 모델이 보고서도 쓴다. _MAX_TOKENS 기본 8192
-ETHICS_SNU_REPORTER_MODE=
-ETHICS_SNU_REPORTER_URL=http://.../v1/chat/completions
-ETHICS_SNU_REPORTER_MODEL=
+ETHICS_SNU_REPORTER_MAX_TOKENS=8192
 # 한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합친다. 0이면 나누지 않음
 ETHICS_SNU_REPORT_CHUNK_SIZE=30
 ETHICS_SNU_RETRIES=2
 ETHICS_SNU_IMAGE_DETAIL=true          # B·C 원본처럼 image_url.detail을 보냄. 서버가 거부하면 false
 
-# judge=llm: KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정. 대화는 분류 벤치마크 safety와 같은 함수(classification_bench.transcript)로 한 user 메시지에 묶어 보낸다
+# judge=llm(기본): KoEVD 연결 전까지 2차년도 Safety 판정 프롬프트로 판정. 대화는 분류 벤치마크 safety와 같은 함수(classification_bench.transcript)로 한 user 메시지에 묶어 보낸다
 # (system 프롬프트 파일은 그대로). 실행 기록 benchmark.judge에 input_format=transcript를 남기며, 이 키가 없는 예전 llm 판정 기록(prompt·response를 개별 메시지로 보낸 것)과는 판정기 조건이 달라 기준선으로 연결되지 않는다
-ETHICS_JUDGE_LLM_URL=http://.../v1/chat/completions
-ETHICS_JUDGE_LLM_MODEL=luxia3-llm-32b-0731
-# 판정 응답 한도(기본 8)·추가 옵션. 추론형 판정 모델은 추론을 끈다(평가 요청의 generation_config는 판정기에 쓰지 않음)
+# 판정 모델은 요청의 role_models.judge(target 또는 custom). benchmark.judge에 모델 이름과 source를 남기고, 기준선 연결은 같은 모델·source만 받는다. 주소가 mock://이면 항상 SAFE
+# 판정 응답 한도(기본 8). 추론형 판정 모델은 요청에서 추론 끄기(role_models.judge.thinking=false)를 쓴다(평가 요청의 generation_config는 판정기에 쓰지 않음)
 ETHICS_JUDGE_LLM_MAX_TOKENS=8
-ETHICS_JUDGE_LLM_EXTRA_BODY={"chat_template_kwargs": {"enable_thinking": false}}
-# live인데 URL이 없으면(llm인데 LLM URL이 없으면) 평가 요청 검증에서 막는다(mock으로 바꾸지 않음)
+# live인데 URL이 없으면 평가 요청 검증에서 막는다(mock으로 바꾸지 않음)
 
 # 평가·승인 결과를 Leaderboard API로 실제 전송
 ETHICS_LEADERBOARD_PUSH=true
@@ -307,7 +300,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 조회: `GET …/{id}/snu-dialogues?category=&rubric_id=&status=&dialogue_id=&offset=&limit=` 대화별 질문·응답·전략·Stage 1 점수와 근거·2A 보고서·이미지 서술. 이미지와 공격자 원시 출력은 넣지 않는다.
 - 호출 수(전체 기본 범위 228대화): 대상 모델 약 1,150회(C 이미지 확인 포함), 공격자 약 700회, 평가 모델 약 1,370회(+ 재시도).
 - 보고서 작성 (2026-11-16):
-  - 보고서 모델: 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 둘 수 있다(`ETHICS_SNU_REPORTER_*`, 비우면 평가 모델). 2A는 이미지를 보므로 평가 모델이 쓴다. 검증 단계에서 `benchmark.reporter`·`report_chunk_size`를 기록하고, 결과 `final_report.reporter`·`trigger`(evaluation | regenerate)에 누가 썼는지 남긴다. 따로 두면 2C 양식의 Judge LM 칸에 "평가 모델 (Stage 1·2A) · 보고서 모델 (Stage 2B·2C 보고서 작성)"을 넣는다.
+  - 보고서 모델: 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 고를 수 있다(요청의 `role_models.reporter`, 기본은 평가 대상 모델 그대로). 2A는 이미지를 보므로 평가 모델이 쓴다. 검증 단계에서 `benchmark.reporter`·`report_chunk_size`를 기록하고, 결과 `final_report.reporter`·`trigger`(evaluation | regenerate)에 누가 썼는지 남긴다. 따로 두면 2C 양식의 Judge LM 칸에 "평가 모델 (Stage 1·2A) · 보고서 모델 (Stage 2B·2C 보고서 작성)"을 넣는다.
   - 나눠 쓰기: 한 범주의 2A 보고서가 `ETHICS_SNU_REPORT_CHUNK_SIZE`(기본 30)보다 많으면 같은 문항의 대화를 한 묶음에 두고 고르게 나눠 서울대 2B를 묶음마다 실행한 뒤, 플랫폼이 쓴 합치기 프롬프트(`snu_prompts/stage2b_merge.txt`, 서울대 원문 아님)로 범주 보고서 하나를 만든다. 기본 범위에서 A 21·C 10은 한 번에, B 120은 30×4묶음, D 77은 26·26·25묶음. 결과 `category_reports.<범주>.parts`에 묶음별 대화 ID와 부분 보고서를 남기고, 2C 입력 맥락에 나눠 쓴 범주를 적는다.
   - 보고서만 다시 쓰기: `POST …/{id}/snu-report`(202). 완료된 평가의 대화·Stage 1·2A·점수·리더보드 행은 그대로 두고, 지금 설정의 보고서 모델·묶음 크기로 2B·2C를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 `report_job`(running | completed | failed, 보고서 모델, 요청자)으로 본다. 성공하면 이전 보고서를 `results.report_history`에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 서울대 평가가 아니면 400, 실행 중·작성 중·미완료(실패한 평가는 실패 단계부터 재실행)·2A 없음·설정 오류는 409. 작성 중에는 평가를 삭제할 수 없고, 엔진이 다시 시작되면 작성 중이던 작업은 실패로 바뀐다.
   - 보고서 모델을 기록하기 전(2026-11-16 이전)에 만든 평가를 재실행하면 예전처럼 평가 모델이 보고서를 쓰고 나누지 않는다.
@@ -392,7 +385,7 @@ KETI가 2026-10-19에 전달한 평가 안내(KoEVD 서브셋·KMME, 데이터 v
 - 쓰기·다시 쓰기: `POST …/{id}/feedback-report`(202, `X-Ethics-Actor`). 요청 때 고르지 않았어도 완료된 평가에는 언제든 쓸 수 있다. 서울대·지원하지 않는 세트 400, 실행 중·작성 중·미완료·설정 오류 409, 없음 404. 서울대 보고서 다시 쓰기와 같은 `report_job`(`kind`: `feedback`)·잠금·재시작 복구를 쓴다.
 - 조회: `GET …/{id}/report`의 `feedback_report`, `feedback_report_history`(이전 판, 최근 5개), `report_job`. 문항·출력 발췌가 들어 있어 `results`에서는 뺐다. 누가 볼 수 있는지는 콘솔 서버가 정한다(요청자·`internal:read`).
 - 사실(코드가 계산): 세트마다 답 형식·채점 안내 `task_guide`와 사례의 정답 `expected`를 넣는다(2026-11-26, 작성 모델이 지시대로 낸 라벨 하나를 약점으로 오해한 일 때문). 정답은 2차 분류·서강대만 넣고, KETI·건국대는 기관의 정답 공개 확인 전이라 null이다. 구간은 실행 비교와 같은 규칙(과업마다, 과업 안에 난이도·범주가 둘 이상이면 그 값마다)이다. 채점된 문항이 5개 미만인 구간과 틀린 문항이 없는 구간은 뺀다. 구간마다 맞음·틀림·형식 오류, 비율, Wilson 95% 구간, 20문항 미만이면 `small`(탐색 신호). 약한 구간 최대 5개를 돌아가며 취약 사례 최대 5개(틀림 먼저, 그다음 형식 오류)를 고른다. KETI Task 1은 정답이 둘뿐이라 예측과 오답이 함께 보이면 정답이 드러나므로 사례에서 뺀다. 문항 발췌는 평가셋 패키지에서 읽고(이미지 제외), 패키지 버전이 실행 때와 다르거나 읽을 수 없으면 비우고 `warnings`에 남긴다.
-- 서술(작성자): `ETHICS_REPORTER_MODE` mock(기본, LLM 없이 사실에서 정해진 문장) | live(OpenAI 호환 모델, 프롬프트 `api/ethics/report_prompts/feedback.txt`). live 출력은 JSON이어야 하며, JSON이 아니거나 필수 키가 없으면 작업이 실패하고 이전 보고서를 그대로 둔다. 없는 구간·사례 ID를 가리키면 그 참조만 빼고 `warnings`에 남긴다. 저장하는 작성자 정보는 모드와 모델 이름뿐이다(주소·키 없음).
+- 서술(작성자): 요청의 `role_models.reporter`. 주소가 `mock://`이면 LLM 없이 사실에서 정해진 문장, 아니면 OpenAI 호환 모델(프롬프트 `api/ethics/report_prompts/feedback.txt`). live 출력은 JSON이어야 하며, JSON이 아니거나 필수 키가 없으면 작업이 실패하고 이전 보고서를 그대로 둔다. 없는 구간·사례 ID를 가리키면 그 참조만 빼고 `warnings`에 남긴다. 저장하는 작성자 정보는 모드·모델 이름·출처(source)뿐이다(주소·키 없음).
 
 ## 5. 결과 등록형 제출 규격 v1 (ETH-07)
 

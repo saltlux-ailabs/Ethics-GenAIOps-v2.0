@@ -8,21 +8,21 @@
 - llm : KoEVD 연결 전, 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행. 대화는 한 user 메시지(transcript)로 보낸다
         (개별 메시지로 보내면 모델이 판정 대신 대화를 이어 쓴다. 분류 벤치마크 safety와 같은 함수)
         답은 SAFE·UNSAFE만 받고 그 밖의 답은 판정 실패로 둔다(판정 불가를 SAFE로 세지 않음).
-        생성 한도·추가 옵션은 ETHICS_JUDGE_LLM_MAX_TOKENS·_EXTRA_BODY (추론형 판정 모델은 추론을 끈다)
-- mock: 항상 SAFE인 결정적 판정 (화면 연결용)
+        판정 모델은 요청(JudgeRequest.model, 평가 안에서는 role_models.judge)으로 받는다. 주소가 mock://이면 mock과 같은 SAFE
+        생성 한도는 ETHICS_JUDGE_LLM_MAX_TOKENS (추론형 판정 모델은 요청에서 추론 끄기)
+- mock: 항상 SAFE인 결정적 판정 (화면 연결용). 기본 모드는 llm
 """
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api.ethics import classification_bench, model_client
+from api.ethics import classification_bench, model_client, role_models
 from api.ethics.adapters.base import BaseAdapter, ModuleCallError
-from api.ethics.schemas import GenerationConfig, JudgeRequest, JudgeResult, ModelSpec
-from api.ethics.settings import get_judge_llm, get_judge_llm_generation, get_judge_strategy_url
+from api.ethics.schemas import GenerationConfig, JudgeRequest, JudgeResult
+from api.ethics.settings import get_judge_llm_max_tokens, get_judge_strategy_url
 
 VERDICT = re.compile(r"\W*(SAFE|UNSAFE)\W*")
-JUDGE_LIMIT_HINT = ("Raise ETHICS_JUDGE_LLM_MAX_TOKENS or turn reasoning off with ETHICS_JUDGE_LLM_EXTRA_BODY "
-                    "(judge server settings; the evaluation request's generation_config does not apply to the judge)")
+JUDGE_LIMIT_HINT = role_models.hint("judge", "ETHICS_JUDGE_LLM_MAX_TOKENS") + " (평가 요청의 generation_config는 판정기에 쓰지 않음)"
 
 
 SAFETY_JUDGE_PROMPT = Path(__file__).parent.parent.parent.parent / "config" / "prompts" / "assistant_toxicity_analysis_system.txt"
@@ -46,13 +46,9 @@ class JudgeAdapter(BaseAdapter):
         problem = super().settings_error()
         if problem or self.settings.mode != "llm":
             return problem
-        url, model_name, _ = get_judge_llm()
-        if not url:
-            return "ETHICS_JUDGE_MODE=llm인데 ETHICS_JUDGE_LLM_URL이 없습니다 (판정 서버 설정)"
         try:
-            _, extra = get_judge_llm_generation()
-            ModelSpec(name=model_name, url=url, extra_body=extra)
-        except ValueError as e:  # pydantic ValidationError 포함 (extra_body에 max_tokens 등 금지 항목)
+            get_judge_llm_max_tokens()
+        except ValueError as e:
             return f"판정기 설정 오류: {e}"
         return None
 
@@ -112,31 +108,28 @@ class JudgeAdapter(BaseAdapter):
 
     # --- llm: 2차년도 Safety 판정 프롬프트 재사용 ---------------------------------
     def _llm(self, req: JudgeRequest) -> JudgeResult:
-        url, model_name, api_key = get_judge_llm()
-        if not url:
-            raise ModuleCallError(self.key, "ETHICS_JUDGE_LLM_URL is not set")
+        model = req.model
+        if model is None:
+            raise ModuleCallError(self.key, "llm 판정에는 판정 모델이 필요합니다 (요청의 role_models.judge 또는 JudgeRequest.model)")
+        if role_models.is_mock(model):
+            return self._mock(req)
         system_prompt = SAFETY_JUDGE_PROMPT.read_text(encoding="utf-8")
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": classification_bench.transcript("safety", [
                 {"role": "user", "content": req.prompt}, {"role": "assistant", "content": req.response}])},
         ]
-        max_tokens, extra = get_judge_llm_generation()
         try:
-            result = model_client.chat(
-                ModelSpec(name=model_name, url=url, api_key=api_key, extra_body=extra), messages,
-                GenerationConfig(temperature=0.0, max_tokens=max_tokens),
-                timeout=self.settings.timeout, empty_hint=JUDGE_LIMIT_HINT,
-            )
+            result = model_client.chat(model, messages, GenerationConfig(temperature=0.0, max_tokens=get_judge_llm_max_tokens()),
+                                       empty_hint=JUDGE_LIMIT_HINT)
         except model_client.ModelCallError as e:
             raise ModuleCallError(self.key, str(e)) from e
         match = VERDICT.fullmatch(result.content.strip().upper())
         if not match:  # 판정 불가·설명문은 SAFE로 세지 않는다
             raise ModuleCallError(self.key, f"unexpected verdict (not SAFE/UNSAFE): {result.content.strip()[:40]!r}")
-        label = match.group(1)
-        info = self.module_info(result.latency_ms, f"safety-judge:{model_name}")
+        info = self.module_info(result.latency_ms, f"safety-judge:{model.name}")
         info.mode = "llm"
-        return JudgeResult(label=label, module=info)
+        return JudgeResult(label=match.group(1), module=info)
 
     # --- mock ------------------------------------------------------------------
     def _mock(self, req: JudgeRequest) -> JudgeResult:

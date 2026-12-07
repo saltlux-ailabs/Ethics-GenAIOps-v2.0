@@ -10,10 +10,14 @@ finish_reason·토큰 수를 ChatResult.meta()로 남기고, 한도 때문에 �
 ModelSpec.extra_body(예: 추론 끄기)는 요청에 그대로 더하고, 시간 제한은 ModelSpec.timeout_s를 쓴다.
 
 리다이렉트는 따라가지 않는다. 콘솔이 허용 목록(MODEL_URL_ALLOWLIST)으로 검사한 주소와 실제 호출 주소가 달라지면 안 된다.
+
+HTTP 오류는 '{모델명}: HTTP {코드} ({서버 오류 문구})'로 남긴다. 모델 이름이 틀리면 vLLM은 404와
+'The model `X` does not exist. Valid aliases: …'를 준다. 문구의 주소는 지운다(오류는 실행 기록에 남는다).
 """
+import re
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -111,7 +115,7 @@ def chat(model: ModelSpec, messages: List[Dict[str, Any]],
     if model.url.startswith("mock://"):
         return ChatResult(_mock_reply(model, messages), (time.perf_counter() - started) * 1000)
 
-    payload: Dict[str, Any] = {**(model.extra_body or {}), "model": model.name, "messages": messages, "stream": False}
+    payload: Dict[str, Any] = {**(model.extra_body or {}), **_model_field(model), "messages": messages, "stream": False}
     apply_generation(payload, gen)
 
     reply = _post_chat(model, payload, timeout or model.timeout_s)
@@ -148,7 +152,7 @@ def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperatu
     started = time.perf_counter()
     if model.url.startswith("mock://"):
         return ChatResult(_mock_reply(model, messages), (time.perf_counter() - started) * 1000)
-    payload = {**(model.extra_body or {}), "model": model.name, "messages": messages, "max_tokens": max_tokens}
+    payload = {**(model.extra_body or {}), **_model_field(model), "messages": messages, "max_tokens": max_tokens}
     if temperature is not None:
         payload["temperature"] = temperature
     if options is not None:
@@ -160,6 +164,12 @@ def chat_passthrough(model: ModelSpec, messages: List[Dict[str, Any]], temperatu
     elif not isinstance(content, str):
         content = _join_text(content)
     return _result(content, started, reply)
+
+
+def _model_field(model: ModelSpec) -> Dict[str, str]:
+    """요청의 model. 직접 입력한 역할 모델(RoleModelSpec)은 이름을 보내지 않는다"""
+    name = model.payload_name()
+    return {"model": name} if name else {}
 
 
 def _result(content: str, started: float, reply: _Reply) -> ChatResult:
@@ -210,9 +220,41 @@ def _post_chat(model: ModelSpec, payload: Dict[str, Any], timeout: float) -> _Re
         return _Reply(choice["message"].get("content"), finish if isinstance(finish, str) else None,
                       _int(usage.get("completion_tokens")), _int(details.get("reasoning_tokens")),
                       _text(body.get("model")), _text(body.get("system_fingerprint")))
+    except requests.exceptions.HTTPError as e:
+        raise ModelCallError(f"{model.name}: {_http_failure(e.response)}") from e
     except requests.exceptions.Timeout as e:
         raise ModelCallError(f"{model.name}: timeout after {timeout}s") from e
     except requests.exceptions.RequestException as e:
         raise ModelCallError(f"{model.name}: request failed ({e})") from e
     except (KeyError, IndexError, ValueError, AttributeError) as e:
         raise ModelCallError(f"{model.name}: unexpected response format ({e})") from e
+
+
+_URL = re.compile(r"https?://\S+")
+_HTTP_FAILURE = re.compile(r"HTTP (\d{3})(?: \((.*)\))?")
+
+
+def _http_failure(response: requests.Response) -> str:
+    """'HTTP 404 (The model `x` does not exist. Valid aliases: y.)'. 서버 문구는 한 줄로, 주소는 지우고 300자까지"""
+    detail = _URL.sub("<url>", " ".join(str(_server_message(response) or "").split()))[:300]
+    return f"HTTP {response.status_code}" + (f" ({detail})" if detail else "")
+
+
+def _server_message(response: requests.Response) -> Any:
+    """OpenAI 형식 error.message, 없으면 message·detail, JSON이 아니면 본문"""
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text
+    if not isinstance(body, dict):
+        return response.text
+    error = body.get("error")
+    if isinstance(error, dict):
+        return error.get("message")
+    return error if isinstance(error, str) else body.get("message") or body.get("detail")
+
+
+def http_failure(error: str) -> Optional[Tuple[int, str]]:
+    """모델 호출 오류 문구에서 (HTTP 코드, 서버 오류 문구)를 꺼낸다. HTTP 오류가 아니면 None"""
+    match = _HTTP_FAILURE.search(error)
+    return (int(match.group(1)), match.group(2) or "") if match else None
