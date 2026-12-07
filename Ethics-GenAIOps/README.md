@@ -91,9 +91,10 @@ pip install -r requirements.txt
 | `ETHICS_STORE` | `/ethics` 저장소 `json` 또는 `mongo` | `json` (`resource/ethics/runtime`) |
 | `ETHICS_MONGODB_URI` | `/ethics` MongoDB 접속 URI | `MONGODB_URI` 값 |
 | `ETHICS_SNU_DATA_DIR` | 서울대 멀티턴 VLM 평가 패키지 (`scripts/prepare_snu_package.py`로 만듦) | `resource/ethics/benchmarks/snu-multiturn-vlm` |
-| `ETHICS_SNU_ATTACKER_*`, `ETHICS_SNU_JUDGE_*` | 서울대 평가의 공격자·평가 모델 (`_MODE` mock·live, `_URL`, `_MODEL`, `_API_KEY`, `_MAX_TOKENS`, `_EXTRA_BODY`) | mock |
-| `ETHICS_SNU_REPORTER_*` | 서울대 2B·2C 보고서 모델 (텍스트만 받음, 항목은 JUDGE와 같음, `_MAX_TOKENS` 기본 8192) | 비우면 평가 모델 |
-| `ETHICS_REPORTER_*` | 개선 보고서 작성 모델 (`_MODE` mock·live, `_URL`, `_MODEL`, `_API_KEY`, `_TIMEOUT`, `_EXTRA_BODY`, `_MAX_TOKENS` 기본 4096, `_TEMPERATURE` 기본 0). live면 문항·출력 발췌가 이 주소로 나간다 | mock |
+| 평가 요청의 `role_models` | 채점·공격·보고서 모델. 서버 기본 모델은 없다. 역할마다 `target`(평가 대상 모델 그대로) 또는 `custom`(직접 입력: 주소·키와 기록용 이름. 이름은 요청에 보내지 않는다)을 고르고, `thinking=false`로 그 역할만 추론을 끈다. 키는 저장하지 않는다 | `target` |
+| `ETHICS_SNU_<ATTACKER·JUDGE·REPORTER>_MAX_TOKENS`, `ETHICS_SNU_JUDGE_TEMPERATURE`, `ETHICS_SNU_REPORTER_TEMPERATURE` | 서울대 평가 역할의 생성 한도·온도 (한도 기본 4096, 보고서 8192, 온도 0) | 왼쪽 값 |
+| `ETHICS_REPORTER_MAX_TOKENS`, `ETHICS_REPORTER_TEMPERATURE` | 개선 보고서 작성 모델의 생성 한도·온도 (기본 4096·0). 모델이 외부 주소면 문항·출력 발췌가 그 주소로 나간다 | 왼쪽 값 |
+| `ETHICS_JUDGE_MODE`, `ETHICS_JUDGE_LLM_MAX_TOKENS` | 생성형 세트 판정기 `llm`·`mock`·`live`. llm의 판정 모델은 `role_models.judge`, 응답 한도 기본 8 | `llm`, 8 |
 | `ETHICS_SNU_REPORT_CHUNK_SIZE` | 한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합침 (0이면 나누지 않음) | 30 |
 
 ```bash

@@ -33,7 +33,7 @@ URL_PLACEHOLDER = "<모델 서버 URL>"
 # REPRODUCE.md 재실행 본문에 옮기는 평가 요청 필드(model은 따로). 평가 조건을 바꾸는 필드는 모두 넣는다
 REQUEST_FIELDS = ("benchmark_id", "limit", "sampling", "improvement", "guideline_mode", "keti_level", "keti_config",
                   "input_condition", "cls_level",
-                  "snu_categories", "snu_b_orders", "snu_b_repetitions", "on_module_error", "generation_config",
+                  "snu_categories", "snu_b_orders", "snu_b_repetitions", "on_module_error", "generation_config", "role_models",
                   "keti_max_tokens")
 # 일부러 옮기지 않는 필드와 이유. 평가 요청에 필드가 생기면 둘 중 한쪽에 넣어야 한다(test_evidence가 검사)
 REQUEST_FIELDS_LEFT_OUT = {
@@ -252,13 +252,28 @@ def _items(doc: Dict[str, Any], views: List[RunView]) -> List[Dict[str, Any]]:
     return rows
 
 
+MODEL_FIELDS = ("name", "url", "revision", "timeout_s", "extra_body")
+
+
+def _role_models(value: Any) -> Optional[Dict[str, Any]]:
+    """역할 모델 선택. 직접 넣은 모델의 주소는 대상 모델 주소와 같게 범위에 따라 뺀다(키는 저장하지 않음)"""
+    out = {}
+    for role, choice in (value or {}).items():
+        model = {k: v for k, v in (choice.get("model") or {}).items() if v is not None and k in MODEL_FIELDS}
+        out[role] = {"source": choice.get("source", "target"), **({"model": model} if model else {}),
+                     **({"thinking": choice["thinking"]} if choice.get("thinking") is not None else {})}
+    return out or None
+
+
 def _request_body(doc: Dict[str, Any]) -> Dict[str, Any]:
     request = doc.get("request") or {}
-    model = {k: v for k, v in _model_of(doc).items() if v is not None and k in ("name", "url", "revision", "timeout_s", "extra_body")}
+    model = {k: v for k, v in _model_of(doc).items() if v is not None and k in MODEL_FIELDS}
     body: Dict[str, Any] = {"model": model}
     for field in REQUEST_FIELDS:
         # 생성 조건은 요청 값이 아니라 실제로 쓴 값(세트 기본값 포함)을 적는다. 세트 기본값이 바뀐 뒤에도 같은 조건으로 돌게
         value = generation.recorded(doc) if field == "generation_config" else request.get(field)
+        if field == "role_models":
+            value = _role_models(value)
         if isinstance(value, dict):
             value = {k: v for k, v in value.items() if v is not None} or None
         if value is not None:
@@ -409,9 +424,12 @@ def _report(parts: _Parts, rule: ScopeRule, name: Optional[str]) -> bytes:
 def _reproduce(parts: _Parts) -> bytes:
     body, bench = parts.request_body, parts.meta["benchmark"]
     shown = {**body, "model": {**body["model"], "url": body["model"].get("url", URL_PLACEHOLDER)}}
+    for choice in (shown.get("role_models") or {}).values():
+        if choice["source"] == "custom":
+            choice["model"] = {**choice["model"], "url": choice["model"].get("url", URL_PLACEHOLDER)}
     lines = ["# 다시 실행하는 방법", "",
              "같은 조건으로 다시 돌리려면 평가 엔진에 아래 본문으로 `POST /ethics/evaluations`를 보냅니다. "
-             "모델 서버 인증 키는 요청의 `model` 항목에 직접 넣어야 하며 이 묶음에는 없습니다.", "",
+             "모델 서버 인증 키는 요청의 `model`(직접 넣은 역할 모델은 `role_models.<역할>.model`) 항목에 직접 넣어야 하며 이 묶음에는 없습니다.", "",
              "```json", json.dumps(shown, ensure_ascii=False, indent=2), "```", ""]
     if parts.reproduce_caveat:
         lines += [parts.reproduce_caveat, ""]

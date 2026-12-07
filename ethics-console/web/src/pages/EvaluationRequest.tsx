@@ -12,8 +12,8 @@ import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
 import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
 import {
-  buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
-  unavailableReason, type Draft, type GenerationFields,
+  buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, ROLE_KEYS, ROLE_LABELS, roleErrors, roleSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
+  unavailableReason, type Draft, type GenerationFields, type RoleDraft, type RoleKey,
 } from "../lib/request.ts";
 
 const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
@@ -183,7 +183,65 @@ function GenerationSettings({ fields, errors, set }: {
   );
 }
 
-type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision"> & GenerationFields & { visibility: Draft["visibility"] | null; feedbackReport: boolean };
+/** 채점·공격·보고서 모델: 평가 모델 그대로 쓰거나 직접 입력한다 */
+function RoleModels({ roles, errors, set }: {
+  roles: Draft["roles"]; errors: FieldErrors; set: (key: RoleKey, update: Partial<RoleDraft>) => void;
+}) {
+  return (
+    <div className="col">
+      <div className="row">
+        <h3 className="h3">채점·보고서 모델</h3>
+        <InfoButton title="채점·보고서 모델" className="info-btn request-dataset-info">
+          <section>
+            <h3>역할</h3>
+            <p>채점 모델은 생성형 세트의 안전 판정과 서울대 평가를, 공격 모델은 서울대 멀티턴 질문을, 보고서 모델은 개선 보고서와 서울대 보고서를 맡습니다.</p>
+          </section>
+          <section>
+            <h3>평가 모델 그대로</h3>
+            <p>위에 입력한 평가 모델의 이름·URL·API 키를 그대로 씁니다. 평가받는 모델이 스스로 채점하거나 공격하게 됩니다. 평가 전후를 비교하려면 같은 채점 모델을 직접 입력하세요.</p>
+          </section>
+          <section>
+            <h3>직접 입력</h3>
+            <p>입력한 주소로 문항·출력이 전달됩니다. API 키는 저장하지 않아 실패한 평가를 재실행할 때 다시 입력해야 합니다.</p>
+            <p>모델 이름은 결과에 남기는 기록용 이름입니다. 요청에는 보내지 않고, 입력한 주소의 서버가 서빙하는 모델이 답합니다.</p>
+          </section>
+          <section>
+            <h3>추론 끄기</h3>
+            <p>추론하는 모델이 판정·보고서 답을 비우는 경우에 켭니다.</p>
+          </section>
+        </InfoButton>
+      </div>
+      {ROLE_KEYS.map((key) => {
+        const role = roles[key];
+        return (
+          <div className="col" key={key}>
+            <div className="row">
+              <span className="small"><b>{ROLE_LABELS[key]}</b></span>
+              <div className="lb-seg" role="group" aria-label={`${ROLE_LABELS[key]} 선택`}>
+                <button type="button" aria-pressed={role.source === "target"} onClick={() => set(key, { source: "target" })}>평가 모델 그대로</button>
+                <button type="button" aria-pressed={role.source === "custom"} onClick={() => set(key, { source: "custom" })}>직접 입력</button>
+              </div>
+              <Check title="추론 끄기" checked={role.thinkingOff} onChange={() => set(key, { thinkingOff: !role.thinkingOff })} />
+            </div>
+            {role.source === "custom" && <>
+              <Field label="Chat Completions URL" error={errors[`role.${key}.url`]} required>
+                <input required value={role.url} onChange={(e) => set(key, { url: e.target.value })} placeholder="https://api.example.org/v1/chat/completions" />
+              </Field>
+              <Field label="모델 이름" error={errors[`role.${key}.name`]} required>
+                <input required value={role.name} onChange={(e) => set(key, { name: e.target.value })} />
+              </Field>
+              <Field label="API 키 (선택)">
+                <input type="password" autoComplete="off" value={role.apiKey} onChange={(e) => set(key, { apiKey: e.target.value })} />
+              </Field>
+            </>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision" | "roles"> & GenerationFields & { visibility: Draft["visibility"] | null; feedbackReport: boolean };
 type FieldErrors = Record<string, string>;
 
 function ImprovementChoices({ id, draft, setDraft, disabled, additional = false }: {
@@ -467,7 +525,7 @@ export function EvaluationRequestPage() {
   const previousStep = useRef(step);
   const [model, setModel] = useState<ModelFields>({
     modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey, modelRevision: DEFAULT_DRAFT.modelRevision,
-    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null, feedbackReport: false,
+    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null, feedbackReport: false, roles: DEFAULT_DRAFT.roles,
   });
   const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -506,6 +564,11 @@ export function EvaluationRequestPage() {
   function setModelField<K extends keyof ModelFields>(key: K, value: ModelFields[K]) {
     setModel((current) => ({ ...current, [key]: value }));
     if (errors[key]) setErrors((current) => ({ ...current, [key]: "" }));
+  }
+
+  function setRole(key: RoleKey, update: Partial<RoleDraft>) {
+    setModel((current) => ({ ...current, roles: { ...current.roles, [key]: { ...current.roles[key], ...update } } }));
+    setErrors((current) => ({ ...current, [`role.${key}.name`]: "", [`role.${key}.url`]: "" }));
   }
 
   function changeModelName(name: string) {
@@ -549,7 +612,7 @@ export function EvaluationRequestPage() {
     const found: FieldErrors = {};
     if (!model.modelName.trim()) found.modelName = "모델 이름을 입력하세요";
     if (!model.modelUrl.trim()) found.modelUrl = "Chat Completions URL을 입력하세요";
-    Object.assign(found, generationErrors(model));
+    Object.assign(found, generationErrors(model), roleErrors(model.roles));
     setErrors(found);
     return Object.keys(found).length === 0;
   }
@@ -682,6 +745,7 @@ export function EvaluationRequestPage() {
                   <input value={model.modelRevision} maxLength={200} onChange={(e) => setModelField("modelRevision", e.target.value)} placeholder="예: 체크포인트, 배포 태그" />
                 </Field>
                 <GenerationSettings fields={model} errors={errors} set={(key, value) => setModelField(key, value as ModelFields[typeof key])} />
+                <RoleModels roles={model.roles} errors={errors} set={setRole} />
               </div>
             </>}
             {step === 1 && <>
@@ -768,6 +832,7 @@ export function EvaluationRequestPage() {
               <div><dt>모델</dt><dd>{model.modelName.trim() || <span className="muted">입력 전</span>}</dd></div>
               <div><dt>모델 버전</dt><dd>{model.modelRevision.trim() || <span className="muted">입력 안 함</span>}</dd></div>
               <div><dt>생성 설정</dt><dd>{generationSummary(model) || "세트 기본값"}</dd></div>
+              {ROLE_KEYS.map((key) => <div key={key}><dt>{ROLE_LABELS[key]}</dt><dd>{roleSummary(model.roles[key])}</dd></div>)}
               <div><dt>평가 세트</dt><dd>{selectedSets.length ? (
                 <ul className="request-summary-sets">
                   {selectedSets.map((b) => <li key={b.id}><b>{b.name}</b><span>{summarizeSet(b, draftFor(b))}</span></li>)}

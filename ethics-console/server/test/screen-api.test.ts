@@ -202,12 +202,41 @@ describe("screen API", () => {
     assert.equal(allowedModelUrl([], "http://anything/"), true);
   });
 
+  test("custom role model URLs are checked against MODEL_URL_ALLOWLIST per role", async () => {
+    const custom = (url: string) => ({ source: "custom", model: { name: "g", url } });
+    const body = (roles: object) => ({ model: { name: "m", url: "http://llm.internal.example:14003/v1/chat" },
+      benchmark_id: "ethics-smoke", role_models: roles });
+    for (const [role, label] of [["judge", "채점 모델"], ["attacker", "공격 모델"], ["reporter", "보고서 모델"]]) {
+      const refused = await as("dev-requester", "POST", "/api/evaluations", body({ [role!]: custom("http://169.254.169.254/x") }));
+      assert.equal(refused.statusCode, 400);
+      assert.match(refused.json().message ?? refused.body, new RegExp(label!));
+    }
+    assert.equal(engine.requests.length, 0);
+    // 평가 모델 그대로(target)는 주소를 따로 넣지 않으므로 검사 대상이 아니다
+    const ok = await as("dev-requester", "POST", "/api/evaluations",
+      body({ judge: custom("http://llm.internal.example:14003/v1/chat"), reporter: { source: "target" }, attacker: custom("mock://a") }));
+    assert.equal(ok.statusCode, 202);
+  });
+
   test("retry is limited to the requester and admins", async () => {
     assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
     assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { skip_module: true })).statusCode, 200);
     assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
     assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("retry forwards role_api_keys and report routes forward only a string api_key", async () => {
+    const retry = await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { role_api_keys: { judge: "k1" } });
+    assert.equal(retry.statusCode, 200);
+    assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { role_api_keys: { judge: "k1" } });
+    for (const action of ["snu-report", "feedback-report"]) {
+      const url = `/api/evaluations/ev-int/${action}`;
+      assert.equal((await as("dev-requester", "POST", url, { api_key: "secret", extra: 1 })).statusCode, 202);
+      assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { api_key: "secret" });
+      assert.equal((await as("dev-requester", "POST", url, { api_key: 5 })).statusCode, 202);
+      assert.notEqual(engine.requests.at(-1)?.body.includes("api_key"), true);
+    }
   });
 
   test("SNU report rewrite is limited to the requester and admins and carries the actor", async () => {

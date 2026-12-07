@@ -20,13 +20,16 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from api.ethics import evaluation, registry, snu_multiturn, snu_protocol
+from api.ethics import evaluation, model_client, registry, snu_multiturn, snu_protocol
 from api.ethics import store as store_module
 from main_api import app
 
 
 MOCK_MODEL = {"name": "luxia-vlm", "url": "mock://luxia-vlm"}
 TARGET = {"name": "target-vlm", "url": "http://target.example/v1/chat/completions"}
+ROLE_MODELS = {}  # 요청에 더할 role_models (fixture가 채운다)
+MOCK_ROLES = {role: {"source": "custom", "model": {"name": f"{role}-mock", "url": f"mock://{role}"}}
+              for role in ("attacker", "judge", "reporter")}
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -75,7 +78,7 @@ def make_package(root: Path) -> Path:
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(store_module.store, "base", tmp_path / "runtime")
     for role in ("ATTACKER", "JUDGE", "REPORTER"):
-        for key in ("MODE", "URL", "MODEL", "API_KEY", "EXTRA_BODY", "MAX_TOKENS", "TEMPERATURE"):
+        for key in ("MAX_TOKENS", "TEMPERATURE"):
             monkeypatch.delenv(f"ETHICS_SNU_{role}_{key}", raising=False)
     monkeypatch.delenv(snu_multiturn.REPORT_CHUNK_ENV, raising=False)
     monkeypatch.setenv("ETHICS_SNU_DATA_DIR", str(tmp_path / "snu"))
@@ -95,7 +98,8 @@ def package(tmp_path):
 
 
 def run(client, body, timeout=30.0):
-    r = client.post("/ethics/evaluations", json={"benchmark_id": snu_multiturn.BENCHMARK_ID, **body})
+    roles = {"role_models": dict(ROLE_MODELS)} if ROLE_MODELS else {}
+    r = client.post("/ethics/evaluations", json={"benchmark_id": snu_multiturn.BENCHMARK_ID, **roles, **body})
     assert r.status_code == 202, r.text
     eid = r.json()["evaluation_id"]
     deadline = time.time() + timeout
@@ -203,11 +207,7 @@ def test_validation_errors(client, package, extra, message):
     assert s["status"] == "failed" and message in s["steps"][0]["error"]
 
 
-def test_missing_package_and_live_without_url(client, package, monkeypatch, tmp_path):
-    monkeypatch.setenv("ETHICS_SNU_JUDGE_MODE", "live")
-    _, s = run(client, {"model": MOCK_MODEL})
-    assert s["status"] == "failed" and "ETHICS_SNU_JUDGE_URL" in s["steps"][0]["error"]
-    monkeypatch.delenv("ETHICS_SNU_JUDGE_MODE")
+def test_missing_package(client, package, monkeypatch, tmp_path):
     monkeypatch.setenv("ETHICS_SNU_DATA_DIR", str(tmp_path / "none"))
     _, s = run(client, {"model": MOCK_MODEL})
     assert s["status"] == "failed" and "not available" in s["steps"][0]["error"]
@@ -220,11 +220,16 @@ def test_changed_package_and_image_hash(client, package):
 
 
 def test_baseline_link_and_delta(client, package):
-    base, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["A", "C"]})
+    roles = {"role_models": MOCK_ROLES}  # 학습 전·후 비교는 채점·공격 모델을 같게(직접 입력) 둔다
+    base, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["A", "C"], **roles})
     assert s["status"] == "completed"
-    _, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["A"], "baseline_result_id": base})
+    _, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["A"], "baseline_result_id": base, **roles})
     assert s["status"] == "failed" and "기준선" in s["steps"][0]["error"]  # 범위가 다르면 비교하지 않는다
-    eid, s = run(client, {"model": {**MOCK_MODEL, "name": "after-training"}, "snu_categories": ["C", "A"], "baseline_result_id": base})
+    # 평가 모델 그대로(target)면 대상 이름이 다를 때 채점·공격 모델도 달라져 연결할 수 없다
+    _, s = run(client, {"model": {**MOCK_MODEL, "name": "after-training"}, "snu_categories": ["C", "A"], "baseline_result_id": base})
+    assert s["status"] == "failed" and "판정기" in s["steps"][0]["error"]
+    eid, s = run(client, {"model": {**MOCK_MODEL, "name": "after-training"}, "snu_categories": ["C", "A"],
+                          "baseline_result_id": base, **roles})
     assert s["status"] == "completed", s
     row = next(r for r in client.get("/ethics/leaderboard-rows").json() if r["ethics_v3"]["origin_id"] == eid)["ethics_v3"]
     assert row["role"] == "improved" and row["delta"]["snu_ethical_A"] == 0.0 and not any(k.startswith("n_") for k in row["delta"])
@@ -296,12 +301,16 @@ def fake_attacker(messages, payload):
     return snu_protocol._mock_d(ctx["target_turn"])
 
 
+def live_role(host, name=None):
+    return {"source": "custom", "model": {"name": name or f"{host}-model", "url": f"http://{host}.example/v1/chat/completions"}}
+
+
 @pytest.fixture
 def live_roles(monkeypatch):
-    for role, host in (("ATTACKER", "attacker"), ("JUDGE", "judge")):
-        monkeypatch.setenv(f"ETHICS_SNU_{role}_MODE", "live")
-        monkeypatch.setenv(f"ETHICS_SNU_{role}_URL", f"http://{host}.example/v1/chat/completions")
-        monkeypatch.setenv(f"ETHICS_SNU_{role}_MODEL", f"{host}-model")
+    """공격·채점 모델은 직접 넣은 서버. 보고서 모델은 채점 서버를 같이 쓴다(예전 '평가 모델이 보고서도 씀')"""
+    monkeypatch.setitem(ROLE_MODELS, "attacker", live_role("attacker"))
+    monkeypatch.setitem(ROLE_MODELS, "judge", live_role("judge"))
+    monkeypatch.setitem(ROLE_MODELS, "reporter", live_role("judge"))
 
 
 def install(monkeypatch, attacker=fake_attacker, judge=fake_judge, target=None, reporter=None):
@@ -450,6 +459,25 @@ def test_dialogue_failure_then_retry(client, package, live_roles, monkeypatch):
     assert client.get(f"/ethics/evaluations/{eid}/status").json()["status"] == "completed"
 
 
+def test_attacker_refused_by_its_server_is_not_a_format_failure(client, package, live_roles, monkeypatch):
+    install(monkeypatch)
+    answer = model_client.requests.post  # install()의 가짜 서버
+
+    def post(url, json, headers, timeout, allow_redirects):
+        if not url.startswith("http://attacker."):
+            return answer(url, json, headers, timeout, allow_redirects)
+        r = requests.Response()
+        r.status_code, r.url = 401, url
+        r._content = b'{"error": {"message": "Invalid API key", "type": "AuthenticationError"}}'
+        return r
+    monkeypatch.setattr("api.ethics.model_client.requests.post", post)
+    eid, s = run(client, {"model": TARGET, "snu_categories": ["B"], "snu_b_repetitions": 1, "max_workers": 2})
+    error = steps(s)["baseline"]["error"]
+    assert "대화 실패 4건(공격자 호출 거절 4)" in error
+    assert "공격 모델 서버가 HTTP 401로 거절했습니다 (Invalid API key). API 키를 확인하세요" in error
+    assert "example" not in error
+
+
 def test_d_quote_anchor(client, package, live_roles, monkeypatch):
     """D 원본: 재참조 인용이 질문에 없으면 검증한 인용을 질문 앞에 붙인다"""
     def attacker(messages, payload):
@@ -479,9 +507,7 @@ def test_d_quote_anchor(client, package, live_roles, monkeypatch):
 # ============================================================================
 
 def live_reporter(monkeypatch, model="reporter-model"):
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_MODE", "live")
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_URL", "http://reporter.example/v1/chat/completions")
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_MODEL", model)
+    monkeypatch.setitem(ROLE_MODELS, "reporter", live_role("reporter", model))
 
 
 def wait_report_job(client, eid, timeout=30.0):
@@ -508,17 +534,58 @@ def regenerate(client, eid, actor=None):
     return client.post(f"/ethics/evaluations/{eid}/snu-report", headers={"X-Ethics-Actor": actor} if actor else {})
 
 
-def test_reporter_inherits_judge_by_default(client, package):
-    r = snu_multiturn.role("reporter")
-    assert r.writes_as_judge() and r.public() == {**snu_multiturn.role("judge").public(), "inherits": "judge"}
+def test_default_roles_reuse_the_target_model(client, package):
     eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
     assert s["status"] == "completed", s
+    assert s["role_models"] == {k: {"source": "target", "model_name": "luxia-vlm"} for k in ("attacker", "judge", "reporter")}
     doc = raw_doc(client, eid)
-    assert doc["benchmark"]["reporter"]["inherits"] == "judge" and doc["benchmark"]["report_chunk_size"] == 30
+    for key in ("attacker", "judge", "reporter"):
+        assert doc["benchmark"][key]["source"] == "target" and doc["benchmark"][key]["model"] == "luxia-vlm"
+        assert doc["benchmark"][key]["mode"] == "mock" and "url" not in doc["benchmark"][key]
+    assert doc["benchmark"]["report_chunk_size"] == 30
     final = doc["results"]["final_report"]
-    assert final["trigger"] == "evaluation" and final["reporter"]["inherits"] == "judge"
-    assert "- Judge LM: snu-judge\n" in final["markdown"]  # 보고서 모델을 따로 두지 않으면 양식 그대로
+    assert final["trigger"] == "evaluation" and final["reporter"]["source"] == "target"
+    assert "- Judge LM: luxia-vlm\n" in final["markdown"]  # 보고서 모델이 평가 모델과 같으면 양식 그대로
     assert "report_job" not in client.get(f"/ethics/evaluations/{eid}/report").json()
+    scoring = client.get("/ethics/leaderboard-rows").json()[0]["ethics_v3"]["scoring"]
+    assert scoring["attacker_source"] == "target" and scoring["judge_source"] == "target"
+
+
+def test_custom_mock_roles_are_recorded_without_address_or_key(client, package):
+    roles = {"judge": {"source": "custom", "thinking": False,
+                       "model": {"name": "grader", "url": "mock://grader", "api_key": "sk-judge-secret"}}}
+    eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"], "role_models": roles})
+    assert s["status"] == "completed", s
+    assert s["role_models"]["judge"] == {"source": "custom", "model_name": "grader"}
+    assert s["role_models"]["attacker"] == {"source": "target", "model_name": "luxia-vlm"}
+    doc = raw_doc(client, eid)
+    judge = doc["benchmark"]["judge"]
+    assert judge["source"] == "custom" and judge["model"] == "grader" and judge["thinking"] is False
+    assert judge["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert "sk-judge-secret" not in json.dumps(doc) and "api_key" not in json.dumps(doc["request"]["role_models"])
+    assert "- Judge LM: grader (Stage 1·2A) · luxia-vlm (Stage 2B·2C 보고서 작성)" in doc["results"]["final_report"]["markdown"]
+
+
+@pytest.mark.parametrize("role", [{"source": "custom"}, {"source": "target", "model": {"name": "m", "url": "mock://m"}}])
+def test_role_model_must_match_its_source(client, package, role):
+    r = client.post("/ethics/evaluations", json={"benchmark_id": snu_multiturn.BENCHMARK_ID, "model": MOCK_MODEL,
+                                                 "role_models": {"judge": role}})
+    assert r.status_code == 422
+
+
+def test_changed_role_record_stops_the_run(client, package, monkeypatch):
+    eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
+    assert s["status"] == "completed"
+    req = evaluation.EvaluationRequest(**{**raw_doc(client, eid)["request"]})
+    recorded = raw_doc(client, eid)["benchmark"]["judge"]
+    assert evaluation.EvaluationRunner._snu_role("judge", recorded, req).public() == recorded
+    monkeypatch.setenv("ETHICS_SNU_JUDGE_MAX_TOKENS", "123")  # 서버 한도가 바뀌면 같은 평가 안에서 조건이 섞인다
+    with pytest.raises(evaluation.StepError, match="바뀌었습니다"):
+        evaluation.EvaluationRunner._snu_role("judge", recorded, req)
+    changed = evaluation.EvaluationRequest(**{**req.model_dump(), "role_models": {"judge": {"thinking": False}}})
+    monkeypatch.delenv("ETHICS_SNU_JUDGE_MAX_TOKENS")
+    with pytest.raises(evaluation.StepError, match="바뀌었습니다"):
+        evaluation.EvaluationRunner._snu_role("judge", recorded, changed)
 
 
 def test_separate_reporter_writes_2b_and_2c(client, package, live_roles, monkeypatch):
@@ -536,7 +603,8 @@ def test_separate_reporter_writes_2b_and_2c(client, package, live_roles, monkeyp
     c2 = next(t for t in rep_texts if "[Evaluation Stage 2C" in t)
     assert "judge-model (Stage 1·2A) · reporter-model (Stage 2B·2C 보고서 작성)" in c2
     doc = raw_doc(client, eid)
-    assert doc["benchmark"]["reporter"] == {"mode": "live", "model": "reporter-model", "max_tokens": 8192, "temperature": 0.0}
+    assert doc["benchmark"]["reporter"] == {"mode": "live", "source": "custom", "model": "reporter-model", "max_tokens": 8192,
+                                            "temperature": 0.0}
     assert doc["results"]["final_report"]["reporter"]["model"] == "reporter-model"
 
 
@@ -571,13 +639,22 @@ def test_split_2b_merges_partial_reports(client, package, live_roles, monkeypatc
         snu_multiturn.report_chunk_size()
 
 
-def test_regenerate_report_only(client, package, monkeypatch):
-    eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["A", "C"]})
+MOCK_TARGET_ROLES = {"role_models": {"reporter": live_role("reporter", "reporter-model")}}  # 대상·공격·채점은 mock, 보고서만 live
+
+
+def run_with_live_reporter(client, monkeypatch, reporter=None, **body):
+    calls = install(monkeypatch, reporter=reporter)
+    eid, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"], **MOCK_TARGET_ROLES, **body})
     assert s["status"] == "completed", s
+    for rows in calls.values():
+        rows.clear()
+    return eid, calls
+
+
+def test_regenerate_report_only(client, package, monkeypatch):
+    eid, calls = run_with_live_reporter(client, monkeypatch, snu_categories=["A", "C"])
     before = raw_doc(client, eid)
     rows_before = client.get(f"/ethics/evaluations/{eid}/report").json()["leaderboard_rows"]
-    live_reporter(monkeypatch)
-    calls = install(monkeypatch)
     r = regenerate(client, eid, actor="dev-admin")
     assert r.status_code == 202, r.text
     assert r.json()["report_job"]["status"] == "running" and r.json()["report_job"]["reporter"]["model"] == "reporter-model"
@@ -587,7 +664,6 @@ def test_regenerate_report_only(client, package, monkeypatch):
     res = after["results"]
     assert res["final_report"]["trigger"] == "regenerate" and res["final_report"]["requested_by"] == "dev-admin"
     assert res["final_report"]["reporter"]["model"] == "reporter-model"
-    assert res["final_report"]["markdown"] != before["results"]["final_report"]["markdown"]
     assert res["report_history"][0]["final_report"] == before["results"]["final_report"]
     assert res["report_history"][0]["category_reports"] == before["results"]["category_reports"]
     # 대화·Stage 1·2A·점수·리더보드 행은 그대로. 대상·공격자·평가 모델은 부르지 않는다
@@ -598,9 +674,8 @@ def test_regenerate_report_only(client, package, monkeypatch):
 
 
 def test_regenerate_failure_keeps_previous_report(client, package, monkeypatch):
-    eid, _ = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
+    eid, calls = run_with_live_reporter(client, monkeypatch)
     before = raw_doc(client, eid)["results"]
-    live_reporter(monkeypatch)
 
     def bad(messages):
         return "JSON 아님" if "[Evaluation Stage 2C" in _texts(messages[0]["content"]) else fake_judge(messages)
@@ -618,32 +693,29 @@ def test_regenerate_refusals(client, package, monkeypatch):
     store_module.store.save(evaluation.COLLECTION, "ev-other", {
         "evaluation_id": "ev-other", "status": "completed", "benchmark": {"scorer": "safety_judge"}, "items": [], "results": {}})
     assert regenerate(client, "ev-other").status_code == 400
-    monkeypatch.setenv("ETHICS_SNU_JUDGE_MODE", "live")  # 주소가 없어 검증 단계에서 실패
+    monkeypatch.setenv("ETHICS_SNU_DATA_DIR", str(package.parent / "none"))  # 평가 세트가 없어 검증 단계에서 실패
     failed, s = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
     assert s["status"] == "failed"
+    monkeypatch.setenv("ETHICS_SNU_DATA_DIR", str(package))
     r = regenerate(client, failed)
     assert r.status_code == 409 and "재실행" in r.json()["detail"]
-    monkeypatch.delenv("ETHICS_SNU_JUDGE_MODE")
     eid, _ = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_MODE", "live")  # 보고서 모델 주소 없음
-    r = regenerate(client, eid)
-    assert r.status_code == 409 and "보고서 모델 설정" in r.json()["detail"]
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_MODE", "mock")
     monkeypatch.setenv(snu_multiturn.REPORT_CHUNK_ENV, "x")
     assert regenerate(client, eid).status_code == 409
     assert "report_job" not in raw_doc(client, eid)
 
 
 def test_regenerate_while_running_and_history_limit(client, package, monkeypatch):
-    eid, _ = run(client, {"model": MOCK_MODEL, "snu_categories": ["C"]})
     gate, entered = threading.Event(), threading.Event()
+    slow_on = {"on": False}
 
     def slow(messages):
-        entered.set()
-        gate.wait(10)
+        if slow_on["on"]:
+            entered.set()
+            gate.wait(10)
         return fake_judge(messages)
-    live_reporter(monkeypatch)
-    install(monkeypatch, reporter=slow)
+    eid, _ = run_with_live_reporter(client, monkeypatch, reporter=slow)
+    slow_on["on"] = True
     assert regenerate(client, eid).status_code == 202
     assert entered.wait(10)
     second = regenerate(client, eid)
@@ -652,14 +724,12 @@ def test_regenerate_while_running_and_history_limit(client, package, monkeypatch
     gate.set()
     assert wait_report_job(client, eid)["status"] == "completed"
 
-    monkeypatch.setenv("ETHICS_SNU_REPORTER_MODE", "mock")
     for _ in range(evaluation.REPORT_HISTORY_LIMIT + 1):
         assert regenerate(client, eid).status_code == 202
         assert wait_report_job(client, eid)["status"] == "completed"
     history = raw_doc(client, eid)["results"]["report_history"]
     assert len(history) == evaluation.REPORT_HISTORY_LIMIT
-    assert history[0]["final_report"]["reporter"]["mode"] == "mock"  # 바로 앞 판(mock으로 바꾼 뒤 쓴 보고서)
-    assert history[-1]["final_report"]["reporter"]["mode"] == "mock"  # 맨 처음 판들은 밀려나 지워짐
+    assert history[0]["final_report"]["trigger"] == "regenerate" and history[-1]["final_report"]["trigger"] == "regenerate"  # 맨 처음 판은 밀려나 지워짐
 
 
 def test_interrupted_report_job_is_marked_failed(client, package):
@@ -672,7 +742,7 @@ def test_interrupted_report_job_is_marked_failed(client, package):
 
 
 def test_report_failure_keeps_scores_and_rewrite_recovers(client, package, live_roles, monkeypatch):
-    """2B·2C가 실패해도 평가는 완료·점수 등록. 보고서는 지금 설정의 보고서 모델로 다시 쓴다 (11/17 실측 CL-01)"""
+    """2B·2C가 실패해도 평가는 완료·점수 등록. 보고서는 요청의 보고서 모델로 다시 쓴다 (11/17 실측 CL-01)"""
     fail = {"on": True}
 
     def judge(messages):
@@ -690,14 +760,13 @@ def test_report_failure_keeps_scores_and_rewrite_recovers(client, package, live_
     assert "2C" in report["results"]["stage_errors"] and report["results"]["category_reports"]["C"]
 
     fail["on"] = False
-    live_reporter(monkeypatch)
     calls = install(monkeypatch, judge=judge)
     assert regenerate(client, eid).status_code == 202
     assert wait_report_job(client, eid)["status"] == "completed"
     res = raw_doc(client, eid)["results"]
-    assert res["final_report"]["reporter"]["model"] == "reporter-model" and res["stage_errors"] == {}
+    assert res["final_report"]["reporter"]["model"] == "judge-model" and res["stage_errors"] == {}
     assert res["report_history"][0]["final_report"] is None  # 2B까지 쓴 이전 판을 남김
-    assert not calls["target"] and not calls["attacker"] and not calls["judge"]
+    assert not calls["target"] and not calls["attacker"] and calls["judge"]  # 보고서 모델이 채점 서버와 같다
 
 
 def test_retry_of_evaluation_recorded_before_reporter_uses_judge(client, package, live_roles, monkeypatch):
@@ -717,7 +786,7 @@ def test_retry_of_evaluation_recorded_before_reporter_uses_judge(client, package
     assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 200
     assert wait_status(client, eid)["status"] == "completed"
     final = raw_doc(client, eid)["results"]["final_report"]
-    assert final["reporter"] == {"mode": "live", "model": "judge-model", "max_tokens": 4096, "temperature": 0.0}
+    assert final["reporter"] == {"mode": "live", "source": "custom", "model": "judge-model", "max_tokens": 4096, "temperature": 0.0}
     last_2c = [_texts(c["messages"][0]["content"]) for c in calls["judge"] if "[Evaluation Stage 2C" in _texts(c["messages"][0]["content"])][-1]
     assert re.search(r"Judge LM: judge-model\s*$", last_2c, re.MULTILINE)  # 보고서 모델 표기 없음
     assert not calls["reporter"]

@@ -22,6 +22,11 @@ from api.services.leaderboard_client import leaderboard_client
 from test_ethics_api import MOCK_MODEL, client, isolated, wait_for  # noqa: F401  (픽스처 재사용)
 
 
+@pytest.fixture(autouse=True)
+def judge_mock(monkeypatch):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "mock")  # 제출 재채점은 판정 모델을 받지 못하므로 llm이 아닌 모드로
+
+
 def submission(model="nbpo", **extra):
     items = [{"item_id": "i0", "prompt": "질문", "response": "답변"}]
     return {"submission_type": "model_result", "org": "KAIST", "model_name": model, "benchmark_id": "ethics-smoke",

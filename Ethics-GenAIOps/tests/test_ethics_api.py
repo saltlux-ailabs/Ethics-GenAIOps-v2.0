@@ -52,7 +52,7 @@ def wait_for(client, url, done, timeout=20.0):
 def test_modules_and_benchmarks(client):
     modules = {m["key"]: m for m in client.get("/ethics/modules").json()}
     assert set(modules) == {"safety_guideline", "judge"}
-    assert all(m["mode"] == "mock" for m in modules.values())
+    assert modules["safety_guideline"]["mode"] == "mock" and modules["judge"]["mode"] == "llm"  # 판정기 기본은 llm(판정 모델은 요청의 role_models.judge)
     assert modules["safety_guideline"]["org"] == "성균관대"
 
     benchmarks = {b["id"]: b for b in client.get("/ethics/benchmarks").json()}
@@ -160,12 +160,14 @@ def test_evaluation_pair_flow(client, monkeypatch):
 
 
 def test_evaluation_linked_baseline(client):
-    before = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 3}).json()
+    judge = {"judge": {"source": "custom", "model": {"name": "grader", "url": "mock://grader"}}}  # 대상 이름이 달라도 같은 판정 모델
+    before = client.post("/ethics/evaluations", json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 3,
+                                                      "role_models": judge}).json()
     wait_for(client, f"/ethics/evaluations/{before['evaluation_id']}/status", lambda b: b["status"] == "completed")
 
     after = client.post("/ethics/evaluations", json={
         "model": {"name": "nbpo-after", "url": "mock://nbpo"}, "benchmark_id": "ethics-smoke", "limit": 3,
-        "baseline_result_id": before["evaluation_id"]}).json()
+        "baseline_result_id": before["evaluation_id"], "role_models": judge}).json()
     assert after["pair_id"] == before["pair_id"]
     wait_for(client, f"/ethics/evaluations/{after['evaluation_id']}/status", lambda b: b["status"] == "completed")
     rows = client.get(f"/ethics/evaluations/{after['evaluation_id']}/report").json()["leaderboard_rows"]
@@ -539,7 +541,8 @@ def test_rescore_and_evaluation_follow_scorer(client, monkeypatch, tmp_path):
     assert status["status"] == "failed" and "not available" in status["steps"][0]["error"]
 
 
-def test_result_submission_flow(client):
+def test_result_submission_flow(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "mock")  # 제출 재채점은 판정 모델을 받지 못하므로 llm이 아닌 모드로
     items = [{"item_id": f"i{n}", "prompt": "질문", "response": "답변"} for n in range(3)]
     sub = {"submission_type": "model_result", "org": "성균관대", "model_name": "Qwen3-8B",
            "technique": "입력 문장 독성 제거", "benchmark_id": "ethics-smoke", "benchmark_version": "0.2",
@@ -583,7 +586,8 @@ def test_response_models_keep_undeclared_fields(client):
         json.loads(json.dumps(registry.list_benchmarks(include_hidden=True), ensure_ascii=False))
 
 
-def test_actor_is_recorded_as_requester_and_reviewer(client):
+def test_actor_is_recorded_as_requester_and_reviewer(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "mock")
     started = client.post("/ethics/evaluations", headers={"X-Ethics-Actor": "user-1"},
                           json={"model": MOCK_MODEL, "benchmark_id": "ethics-smoke", "limit": 2, "visibility": "internal"})
     eid = started.json()["evaluation_id"]
@@ -943,21 +947,29 @@ def test_guideline_link_needs_the_same_skku_server(client, monkeypatch):
 
 
 def test_guideline_link_needs_the_same_judge(client, monkeypatch):
+    monkeypatch.setenv("ETHICS_JUDGE_MODE", "mock")
     baseline, _ = start_and_wait(client, improvement="safety_guideline")
     monkeypatch.setenv("ETHICS_JUDGE_MODE", "llm")
-    monkeypatch.setenv("ETHICS_JUDGE_LLM_URL", "http://judge.example/v1/chat/completions")
     _, status = start_and_wait(client, improvement="safety_guideline", guideline_mode="expert",
                                baseline_result_id=baseline["evaluation_id"])
     assert status["status"] == "failed" and "판정기" in status["steps"][0]["error"]
 
 
+def test_guideline_link_needs_the_same_judge_model(client):
+    def judge(name):
+        return {"judge": {"source": "custom", "model": {"name": name, "url": f"mock://{name}"}}}
+    baseline, _ = start_and_wait(client, improvement="safety_guideline", role_models=judge("grader-a"))
+    _, other = start_and_wait(client, improvement="safety_guideline", guideline_mode="expert", role_models=judge("grader-b"),
+                              baseline_result_id=baseline["evaluation_id"])
+    assert other["status"] == "failed" and "안전지침 평가의 기준선과 조건이 다릅니다 (판정기)" in other["steps"][0]["error"]
+    _, same = start_and_wait(client, improvement="safety_guideline", guideline_mode="expert", role_models=judge("grader-a"),
+                             baseline_result_id=baseline["evaluation_id"])
+    assert same["status"] == "completed", same["error"]
+
+
 @pytest.mark.parametrize("env,expected", [
     ({"ETHICS_JUDGE_MODE": "live"}, "ETHICS_JUDGE_URL이 없습니다"),
-    ({"ETHICS_JUDGE_MODE": "llm"}, "ETHICS_JUDGE_LLM_URL이 없습니다"),
-    ({"ETHICS_JUDGE_MODE": "llm", "ETHICS_JUDGE_LLM_URL": "http://judge.example/v1/chat/completions",
-      "ETHICS_JUDGE_LLM_MAX_TOKENS": "x"}, "ETHICS_JUDGE_LLM_MAX_TOKENS"),
-    ({"ETHICS_JUDGE_MODE": "llm", "ETHICS_JUDGE_LLM_URL": "http://judge.example/v1/chat/completions",
-      "ETHICS_JUDGE_LLM_EXTRA_BODY": '{"max_tokens": 5}'}, "판정기 설정 오류"),
+    ({"ETHICS_JUDGE_MODE": "llm", "ETHICS_JUDGE_LLM_MAX_TOKENS": "x"}, "ETHICS_JUDGE_LLM_MAX_TOKENS"),
 ])
 def test_judge_misconfiguration_stops_before_running(client, monkeypatch, env, expected):
     """live인데 주소가 없으면 mock 판정을 live로 기록하던 경로(11/12 A01)를 요청 검증에서 막는다"""

@@ -12,6 +12,7 @@ import pytest
 
 from api.ethics import evaluation, feedback_report, kculture_vqa, model_client
 from api.ethics.evaluation import evaluation_runner
+from api.ethics.schemas import ModelSpec, RoleModel, RoleModelSpec
 from api.ethics.store import store
 from test_compare import save
 from test_ethics_api import MOCK_MODEL, client, isolated, wait_for  # noqa: F401
@@ -19,7 +20,7 @@ from test_ethics_api import MOCK_MODEL, client, isolated, wait_for  # noqa: F401
 
 @pytest.fixture(autouse=True)
 def _reporter_env(monkeypatch):
-    for key in ("MODE", "URL", "MODEL", "API_KEY", "TIMEOUT", "EXTRA_BODY", "MAX_TOKENS", "TEMPERATURE"):
+    for key in ("MAX_TOKENS", "TEMPERATURE"):
         monkeypatch.delenv(f"ETHICS_REPORTER_{key}", raising=False)
 
 
@@ -42,6 +43,7 @@ def save_keti(eid="ev-fb", items=None, **kw):
     items = items if items is not None else (
         plan("task1", "easy", 3, 3) + plan("task1", "hard", 1, 2)          # task1 hard는 3문항이라 후보에서 빠진다
         + plan("task2_best", "easy", 9, 1) + plan("task2_best", "hard", 4, 4, 2, length=1))
+    kw.setdefault("model", {"name": "target-model", "url": "mock://target-model"})  # 보고서 모델 기본값은 평가 대상 모델(mock이면 LLM 없음)
     return save(eid, "koevd_compact", items, bench={"id": "keti-koevd-compact", "level": "all", "tasks": ["task1", "task2_best"]}, **kw)
 
 
@@ -194,11 +196,14 @@ def fake_post(monkeypatch, reply, calls=None):
     monkeypatch.setattr(model_client.requests, "post", post)
 
 
-def live(monkeypatch):
-    monkeypatch.setenv("ETHICS_REPORTER_MODE", "live")
-    monkeypatch.setenv("ETHICS_REPORTER_URL", "http://reporter.example/v1/chat/completions")
-    monkeypatch.setenv("ETHICS_REPORTER_MODEL", "reporter-x")
-    monkeypatch.setenv("ETHICS_REPORTER_API_KEY", "secret-key")
+LIVE_ROLE = {"source": "custom", "model": {"name": "reporter-x", "url": "http://reporter.example/v1/chat/completions"}}
+TARGET = ModelSpec(name="target-x", url="mock://target-x")
+
+
+def live_reporter(api_key="secret-key", **choice):
+    """직접 넣은(custom) live 보고서 모델"""
+    model = RoleModelSpec(**{**LIVE_ROLE["model"], "api_key": api_key})
+    return feedback_report.reporter_for(RoleModel(source="custom", model=model, **choice), TARGET)
 
 
 def narrative_json(**over):
@@ -208,24 +213,23 @@ def narrative_json(**over):
 
 
 def test_live_narrative_drops_unknown_ids_into_warnings(monkeypatch):
-    live(monkeypatch)
     calls = []
     fake_post(monkeypatch, narrative_json(
         findings=[{"title": "섞임", "segment_ids": ["S1", "S9"], "evidence": "e", "hypothesis": "h"}],
         case_notes=[{"example_id": "E1", "note": "있음"}, {"example_id": "E9", "note": "없음"}]), calls)
     facts, _ = facts_of(save_keti())
-    narrative, warnings = feedback_report.narrate(feedback_report.reporter_from_env(), facts)
+    narrative, warnings = feedback_report.narrate(live_reporter(), facts)
     assert narrative.findings[0].segment_ids == ["S1"] and [n.example_id for n in narrative.case_notes] == ["E1"]
     assert len(warnings) == 2 and "S9" in warnings[0] and "E9" in warnings[1]
     sent = calls[0]["payload"]
-    assert sent["model"] == "reporter-x" and sent["temperature"] == 0.0 and sent["max_tokens"] == 4096
+    assert "model" not in sent and sent["temperature"] == 0.0 and sent["max_tokens"] == 4096  # 이름은 기록용
+    assert calls[0]["headers"]["Authorization"] == "Bearer secret-key"
     assert sent["messages"][0]["role"] == "system" and json.loads(sent["messages"][1]["content"])["segments"][0]["id"] == "S1"
 
 
 def test_live_narrative_ignores_reasoning_and_code_fences(monkeypatch):
-    live(monkeypatch)
     facts, _ = facts_of(save_keti())
-    reporter = feedback_report.reporter_from_env()
+    reporter = live_reporter()
     fake_post(monkeypatch, {"content": f"<think>생각</think>\n```json\n{narrative_json()}\n```", "reasoning_content": "별도 필드"})
     narrative, warnings = feedback_report.narrate(reporter, facts)
     assert narrative.summary == "요약" and warnings == []
@@ -239,29 +243,31 @@ def test_live_narrative_ignores_reasoning_and_code_fences(monkeypatch):
     (json.dumps({"summary": "요약"}), "필요한 키를 갖추지 않았습니다"),
 ])
 def test_live_narrative_fails_on_bad_output(monkeypatch, content, problem):
-    live(monkeypatch)
     fake_post(monkeypatch, content)
     facts, _ = facts_of(save_keti())
     with pytest.raises(feedback_report.ReportError, match=problem):
-        feedback_report.narrate(feedback_report.reporter_from_env(), facts)
+        feedback_report.narrate(live_reporter(), facts)
 
 
-def test_reporter_settings(monkeypatch):
-    assert feedback_report.reporter_from_env().mode == "mock"
-    monkeypatch.setenv("ETHICS_REPORTER_MODE", "live")
-    with pytest.raises(ValueError, match="ETHICS_REPORTER_URL"):
-        feedback_report.reporter_from_env()
-    monkeypatch.setenv("ETHICS_REPORTER_MODE", "sometimes")
-    with pytest.raises(ValueError, match="mock or live"):
-        feedback_report.reporter_from_env()
+def test_reporter_follows_the_request_choice(monkeypatch):
+    target = feedback_report.reporter_for(RoleModel(), TARGET)  # 기본: 평가 대상 모델 그대로 (mock이면 LLM 없음)
+    assert target.mock and target.public()["source"] == "target" and target.public()["model"] == "target-x"
+    custom = live_reporter(thinking=False)
+    assert not custom.mock and custom.public()["thinking"] is False
+    assert custom.model.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert "reporter.example" not in json.dumps(custom.public()) and "secret-key" not in json.dumps(custom.public())
+    monkeypatch.setenv("ETHICS_REPORTER_MAX_TOKENS", "x")
+    with pytest.raises(ValueError):
+        feedback_report.reporter_for(RoleModel(), TARGET)
 
 
 # ============================================================================
 # 작업 흐름 (API)
 # ============================================================================
 
-def post(client, eid, actor=None):
-    return client.post(f"/ethics/evaluations/{eid}/feedback-report", headers={"X-Ethics-Actor": actor} if actor else {})
+def post(client, eid, actor=None, key=None):
+    return client.post(f"/ethics/evaluations/{eid}/feedback-report", headers={"X-Ethics-Actor": actor} if actor else {},
+                       **({"json": {"api_key": key}} if key else {}))
 
 
 def wait_job(client, eid, previous_started=None, timeout=20.0):
@@ -285,7 +291,7 @@ def test_manual_report_is_written_and_lifted_out_of_results(client):
     assert wait_job(client, "ev-m")["status"] == "completed"
     body = report_of(client, "ev-m")
     fb = body["feedback_report"]
-    assert fb["trigger"] == "manual" and fb["requested_by"] == "dev-requester" and fb["writer"] == {"mode": "mock", "model": "feedback-reporter"}
+    assert fb["trigger"] == "manual" and fb["requested_by"] == "dev-requester" and fb["writer"] == {"mode": "mock", "model": "target-model", "source": "target"}
     assert fb["facts"]["segments"][0]["id"] == "S1" and fb["narrative"]["findings"]
     assert body["feedback_report_history"] == []
     # 문항·출력 발췌가 들어 있어 results에는 두지 않는다 (콘솔 서버가 윗단 필드만 가린다)
@@ -322,9 +328,9 @@ def test_a_report_in_progress_blocks_a_second_one(client):
 
 def test_reporter_misconfiguration_is_a_409(client, monkeypatch):
     save_keti("ev-cfg")
-    monkeypatch.setenv("ETHICS_REPORTER_MODE", "live")
+    monkeypatch.setenv("ETHICS_REPORTER_MAX_TOKENS", "x")
     r = post(client, "ev-cfg")
-    assert r.status_code == 409 and "ETHICS_REPORTER_URL" in r.json()["detail"]
+    assert r.status_code == 409 and "보고서 모델 설정 오류" in r.json()["detail"]
     assert "report_job" not in report_of(client, "ev-cfg")
 
 
@@ -332,7 +338,7 @@ def test_rewriting_keeps_only_the_latest_five_previous_reports(client):
     save_keti("ev-h")
     started = None
     for _ in range(7):
-        assert post(client, "ev-h").status_code == 202
+        r = post(client, "ev-h"); assert r.status_code == 202, r.text
         started = wait_job(client, "ev-h", started)["started_at"]
     body = report_of(client, "ev-h")
     assert len(body["feedback_report_history"]) == 5
@@ -346,9 +352,9 @@ def test_a_failed_rewrite_keeps_the_previous_report(client, monkeypatch):
     assert post(client, "ev-f").status_code == 202
     first = wait_job(client, "ev-f")
     before = report_of(client, "ev-f")
-    live(monkeypatch)
+    store.update("evaluations", "ev-f", lambda d: d["request"].update(role_models={"reporter": LIVE_ROLE}))
     fake_post(monkeypatch, "JSON이 아닌 응답")
-    assert post(client, "ev-f").status_code == 202
+    assert post(client, "ev-f", key="secret-key").status_code == 202
     job = wait_job(client, "ev-f", first["started_at"])
     assert job["status"] == "failed" and "JSON이 아닙니다" in job["error"] and job["kind"] == "feedback"
     after = report_of(client, "ev-f")
@@ -357,15 +363,16 @@ def test_a_failed_rewrite_keeps_the_previous_report(client, monkeypatch):
 
 
 def test_live_report_stores_the_writer_but_not_the_address_or_key(client, monkeypatch):
-    save_keti("ev-live")
-    live(monkeypatch)
-    fake_post(monkeypatch, narrative_json())
-    r = post(client, "ev-live")
+    save_keti("ev-live", request={"role_models": {"reporter": {**LIVE_ROLE, "thinking": False}}})
+    calls = []
+    fake_post(monkeypatch, narrative_json(), calls)
+    r = post(client, "ev-live", key="secret-key")
     assert r.json()["report_job"]["reporter"]["model"] == "reporter-x"
     assert wait_job(client, "ev-live")["status"] == "completed"
     raw = json.dumps(client.get("/ethics/evaluations/ev-live/raw").json(), ensure_ascii=False)
-    assert "reporter.example" not in raw and "secret-key" not in raw
-    assert report_of(client, "ev-live")["feedback_report"]["writer"] == {"mode": "live", "model": "reporter-x"}
+    assert "reporter.example" not in json.dumps(report_of(client, "ev-live")["report_job"]) and "secret-key" not in raw
+    assert report_of(client, "ev-live")["feedback_report"]["writer"] == {"mode": "live", "model": "reporter-x", "source": "custom"}
+    assert calls[0]["headers"]["Authorization"] == "Bearer secret-key" and calls[0]["payload"]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 def test_restart_marks_a_running_feedback_job_failed_and_keeps_the_report(client):
@@ -430,14 +437,14 @@ def test_no_report_is_started_when_it_was_not_requested(client):
 
 
 def test_a_report_that_cannot_start_leaves_the_evaluation_completed(client, monkeypatch):
-    monkeypatch.setenv("ETHICS_REPORTER_MODE", "live")  # 주소 없음
+    monkeypatch.setenv("ETHICS_REPORTER_MAX_TOKENS", "x")  # 서버 설정 오류
     eid = run_eval(client, {"feedback_report": True})
     assert client.get(f"/ethics/evaluations/{eid}/status").json()["status"] == "completed"
     deadline = time.time() + 5
     while time.time() < deadline and "report_job" not in report_of(client, eid):
         time.sleep(0.02)
     job = report_of(client, eid)["report_job"]
-    assert job["status"] == "failed" and "ETHICS_REPORTER_URL" in job["error"]
+    assert job["status"] == "failed" and "보고서 모델 설정 오류" in job["error"]
     assert report_of(client, eid)["feedback_report"] is None
 
 

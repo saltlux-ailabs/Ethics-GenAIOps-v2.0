@@ -187,7 +187,7 @@ export interface paths {
         put?: never;
         /**
          * 개선 보고서 쓰기·다시 쓰기
-         * @description 완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). 작성 모델은 ETHICS_REPORTER_*(기본 mock). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. 성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.
+         * @description 완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). 작성 모델은 요청의 role_models.reporter(본문 {api_key}는 그 모델의 키, 저장하지 않음, 선택). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. 성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.
          */
         post: operations["feedback_report_ethics_evaluations__evaluation_id__feedback_report_post"];
         delete?: never;
@@ -355,7 +355,7 @@ export interface paths {
         put?: never;
         /**
          * [서울대] 보고서(Stage 2B·2C)만 다시 쓰기
-         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
+         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 요청의 보고서 모델(role_models.reporter)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 본문 {api_key}는 보고서 모델의 키(저장하지 않음, 선택). 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
          */
         post: operations["snu_report_ethics_evaluations__evaluation_id__snu_report_post"];
         delete?: never;
@@ -1042,6 +1042,8 @@ export interface components {
              * @default false
              */
             push_leaderboard?: boolean;
+            /** @description 채점·공격·보고서 작성 모델. 서버 기본 모델은 없다. 기본은 평가 대상 모델 그대로(target). 세트가 쓰는 역할만 기록한다: 서울대 멀티턴 공격·채점·보고서, 생성형 세트 판정(판정기 llm 모드)·개선 보고서 */
+            role_models?: components["schemas"]["RoleModels"];
             /**
              * Sampling
              * @description limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head
@@ -1123,6 +1125,13 @@ export interface components {
              * @description X-Ethics-Actor로 기록된 요청자
              */
             requested_by?: string | null;
+            /**
+             * Role Models
+             * @description 이 세트가 쓰는 역할의 모델 출처와 이름 (주소·키 없음)
+             */
+            role_models?: {
+                [key: string]: components["schemas"]["RoleModelInfo"];
+            } | null;
             /**
              * Scope
              * @description KETI 범위 (KoEVD level·KMME config)
@@ -1246,6 +1255,8 @@ export interface components {
         };
         /** JudgeRequest */
         JudgeRequest: {
+            /** @description llm 판정 모델. ETHICS_JUDGE_MODE=llm이면 필수 (평가 안에서는 role_models.judge로 정함) */
+            model?: components["schemas"]["ModelSpec"] | null;
             /** Prompt */
             prompt: string;
             /** Response */
@@ -1664,6 +1675,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ReportKey
+         * @description 보고서 작성·다시 쓰기 요청 본문 (선택)
+         */
+        ReportKey: {
+            /**
+             * Api Key
+             * @description 보고서 모델의 API 키 (저장하지 않음)
+             */
+            api_key?: string | null;
+        };
         /** ReportNarrative */
         ReportNarrative: {
             /** Case Notes */
@@ -1766,6 +1788,8 @@ export interface components {
             mode: "mock" | "live";
             /** Model */
             model: string;
+            /** Source */
+            source?: ("target" | "custom") | null;
         };
         /** ResultItem */
         ResultItem: {
@@ -1841,6 +1865,13 @@ export interface components {
              */
             api_key?: string | null;
             /**
+             * Role Api Keys
+             * @description 직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)
+             */
+            role_api_keys?: {
+                [key: string]: string;
+            } | null;
+            /**
              * Skip Module
              * @description 실패한 선택 모듈 단계를 건너뛰고 계속
              * @default false
@@ -1857,6 +1888,83 @@ export interface components {
              * @default false
              */
             push?: boolean;
+        };
+        /**
+         * RoleModel
+         * @description 채점·공격·보고서 작성 모델. target: 평가 대상 모델(이름·주소·키·시간 제한·extra_body)을 그대로 쓴다. custom: model에 직접 넣은 모델
+         */
+        RoleModel: {
+            /** @description custom이면 필수(주소와 기록용 이름), target이면 넣지 않는다 */
+            model?: components["schemas"]["RoleModelSpec"] | null;
+            /**
+             * Source
+             * @default target
+             * @enum {string}
+             */
+            source?: "target" | "custom";
+            /**
+             * Thinking
+             * @description 이 역할 호출에만 chat_template_kwargs.enable_thinking으로 보낸다. 비우면 보내지 않는다 (대상 모델의 generation_config는 역할에 쓰지 않는다)
+             */
+            thinking?: boolean | null;
+        };
+        /** RoleModelInfo */
+        RoleModelInfo: {
+            /** Model Name */
+            model_name: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "target" | "custom";
+        };
+        /**
+         * RoleModelSpec
+         * @description 직접 입력한 역할 모델. 이름은 기록용이고 요청에는 보내지 않는다(그 주소의 서버가 서빙하는 모델이 답한다)
+         */
+        RoleModelSpec: {
+            /**
+             * Api Key
+             * @description 선택. 결과·로그에 저장하지 않음
+             */
+            api_key?: string | null;
+            /**
+             * Extra Body
+             * @description chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 {"chat_template_kwargs": {"enable_thinking": false}}, {"reasoning_effort": "low"}. 생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다
+             */
+            extra_body?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Name
+             * @description 기록용 이름(어떤 모델로 채점했는지 남긴다). 요청에는 보내지 않는다
+             */
+            name: string;
+            /**
+             * Revision
+             * @description 선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. 두 실행을 비교할 때 같은 모델인지 판단하는 근거
+             */
+            revision?: string | null;
+            /**
+             * Timeout S
+             * @description 호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다
+             * @default 120
+             */
+            timeout_s?: number;
+            /**
+             * Url
+             * @description chat completions URL 또는 mock://<name>
+             */
+            url: string;
+        };
+        /**
+         * RoleModels
+         * @description 역할별 모델 선택. 세트가 쓰지 않는 역할은 무시한다
+         */
+        RoleModels: {
+            attacker?: components["schemas"]["RoleModel"];
+            judge?: components["schemas"]["RoleModel"];
+            reporter?: components["schemas"]["RoleModel"];
         };
         /** RunRef */
         RunRef: {
@@ -2612,7 +2720,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportKey"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -2956,7 +3068,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportKey"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

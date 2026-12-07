@@ -90,7 +90,8 @@ export const useReport = (id: string, waitingFeedback = false) =>
 export function useRegenerateSnuReport(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`, { method: "POST" }),
+    mutationFn: (apiKey?: string) => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`,
+      { method: "POST", body: apiKey ? { api_key: apiKey } : undefined }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
   });
 }
@@ -99,7 +100,8 @@ export function useRegenerateSnuReport(id: string) {
 export function useWriteFeedbackReport(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/feedback-report`, { method: "POST" }),
+    mutationFn: (apiKey?: string) => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/feedback-report`,
+      { method: "POST", body: apiKey ? { api_key: apiKey } : undefined }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
   });
 }
@@ -154,7 +156,7 @@ export function useDeleteEvaluation() {
 export function useRetryEvaluation(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { skip_module?: boolean; api_key?: string }) =>
+    mutationFn: (body: { skip_module?: boolean; api_key?: string; role_api_keys?: Record<string, string> }) =>
       api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}/retry`, { method: "POST", body }),
     onSuccess: (status) => {
       client.setQueryData(["evaluation", id], status);
