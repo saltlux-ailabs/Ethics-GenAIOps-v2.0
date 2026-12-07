@@ -63,7 +63,7 @@ LUXIA 토큰은 확인에만 쓰고 저장하거나 로그에 남기지 않는�
 | `LUXIA_MYINFO_URL` | (없음, 필수) | 사용자 정보 API. 운영(`production`)에서는 https만 |
 | `LUXIA_DEFAULT_ROLES` | `viewer,requester` | LUXIA 계정이면 누구나 받는 역할(`viewer`·`requester` 중). `none`이면 사용자 표에 있는 계정만 |
 | `LUXIA_TOKEN_COOKIE` | `accessToken` | LUXIA 토큰 쿠키 이름 |
-| `LUXIA_TOKEN_HEADER` | `athorization` | 사용자 정보 API에 토큰을 실을 헤더(LUXIA 화면 코드의 철자 그대로) |
+| `LUXIA_TOKEN_HEADER` | `authorization` | 사용자 정보 API에 토큰을 실을 헤더(LUXIA API 문서 기준). LUXIA 화면 코드는 `athorization`으로 보내므로, 올바른 LUXIA 로그인인데도 'LUXIA 로그인이 필요합니다'가 뜨면 `athorization`으로 바꿔 본다 |
 | `LUXIA_TOKEN_SCHEME` | (없음) | 헤더 값 앞에 붙일 방식 이름(예: `Bearer`) |
 | `LUXIA_USER_ID_FIELD` | `email` | 응답에서 사용자 ID로 쓸 항목. 바뀌지 않는 LUXIA 사용자 ID가 있으면 그것으로 바꾸고 사용자 표도 그 값으로 적는다 |
 | `LUXIA_LOGIN_URL` | `.env.example`에 LUXIA 로그인 화면 | 로그인이 없을 때 화면이 안내할 주소 |
@@ -144,7 +144,7 @@ docker compose up -d --build      # 코드를 바꾼 뒤 다시 빌드
   - `LUXIA_MYINFO_URL is required` / `LUXIA_USERS_FILE`·`cannot read`: `.env`의 LUXIA 주소나 `users/luxia-users.json`이 없다. `bash setup.sh`가 빠진 것을 알려 주고, 사용자 표가 없으면 빈 표를 만든다.
   - `LUXIA_DEFAULT_ROLES must be ...`: `none` 또는 `viewer`·`requester`만 쓸 수 있다.
   - `AUTH_MODE=dev is not allowed when NODE_ENV=production`: 개발용 로그인을 쓰려면 `NODE_ENV=development`도 넣는다.
-- 화면에 'LUXIA 로그인이 필요합니다'만 뜸: 화면 주소가 `luxiacloud.com` 하위 도메인이 아니거나, LUXIA에서 로그인하지 않았거나 토큰이 만료됐다. 브라우저 개발자 도구에서 `/api/auth/luxia-login` 요청에 `accessToken` 쿠키가 실렸는지 본다.
+- 화면에 'LUXIA 로그인이 필요합니다'만 뜸: 화면 주소가 `luxiacloud.com` 하위 도메인이 아니거나, LUXIA에서 로그인하지 않았거나 토큰이 만료됐다. 브라우저 개발자 도구에서 `/api/auth/luxia-login` 요청에 `accessToken` 쿠키가 실렸는지 본다. 쿠키가 실렸는데도 그렇다면 LUXIA가 토큰을 다른 헤더 이름으로 받는 것이니 `.env`에 `LUXIA_TOKEN_HEADER=athorization`을 넣고 `docker compose up -d`.
 - '사용 권한이 없는 계정입니다': `LUXIA_DEFAULT_ROLES=none`인데 `users/luxia-users.json`에 그 계정이 없다(이메일은 소문자로).
 - 로그인 확인 서버 연결 실패(502): EC2에서 `LUXIA_MYINFO_URL`에 닿는지 `curl -I <주소>`로 확인한다(토큰 없이 401이면 닿는 것).
 - 엔진이 `Permission denied`로 멈춤: `runtime/`이 다른 사용자 소유다. `ls -ln runtime`으로 보고 `.env`의 `APP_UID`·`APP_GID`를 그 소유자로 맞추거나 폴더 소유자를 바꾼다.

@@ -13,7 +13,7 @@ export interface LuxiaAuthConfig {
   myinfoUrl: string;
   /** 브라우저가 보내는 LUXIA 토큰 쿠키 이름 */
   tokenCookie: string;
-  /** 사용자 정보 API에 토큰을 실을 헤더. LUXIA 화면 코드는 athorization(철자 그대로)을 쓴다 */
+  /** 사용자 정보 API에 토큰을 실을 헤더. LUXIA API 문서(users v1 requestMyInfo)는 authorization, LUXIA 운영 화면 코드는 athorization으로 보낸다 */
   tokenHeader: string;
   /** 헤더 값 앞의 방식 이름(예: Bearer). 없으면 토큰만 보낸다 */
   tokenScheme: string | undefined;
@@ -131,7 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     else if (production && new URL(myinfoUrl).protocol !== "https:") problems.push("LUXIA_MYINFO_URL must use https when NODE_ENV=production");
     const usersFile = text("LUXIA_USERS_FILE");
     if (!usersFile) problems.push("LUXIA_USERS_FILE is required when AUTH_MODE=luxia");
-    const tokenHeader = text("LUXIA_TOKEN_HEADER") ?? "athorization";
+    const tokenHeader = text("LUXIA_TOKEN_HEADER") ?? "authorization";
     if (!/^[A-Za-z0-9-]+$/.test(tokenHeader)) problems.push("LUXIA_TOKEN_HEADER must be a header name");
     const loginUrl = text("LUXIA_LOGIN_URL");
     if (loginUrl !== undefined && !URL.canParse(loginUrl)) problems.push("LUXIA_LOGIN_URL must be an absolute URL");

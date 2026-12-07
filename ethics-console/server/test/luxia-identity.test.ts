@@ -8,7 +8,7 @@ import { AppError } from "../src/errors.ts";
 const config = (recheckMinutes: number): LuxiaAuthConfig => ({
   myinfoUrl: "http://luxia.invalid/users/myinfo",
   tokenCookie: "accessToken",
-  tokenHeader: "athorization",
+  tokenHeader: "authorization",
   tokenScheme: undefined,
   userIdField: "email",
   timeoutMs: 1_000,

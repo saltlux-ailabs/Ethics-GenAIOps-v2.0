@@ -48,7 +48,7 @@ services:
       # 로그인 방식. .env에 없으면 LUXIA 로그인(production)으로 뜬다. 개발용 로그인(dev)은 NODE_ENV=development와 함께 둘 때만 열린다
       AUTH_MODE: ${AUTH_MODE:-luxia}
       NODE_ENV: ${NODE_ENV:-production}
-      # AUTH_MODE=luxia. 빈 값은 서버 기본값(쿠키 accessToken, 헤더 athorization, 사용자 ID email)을 쓴다
+      # AUTH_MODE=luxia. 빈 값은 서버 기본값(쿠키 accessToken, 헤더 authorization, 사용자 ID email)을 쓴다
       LUXIA_MYINFO_URL: ${LUXIA_MYINFO_URL:-}
       LUXIA_DEFAULT_ROLES: ${LUXIA_DEFAULT_ROLES:-}
       LUXIA_USERS_FILE: ${LUXIA_USERS_FILE:-/config/users/luxia-users.json}

@@ -54,7 +54,7 @@ describe("loadConfig", () => {
     assert.deepEqual(config.auth.luxia, {
       myinfoUrl: "http://127.0.0.1:4900/users/myinfo",
       tokenCookie: "accessToken",
-      tokenHeader: "athorization",
+      tokenHeader: "authorization",
       tokenScheme: undefined,
       userIdField: "email",
       timeoutMs: 5000,

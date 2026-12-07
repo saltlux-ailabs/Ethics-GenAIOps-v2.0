@@ -25,7 +25,7 @@ const LUXIA_USERS: Record<string, unknown> = {
 async function startFakeLuxia(): Promise<FakeEngine> {
   return startFakeEngine((req, res) => {
     if (req.url !== "/users/myinfo") return json(res, 404, {});
-    const token = req.headers.athorization;
+    const token = req.headers.authorization;
     if (token === "broken-token") return json(res, 500, { res: "fail" });
     const body = typeof token === "string" ? LUXIA_USERS[token] : undefined;
     if (!body) return json(res, 401, { res: "fail", msg: "Unauthorized" });
@@ -55,7 +55,7 @@ describe("LUXIA user info call", () => {
   const config = (overrides: Partial<LuxiaAuthConfig> = {}): LuxiaAuthConfig => ({
     myinfoUrl: `${luxia.url}/users/myinfo`,
     tokenCookie: "accessToken",
-    tokenHeader: "athorization",
+    tokenHeader: "authorization",
     tokenScheme: undefined,
     userIdField: "email",
     timeoutMs: 2_000,
@@ -73,9 +73,9 @@ describe("LUXIA user info call", () => {
 
   test("sends the token in the configured header, with the scheme when one is set", async () => {
     assert.equal(await fetchLuxiaUserId(config(), "alice-token"), "alice@example.com");
-    assert.equal(luxia.requests.at(-1)?.headers.athorization, "alice-token");
+    assert.equal(luxia.requests.at(-1)?.headers.authorization, "alice-token");
     await assert.rejects(fetchLuxiaUserId(config({ tokenScheme: "Bearer" }), "alice-token"), { code: "luxia_login_required" });
-    assert.equal(luxia.requests.at(-1)?.headers.athorization, "Bearer alice-token");
+    assert.equal(luxia.requests.at(-1)?.headers.authorization, "Bearer alice-token");
   });
 
   test("maps LUXIA failures to login required, unavailable or bad response", async () => {
