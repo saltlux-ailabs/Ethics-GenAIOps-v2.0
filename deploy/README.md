@@ -24,7 +24,7 @@
 ```bash
 cd deploy
 bash setup.sh                  # .env(무작위 토큰·세션 키, 내 UID·GID), engine.env(판정 방식·생성 한도), runtime·data 폴더, 빈 사용자 표
-# .env의 LUXIA_MYINFO_URL, MODEL_URL_ALLOWLIST를 채운다
+# .env의 MODEL_URL_ALLOWLIST를 채운다(LUXIA_MYINFO_URL은 운영 주소로 들어 있다)
 # 승인자·관리자가 필요하면 users/luxia-users.json에 적는다(형식은 users/luxia-users.example.json)
 bash setup.sh                  # 다시 실행하면 빠진 설정을 알려 준다
 docker compose up -d --build   # 첫 빌드는 몇 분 걸린다
@@ -60,7 +60,7 @@ LUXIA 토큰은 확인에만 쓰고 저장하거나 로그에 남기지 않는�
 
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
-| `LUXIA_MYINFO_URL` | (없음, 필수) | 사용자 정보 API. 운영(`production`)에서는 https만 |
+| `LUXIA_MYINFO_URL` | `.env.example`에 `https://manage.luxiacloud.com/users/myinfo` | 사용자 정보 API(필수). 운영(`production`)에서는 https만 |
 | `LUXIA_DEFAULT_ROLES` | `viewer,requester` | LUXIA 계정이면 누구나 받는 역할(`viewer`·`requester` 중). `none`이면 사용자 표에 있는 계정만 |
 | `LUXIA_TOKEN_COOKIE` | `accessToken` | LUXIA 토큰 쿠키 이름 |
 | `LUXIA_TOKEN_HEADER` | `authorization` | 사용자 정보 API에 토큰을 실을 헤더(LUXIA API 문서 기준). LUXIA 화면 코드는 `athorization`으로 보내므로, 올바른 LUXIA 로그인인데도 'LUXIA 로그인이 필요합니다'가 뜨면 `athorization`으로 바꿔 본다 |
