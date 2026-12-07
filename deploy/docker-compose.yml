@@ -50,6 +50,7 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       # AUTH_MODE=luxia. 빈 값은 서버 기본값(쿠키 accessToken, 헤더 athorization, 사용자 ID email)을 쓴다
       LUXIA_MYINFO_URL: ${LUXIA_MYINFO_URL:-}
+      LUXIA_DEFAULT_ROLES: ${LUXIA_DEFAULT_ROLES:-}
       LUXIA_USERS_FILE: ${LUXIA_USERS_FILE:-/config/users/luxia-users.json}
       LUXIA_LOGIN_URL: ${LUXIA_LOGIN_URL:-}
       LUXIA_TOKEN_COOKIE: ${LUXIA_TOKEN_COOKIE:-}

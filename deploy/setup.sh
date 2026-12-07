@@ -40,10 +40,23 @@ todo=()
 if [ "$mode" = luxia ]; then
   [ -n "$(env_value LUXIA_MYINFO_URL)" ] || todo+=(".env의 LUXIA_MYINFO_URL을 채운다(LUXIA 사용자 정보 API, https)")
   users_file=$(env_value LUXIA_USERS_FILE); users_file=${users_file:-/config/users/luxia-users.json}
+  default_roles=$(env_value LUXIA_DEFAULT_ROLES); default_roles=${default_roles:-viewer,requester}
   case "$users_file" in
     /config/users/*)
-      [ -f "users/${users_file#/config/users/}" ] || todo+=("users/${users_file#/config/users/}를 만든다(users/luxia-users.example.json을 복사해 실제 계정으로)") ;;
+      local_users="users/${users_file#/config/users/}"
+      if [ ! -f "$local_users" ] && [ "$default_roles" = none ]; then
+        todo+=("$local_users를 만든다(LUXIA_DEFAULT_ROLES=none이라 표에 있는 계정만 들어온다. 형식은 users/luxia-users.example.json)")
+      elif [ ! -f "$local_users" ]; then
+        cat > "$local_users" <<'JSON'
+{
+  "_comment": "LUXIA 계정은 누구나 LUXIA_DEFAULT_ROLES(기본 viewer,requester)로 들어온다. 승인자·관리자처럼 더 필요한 사람만 적는다. 형식은 luxia-users.example.json",
+  "users": []
+}
+JSON
+        echo "$local_users를 빈 표로 만들었습니다(승인자·관리자가 필요하면 적고 docker compose restart console)"
+      fi ;;
   esac
+  echo "LUXIA 계정 기본 역할: $default_roles"
 elif [ "$mode" = dev ]; then
   [ "$node_env" != production ] || todo+=("개발용 로그인은 .env에 NODE_ENV=development가 있어야 한다")
   echo "주의: 개발용 로그인(비밀번호 없음)입니다. 사내망 밖에 열지 마세요"

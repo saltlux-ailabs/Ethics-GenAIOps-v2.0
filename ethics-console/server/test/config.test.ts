@@ -61,6 +61,23 @@ describe("loadConfig", () => {
       loginUrl: undefined,
       recheckMinutes: 5,
     });
+    assert.deepEqual(config.auth.defaultRoles, ["viewer", "requester"]);
+  });
+
+  test("LUXIA_DEFAULT_ROLES takes none or viewer·requester, never approver or admin", () => {
+    const env = { AUTH_MODE: "luxia", LUXIA_MYINFO_URL: "http://127.0.0.1:4900/users/myinfo", LUXIA_USERS_FILE: "u.json" };
+    const roles = (value: string) => {
+      const config = loadConfig({ ...env, LUXIA_DEFAULT_ROLES: value });
+      assert.ok(config.auth.mode === "luxia");
+      return config.auth.defaultRoles;
+    };
+    assert.deepEqual(roles("none"), []);
+    assert.deepEqual(roles(" viewer "), ["viewer"]);
+    assert.deepEqual(roles(""), ["viewer", "requester"]);
+    for (const bad of ["admin", "viewer,approver", ",", "everyone"]) {
+      assert.throws(() => loadConfig({ ...env, LUXIA_DEFAULT_ROLES: bad }),
+        (error: ConfigError) => error.problems.length === 1 && error.problems[0]!.includes("LUXIA_DEFAULT_ROLES"), bad);
+    }
   });
 
   test("LUXIA_RECHECK_MINUTES accepts 0 and rejects a negative number", () => {

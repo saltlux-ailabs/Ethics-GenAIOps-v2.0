@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { fetchLuxiaUserId, parseLuxiaUserId, readCookie } from "../src/auth/luxia.ts";
+import { canSee } from "../src/auth/roles.ts";
 import { UserDirectory } from "../src/auth/users.ts";
 import type { LuxiaAuthConfig } from "../src/config.ts";
 import { engineClient, json, startFakeEngine, testApp, type FakeEngine } from "./helpers.ts";
@@ -180,6 +181,53 @@ describe("luxia login route", () => {
     const response = await luxiaLogin("accessToken=broken-token");
     assert.equal(response.statusCode, 502);
     assert.equal(response.json().error.code, "luxia_unavailable");
+  });
+});
+
+describe("luxia login with default roles", () => {
+  let luxia: FakeEngine;
+  let app: FastifyInstance;
+  // 누구나 열람·요청, 표에는 승인자 한 사람만
+  const users = new UserDirectory([{ id: "alice@example.com", name: "앨리스", roles: ["approver"] }], ["viewer", "requester"]);
+
+  before(async () => {
+    luxia = await startFakeLuxia();
+    app = testApp({
+      engine: engineClient("http://127.0.0.1:9"),
+      users,
+      env: { AUTH_MODE: "luxia", LUXIA_MYINFO_URL: `${luxia.url}/users/myinfo`, LUXIA_USERS_FILE: "unused.json" },
+    });
+    await app.ready();
+  });
+  after(async () => {
+    await app.close();
+    await luxia.close();
+  });
+
+  async function me(token: string) {
+    const login = await app.inject({ method: "POST", url: "/api/auth/luxia-login", headers: { cookie: `accessToken=${token}` } });
+    assert.equal(login.statusCode, 200);
+    const response = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${login.json().token}`, cookie: `accessToken=${token}` } });
+    assert.equal(response.statusCode, 200);
+    return response.json();
+  }
+
+  test("a LUXIA user missing from the users file can view and request, but not see others' internal results", async () => {
+    const outsider = await me("outsider-token");
+    assert.equal(outsider.id, "outsider@example.com");
+    assert.deepEqual(outsider.roles, ["viewer", "requester"]);
+    assert.ok(outsider.permissions.includes("evaluation:request"));
+    assert.ok(!outsider.permissions.includes("internal:read"));
+    const user = users.get("outsider@example.com")!;
+    assert.equal(canSee(user, { visibility: "internal", owner: "alice@example.com" }), false);
+    assert.equal(canSee(user, { visibility: "internal", owner: "outsider@example.com" }), true);
+  });
+
+  test("the users file adds roles on top of the default ones", async () => {
+    const alice = await me("alice-token");
+    assert.equal(alice.name, "앨리스");
+    assert.deepEqual(alice.roles, ["viewer", "requester", "approver"]);
+    assert.ok(alice.permissions.includes("internal:read"));
   });
 });
 

@@ -7,7 +7,8 @@ import { ConfigError, loadConfig } from "./config.ts";
 let app: FastifyInstance;
 try {
   const config = loadConfig();
-  const users = await loadUserDirectory(config.auth.usersFile);
+  const defaultRoles = config.auth.mode === "luxia" ? config.auth.defaultRoles : [];
+  const users = await loadUserDirectory(config.auth.usersFile, defaultRoles);
   app = buildApp({ config, users });
   if (!config.engine.serviceToken) {
     app.log.warn("ETHICS_SERVICE_TOKEN is not set: engine calls carry no service token (development only)");
@@ -23,6 +24,7 @@ try {
     engine: config.engine.url,
     mongo: config.mongo.uri ? "configured" : "not_configured",
     users: users.list().length,
+    ...(config.auth.mode === "luxia" ? { luxiaDefaultRoles: defaultRoles } : {}),
   }, "starting ethics-console server");
   await app.listen({ host: config.host, port: config.port });
 } catch (error) {

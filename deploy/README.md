@@ -23,9 +23,9 @@
 
 ```bash
 cd deploy
-bash setup.sh                  # .env(무작위 토큰·세션 키, 내 UID·GID), engine.env(판정 방식·생성 한도), runtime·data 폴더
+bash setup.sh                  # .env(무작위 토큰·세션 키, 내 UID·GID), engine.env(판정 방식·생성 한도), runtime·data 폴더, 빈 사용자 표
 # .env의 LUXIA_MYINFO_URL, MODEL_URL_ALLOWLIST를 채운다
-cp users/luxia-users.example.json users/luxia-users.json   # 실제 계정과 역할로 고친다
+# 승인자·관리자가 필요하면 users/luxia-users.json에 적는다(형식은 users/luxia-users.example.json)
 bash setup.sh                  # 다시 실행하면 빠진 설정을 알려 준다
 docker compose up -d --build   # 첫 빌드는 몇 분 걸린다
 docker compose ps              # 셋 다 healthy / running이면 된다
@@ -40,19 +40,19 @@ docker compose ps              # 셋 다 healthy / running이면 된다
 
 1. 브라우저가 LUXIA 로그인 쿠키(`accessToken`, `domain=luxiacloud.com`)를 화면 요청에 함께 보낸다.
 2. 콘솔 서버가 그 토큰으로 LUXIA 사용자 정보 API(`LUXIA_MYINFO_URL`)를 한 번 부른다.
-3. 응답의 사용자 ID(기본 `email`)를 `users/luxia-users.json`에서 찾아 역할을 정하고, 우리 세션 토큰을 준다.
+3. 응답의 사용자 ID(기본 `email`)로 역할을 정하고 우리 세션 토큰을 준다. LUXIA 계정이면 누구나 기본 역할(`LUXIA_DEFAULT_ROLES`, 기본 열람·평가 요청)을 받고, `users/luxia-users.json`에 있는 계정은 거기에 표의 역할을 더한다.
 4. 그 뒤 요청마다 LUXIA 쿠키가 있고 같은 사용자인지 확인한다. LUXIA에는 `LUXIA_RECHECK_MINUTES`(기본 5분)마다, 또는 토큰이 바뀌었을 때만 다시 묻는다. LUXIA에서 로그아웃했거나 다른 계정으로 바꿨으면 그 요청에서 세션이 끝나고 로그인 확인 화면으로 간다. LUXIA가 응답하지 않을 때는 이미 확인한 토큰을 계속 쓴다.
 
 LUXIA 토큰은 확인에만 쓰고 저장하거나 로그에 남기지 않는다(로그에는 사용자 ID만).
 
 **쿠키가 오는 조건:** 화면 주소가 `luxiacloud.com`의 하위 도메인이어야 한다. EC2 IP나 다른 도메인으로 열면 쿠키가 오지 않아 모두 'LUXIA 로그인이 필요합니다'가 뜬다. LUXIA 토큰이 평문으로 오가지 않게 HTTPS로만 연다. 이 구성은 HTTPS를 직접 처리하지 않으므로, 앞단(로드밸런서나 서버의 nginx·Caddy)에서 인증서를 붙이고 이 포트로 넘긴다.
 
-**사용자 표(`users/luxia-users.json`):** 표에 없는 LUXIA 계정은 '사용 권한이 없는 계정입니다'로 막는다. 형식은 `users/luxia-users.example.json`. 실제 계정이 들어가므로 커밋하지 않는다(`.gitignore`). 고친 뒤에는 `docker compose restart console`.
+**역할:** LUXIA 계정이면 누구나 열람과 평가 요청을 할 수 있다(`viewer`, `requester`). 남이 요청한 내부(internal) 결과는 요청한 사람과 승인자·관리자만 본다. 승인자·관리자는 `users/luxia-users.json`에 적는다. 형식은 `users/luxia-users.example.json`이고, `setup.sh`가 빈 표를 만든다. 실제 계정이 들어가므로 커밋하지 않는다(`.gitignore`). 고친 뒤에는 `docker compose restart console`. 표에 있는 계정만 받으려면 `.env`에 `LUXIA_DEFAULT_ROLES=none`(그때 표에 없는 계정은 '사용 권한이 없는 계정입니다'), 열람만 열려면 `LUXIA_DEFAULT_ROLES=viewer`.
 
 | 역할 | 할 수 있는 것 |
 |---|---|
 | `viewer` 열람자 | 리더보드·평가 이력·공개 결과 보기 |
-| `requester` 요청자 | 평가 요청, 내가 요청한 평가의 재실행·삭제 |
+| `requester` 요청자 | 평가 요청, 내가 요청한 평가(내부 결과 포함)의 열람·재실행·삭제 |
 | `approver` 승인자 | 남의 내부(internal) 결과 보기, 리더보드 전송 승인 |
 | `admin` 관리자 | 전부 |
 
@@ -61,6 +61,7 @@ LUXIA 토큰은 확인에만 쓰고 저장하거나 로그에 남기지 않는�
 | 변수 | 기본값 | 뜻 |
 |---|---|---|
 | `LUXIA_MYINFO_URL` | (없음, 필수) | 사용자 정보 API. 운영(`production`)에서는 https만 |
+| `LUXIA_DEFAULT_ROLES` | `viewer,requester` | LUXIA 계정이면 누구나 받는 역할(`viewer`·`requester` 중). `none`이면 사용자 표에 있는 계정만 |
 | `LUXIA_TOKEN_COOKIE` | `accessToken` | LUXIA 토큰 쿠키 이름 |
 | `LUXIA_TOKEN_HEADER` | `athorization` | 사용자 정보 API에 토큰을 실을 헤더(LUXIA 화면 코드의 철자 그대로) |
 | `LUXIA_TOKEN_SCHEME` | (없음) | 헤더 값 앞에 붙일 방식 이름(예: `Bearer`) |
@@ -140,10 +141,11 @@ docker compose up -d --build      # 코드를 바꾼 뒤 다시 빌드
 
 - `먼저 bash setup.sh를 실행하세요`: `.env`가 없다.
 - console이 healthy가 되지 않음: `docker compose logs console`의 `invalid configuration` 줄을 본다.
-  - `LUXIA_MYINFO_URL is required` / `LUXIA_USERS_FILE`·`cannot read`: `.env`의 LUXIA 주소나 `users/luxia-users.json`이 없다. `bash setup.sh`가 빠진 것을 알려 준다.
+  - `LUXIA_MYINFO_URL is required` / `LUXIA_USERS_FILE`·`cannot read`: `.env`의 LUXIA 주소나 `users/luxia-users.json`이 없다. `bash setup.sh`가 빠진 것을 알려 주고, 사용자 표가 없으면 빈 표를 만든다.
+  - `LUXIA_DEFAULT_ROLES must be ...`: `none` 또는 `viewer`·`requester`만 쓸 수 있다.
   - `AUTH_MODE=dev is not allowed when NODE_ENV=production`: 개발용 로그인을 쓰려면 `NODE_ENV=development`도 넣는다.
 - 화면에 'LUXIA 로그인이 필요합니다'만 뜸: 화면 주소가 `luxiacloud.com` 하위 도메인이 아니거나, LUXIA에서 로그인하지 않았거나 토큰이 만료됐다. 브라우저 개발자 도구에서 `/api/auth/luxia-login` 요청에 `accessToken` 쿠키가 실렸는지 본다.
-- '사용 권한이 없는 계정입니다': `users/luxia-users.json`에 그 계정이 없다(이메일은 소문자로).
+- '사용 권한이 없는 계정입니다': `LUXIA_DEFAULT_ROLES=none`인데 `users/luxia-users.json`에 그 계정이 없다(이메일은 소문자로).
 - 로그인 확인 서버 연결 실패(502): EC2에서 `LUXIA_MYINFO_URL`에 닿는지 `curl -I <주소>`로 확인한다(토큰 없이 401이면 닿는 것).
 - 엔진이 `Permission denied`로 멈춤: `runtime/`이 다른 사용자 소유다. `ls -ln runtime`으로 보고 `.env`의 `APP_UID`·`APP_GID`를 그 소유자로 맞추거나 폴더 소유자를 바꾼다.
 - 빌드 중 pip·npm 내려받기 실패: 서버의 인터넷·프록시 설정.

@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Role } from "./auth/roles.ts";
 
 /**
  * LUXIA 로그인 확인(AUTH_MODE=luxia). 사용자는 LUXIA에서 로그인한 뒤 들어오고, 서버는 그 토큰으로 사용자 정보 API를 불러 확인하고, 세션 중에도 주기적으로 다시 확인한다.
@@ -25,13 +26,32 @@ export interface LuxiaAuthConfig {
   recheckMinutes: number;
 }
 
+// 남의 내부 결과를 보는 approver·admin은 기본 역할로 줄 수 없다
+const DEFAULT_ROLE_CHOICES: readonly string[] = ["viewer", "requester"];
+
+function defaultRolesOf(value: string | undefined, problems: string[]): Role[] {
+  if (value === undefined) return ["viewer", "requester"];
+  if (value === "none") return [];
+  const roles = value.split(",").map((v) => v.trim()).filter(Boolean);
+  if (roles.length === 0 || !roles.every((role) => DEFAULT_ROLE_CHOICES.includes(role))) {
+    problems.push(`LUXIA_DEFAULT_ROLES must be none or a comma list of ${DEFAULT_ROLE_CHOICES.join(", ")} (got "${value}")`);
+    return [];
+  }
+  return roles as Role[];
+}
+
 export type AuthConfig = {
   sessionSecret: string;
   sessionSecretGenerated: boolean;
   sessionTtlMinutes: number;
-  /** dev: 고를 수 있는 개발용 사용자. luxia: 들어올 수 있는 LUXIA 사용자와 역할 */
+  /** dev: 고를 수 있는 개발용 사용자. luxia: 기본 역할에 더할 역할(승인자·관리자 등) */
   usersFile: string;
-} & ({ mode: "dev" } | { mode: "luxia"; luxia: LuxiaAuthConfig });
+} & ({ mode: "dev" } | {
+  mode: "luxia";
+  luxia: LuxiaAuthConfig;
+  /** 사용자 표에 없는 LUXIA 계정이 받는 역할. 표에 있는 계정은 이 역할에 표의 역할을 더한다. 비면 표에 있는 계정만 들어온다 */
+  defaultRoles: Role[];
+});
 
 export interface Config {
   host: string;
@@ -129,6 +149,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         loginUrl,
         recheckMinutes: int("LUXIA_RECHECK_MINUTES", 5, 0),
       },
+      defaultRoles: defaultRolesOf(text("LUXIA_DEFAULT_ROLES"), problems),
     };
   } else {
     if (mode !== "dev") problems.push(`AUTH_MODE must be dev or luxia (got "${mode}")`);
