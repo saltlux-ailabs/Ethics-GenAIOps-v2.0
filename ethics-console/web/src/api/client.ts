@@ -43,7 +43,8 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-async function send(path: string, init: { method?: string; body?: unknown }, accept: string): Promise<Response> {
+/** 보낸 토큰도 돌려준다. 401이 지금 세션의 것인지 가리는 데 쓴다 */
+async function send(path: string, init: { method?: string; body?: unknown }, accept: string): Promise<{ response: Response; token: string | null }> {
   const headers: Record<string, string> = { accept };
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
@@ -53,21 +54,23 @@ async function send(path: string, init: { method?: string; body?: unknown }, acc
     body = JSON.stringify(init.body);
   }
   try {
-    return await fetch(path, { method: init.method ?? "GET", headers, body });
+    return { response: await fetch(path, { method: init.method ?? "GET", headers, body }), token };
   } catch {
     throw new ApiError(0, "network_error", "콘솔 서버에 연결할 수 없습니다");
   }
 }
 
-function failure(response: Response, data: unknown): ApiError {
+// 지금 세션의 토큰으로 보낸 요청이 401일 때만 로그아웃한다. 동시에 온 401마다 로그아웃하면 로그인 화면이 막 시작한 조회까지 지워져 멈추고,
+// 다시 로그인한 뒤 도착한 예전 요청의 401이 새 세션을 끊는다
+function failure(response: Response, data: unknown, sentToken: string | null): ApiError {
   const error = (data as { error?: { code?: string; message?: string; requestId?: string; details?: unknown } } | null)?.error;
-  if (response.status === 401 && onUnauthorized) onUnauthorized();
+  if (response.status === 401 && sentToken !== null && sentToken === getToken() && onUnauthorized) onUnauthorized();
   return new ApiError(response.status, error?.code ?? "request_error", error?.message ?? `요청 실패 (${response.status})`,
     error?.requestId, error?.details);
 }
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const response = await send(path, init, "application/json");
+  const { response, token } = await send(path, init, "application/json");
   const text = await response.text();
   let data: unknown = null;
   if (text) {
@@ -78,12 +81,12 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     }
   }
   if (response.ok) return data as T;
-  throw failure(response, data);
+  throw failure(response, data, token);
 }
 
 /** Bearer 헤더가 필요해 링크 대신 fetch로 받는다 */
 export async function download(path: string): Promise<{ blob: Blob; filename: string | null }> {
-  const response = await send(path, {}, "*/*");
+  const { response, token } = await send(path, {}, "*/*");
   if (!response.ok) {
     const text = await response.text();
     let data: unknown = null;
@@ -92,7 +95,7 @@ export async function download(path: string): Promise<{ blob: Blob; filename: st
     } catch {
       data = null;
     }
-    throw failure(response, data);
+    throw failure(response, data, token);
   }
   const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
   return { blob: await response.blob(), filename: named?.[1] ?? null };

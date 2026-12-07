@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * LUXIA 로그인 확인(AUTH_MODE=luxia). 사용자는 LUXIA에서 로그인한 뒤 들어오고, 서버는 그 토큰으로 사용자 정보 API를 한 번 부른다.
+ * LUXIA 로그인 확인(AUTH_MODE=luxia). 사용자는 LUXIA에서 로그인한 뒤 들어오고, 서버는 그 토큰으로 사용자 정보 API를 불러 확인하고, 세션 중에도 주기적으로 다시 확인한다.
  * 헤더 이름·형식과 사용자 ID 항목은 LUXIA 측 확인 전이라 환경변수로 바꿀 수 있게 둔다.
  */
 export interface LuxiaAuthConfig {
@@ -21,6 +21,8 @@ export interface LuxiaAuthConfig {
   timeoutMs: number;
   /** 로그인 화면에서 안내할 LUXIA 로그인 주소 */
   loginUrl: string | undefined;
+  /** 같은 토큰에 대한 LUXIA 답을 믿고 다시 묻지 않는 시간(분). 0이면 같은 토큰은 다시 묻지 않는다 */
+  recheckMinutes: number;
 }
 
 export type AuthConfig = {
@@ -125,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         userIdField: text("LUXIA_USER_ID_FIELD") ?? "email",
         timeoutMs: int("LUXIA_TIMEOUT_MS", 5_000, 1),
         loginUrl,
+        recheckMinutes: int("LUXIA_RECHECK_MINUTES", 5, 0),
       },
     };
   } else {

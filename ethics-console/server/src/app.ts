@@ -1,6 +1,7 @@
 // Fastify 앱 조립. 테스트는 engine·db·users를 바꿔 넣고 inject로 부른다
 import { readFileSync } from "node:fs";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { LuxiaIdentity } from "./auth/luxia.ts";
 import { registerAuth } from "./auth/plugin.ts";
 import type { UserDirectory } from "./auth/users.ts";
 import type { Config } from "./config.ts";
@@ -51,9 +52,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   }
 
   registerErrorHandling(app);
-  registerAuth(app, { secret: config.auth.sessionSecret, users: deps.users });
+  const identity = config.auth.mode === "luxia" ? new LuxiaIdentity(config.auth.luxia) : undefined;
+  registerAuth(app, { secret: config.auth.sessionSecret, users: deps.users, identity });
   registerHealthRoutes(app, { engine, db, healthTimeoutMs: config.engine.healthTimeoutMs, version: VERSION });
-  registerAuthRoutes(app, { users: deps.users, auth: config.auth });
+  registerAuthRoutes(app, { users: deps.users, auth: config.auth, identity });
   registerRegistryRoutes(app, { engine });
   registerLeaderboardRoutes(app, { engine, publicCategorySets: config.publicCategorySets });
   registerEvaluationRoutes(app, { engine, config });
