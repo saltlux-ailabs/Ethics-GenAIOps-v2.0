@@ -4,6 +4,7 @@ import { scopeLabel } from "../lib/leaderboard.ts";
 import { useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageLink as Link } from "../components/PageBack.tsx";
+import { ROLE_KEYS, ROLE_LABELS } from "../lib/request.ts";
 import { useBenchmarks, useChangeEvaluationVisibility, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
@@ -398,13 +399,20 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
   const retry = useRetryEvaluation(id);
   const [showRaw, setShowRaw] = useState(false);
   const [apiKey, setApiKey] = useState("");
+  const [roleKeys, setRoleKeys] = useState<Record<string, string>>({});
   const raw = useRaw(id, showRaw);
+  // 직접 입력한 역할 모델의 API 키는 저장하지 않으므로 재실행할 때 다시 받는다
+  const customRoles = ROLE_KEYS.filter((key) => status.role_models?.[key]?.source === "custom");
 
   const failed = status.steps.find((s) => s.state === "failed");
   const canRetry = Boolean(me && (status.requested_by === me.id || me.roles.includes("admin")));
   // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
   const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
-  const run = (skip: boolean) => retry.mutate({ skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}) });
+  const givenRoleKeys = Object.fromEntries(customRoles.flatMap((key) => (roleKeys[key] ? [[key, roleKeys[key]]] : [])));
+  const run = (skip: boolean) => retry.mutate({
+    skip_module: skip, ...(apiKey ? { api_key: apiKey } : {}),
+    ...(Object.keys(givenRoleKeys).length ? { role_api_keys: givenRoleKeys } : {}),
+  });
   const reportPath = `/report/${encodeURIComponent(id)}`;
   const reportSearch = runIds ? evaluationRunsSearch(runIds) : "";
 
@@ -431,6 +439,13 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
                   <span className="sr">모델 API 키</span>
                   <input type="password" autoComplete="off" placeholder="API 키 (필요한 경우)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
                 </label>
+                {customRoles.map((key) => (
+                  <label className="field" key={key}>
+                    <span className="sr">{ROLE_LABELS[key]} API 키</span>
+                    <input type="password" autoComplete="off" placeholder={`${ROLE_LABELS[key]} API 키`} value={roleKeys[key] ?? ""}
+                      onChange={(e) => setRoleKeys((current) => ({ ...current, [key]: e.target.value }))} />
+                  </label>
+                ))}
               </div>
               {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
             </>

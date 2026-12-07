@@ -138,6 +138,7 @@ export function FeedbackReport({ evaluationId, report, canWrite }: {
 }) {
   const write = useWriteFeedbackReport(evaluationId);
   const [confirming, setConfirming] = useState(false);
+  const [apiKey, setApiKey] = useState("");
   const job = report.report_job?.kind === "feedback" ? report.report_job : null;
   const running = job?.status === "running";
   const current = report.feedback_report ?? null;
@@ -151,13 +152,19 @@ export function FeedbackReport({ evaluationId, report, canWrite }: {
           <Info />
           {running && <span className="badge b-mute">작성 중</span>}
         </div>
-        {canWrite && done && !report.feedback_report_hidden && (current && confirming
+        {canWrite && done && !report.feedback_report_hidden && <div className="row">
+          <label className="field">
+            <span className="sr">보고서 모델 API 키</span>
+            <input type="password" autoComplete="off" placeholder="API 키 (필요한 경우)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+          </label>
+          {(current && confirming
           ? <div className="row small">
-              <button type="button" className="btn sm" onClick={() => { setConfirming(false); write.mutate(); }}>다시 작성 확인</button>
+              <button type="button" className="btn sm" onClick={() => { setConfirming(false); write.mutate(apiKey || undefined); }}>다시 작성 확인</button>
               <button type="button" className="btn plain sm" onClick={() => setConfirming(false)}>취소</button>
             </div>
           : <button type="button" className="btn plain sm" disabled={running || write.isPending}
-              onClick={() => (current ? setConfirming(true) : write.mutate())}>{current ? "보고서 다시 작성" : "보고서 작성"}</button>)}
+              onClick={() => (current ? setConfirming(true) : write.mutate(apiKey || undefined))}>{current ? "보고서 다시 작성" : "보고서 작성"}</button>)}
+        </div>}
       </div>
       {report.feedback_report_hidden && <p className="note">요청자와 권한 사용자만 볼 수 있습니다</p>}
       {!report.feedback_report_hidden && <>

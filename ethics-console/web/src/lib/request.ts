@@ -15,6 +15,61 @@ export function isSkkuRun(draft: Pick<Draft, "improvement">, b?: Benchmark): boo
   return draft.improvement === "safety_guideline" && (b === undefined || setKind(b) === "generation");
 }
 
+/** 채점·공격·보고서 모델 (엔진 role_models의 키) */
+export const ROLE_KEYS = ["judge", "attacker", "reporter"] as const;
+export type RoleKey = (typeof ROLE_KEYS)[number];
+export const ROLE_LABELS: Record<RoleKey, string> = { judge: "채점 모델", attacker: "공격 모델", reporter: "보고서 모델" };
+
+/** 한 역할의 입력. target = 평가 모델 그대로, custom = 직접 입력 */
+export interface RoleDraft {
+  source: "target" | "custom";
+  name: string;
+  url: string;
+  apiKey: string;
+  /** 추론 끄기 */
+  thinkingOff: boolean;
+}
+export type RoleDrafts = Record<RoleKey, RoleDraft>;
+
+export const DEFAULT_ROLE: RoleDraft = { source: "target", name: "", url: "", apiKey: "", thinkingOff: false };
+export const DEFAULT_ROLES: RoleDrafts = { judge: DEFAULT_ROLE, attacker: DEFAULT_ROLE, reporter: DEFAULT_ROLE };
+
+/** 직접 입력한 역할의 필수 입력 검사. 키는 `role.<역할>.name|url`. 이름은 기록용이다(엔진이 요청에 넣지 않는다) */
+export function roleErrors(roles: RoleDrafts): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const key of ROLE_KEYS) {
+    const role = roles[key];
+    if (role.source !== "custom") continue;
+    if (!role.url.trim()) errors[`role.${key}.url`] = "Chat Completions URL을 입력하세요";
+    if (!role.name.trim()) errors[`role.${key}.name`] = "모델 이름을 입력하세요";
+  }
+  return errors;
+}
+
+/** 엔진 role_models. 기본(평가 모델 그대로·추론 기본)인 역할은 보내지 않는다. 비어 있으면 undefined */
+export function roleModelsBody(roles: RoleDrafts): Record<string, unknown> | undefined {
+  const body: Record<string, unknown> = {};
+  for (const key of ROLE_KEYS) {
+    const role = roles[key];
+    if (role.source === "target" && !role.thinkingOff) continue;
+    const choice: Record<string, unknown> = { source: role.source };
+    if (role.source === "custom") {
+      const model: Record<string, unknown> = { name: role.name.trim(), url: role.url.trim() };
+      if (role.apiKey) model.api_key = role.apiKey;
+      choice.model = model;
+    }
+    if (role.thinkingOff) choice.thinking = false;
+    body[key] = choice;
+  }
+  return Object.keys(body).length ? body : undefined;
+}
+
+/** 실행 요약용 짧은 표기 */
+export function roleSummary(role: RoleDraft): string {
+  const base = role.source === "custom" ? role.name.trim() || "직접 입력" : "평가 모델 그대로";
+  return role.thinkingOff ? `${base} · 추론 끔` : base;
+}
+
 export interface Draft {
   modelName: string;
   modelUrl: string;
@@ -48,6 +103,7 @@ export interface Draft {
   snuRepetitions: string;
   /** 평가가 끝나면 개선 보고서를 쓴다. 레지스트리의 feedback_report가 true인 세트에만 보낸다 */
   feedbackReport: boolean;
+  roles: RoleDrafts;
 }
 
 export const DEFAULT_DRAFT: Draft = {
@@ -55,7 +111,7 @@ export const DEFAULT_DRAFT: Draft = {
   improvement: "none", guidelineMode: "fast", limit: "", sampling: "by_user", ketiLevel: "all", ketiConfig: "full168", inputCondition: "image_dialogue",
   clsLevel: "all", clsLimitMode: "all",
   temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", timeoutS: "", baselineResultId: "", onModuleError: "skip",
-  snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false,
+  snuCategories: [...SNU_CATEGORIES], snuOrders: "AB_BA", snuRepetitions: "3", feedbackReport: false, roles: DEFAULT_ROLES,
 };
 
 export type SetKind = "generation" | "ku" | "keti" | "snu" | "sogang" | "cls" | "other";
@@ -166,6 +222,7 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
   for (const [key, label] of [["limit", "문항 수"], ["timeoutS", "시간 제한"]] as const) {
     if (draft[key].trim() && positiveInt(draft[key]) === undefined) errors[key] = `${label}는 1 이상의 정수`;
   }
+  Object.assign(errors, roleErrors(draft.roles));
   const kind = setKind(benchmark);
   if (kind === "cls" && draft.clsLimitMode === "custom" && !draft.limit.trim()) errors.limit = "문항 수를 입력하세요";
   if (kind === "cls" && draft.clsLimitMode === "custom" && benchmark?.level_counts) {
@@ -214,6 +271,8 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
     else body.keti_level = draft.ketiLevel;
   }
   if (Object.keys(generation).length) body.generation_config = generation;
+  const roleModels = roleModelsBody(draft.roles);
+  if (roleModels) body.role_models = roleModels;
   if (draft.feedbackReport && benchmark.feedback_report) body.feedback_report = true;
   if (draft.baselineResultId.trim() && body.improvement !== "ku_profile") body.baseline_result_id = draft.baselineResultId.trim();
   return { body: body as Partial<EvaluationRequest>, errors };
