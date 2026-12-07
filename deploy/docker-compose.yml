@@ -1,0 +1,81 @@
+# Ethics-GenAIOps 스택: 엔진 + 콘솔 서버 + 화면(nginx)
+#   cd deploy && bash setup.sh && docker compose up -d --build
+# 바깥에는 화면(web)의 WEB_PORT 하나만 열린다. 엔진·콘솔 서버는 컨테이너 내부망에만 있다
+# 로그인 설정은 README의 'LUXIA 로그인'
+name: ethics-genaiops
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  engine:
+    build:
+      context: ..
+      dockerfile: deploy/engine.Dockerfile
+    image: ethics-genaiops-engine:local
+    # 평가 기록(runtime/)이 서버 사용자 소유로 남도록 setup.sh가 넣은 UID·GID로 돈다
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    # 판정 방식·역할별 생성 한도. 모델 주소는 평가 요청에서 고른다. 없으면 setup.sh가 engine.env.example로 만든다
+    env_file: engine.env
+    environment:
+      ETHICS_SERVICE_TOKEN: ${ETHICS_SERVICE_TOKEN:?먼저 bash setup.sh를 실행하세요}
+      ETHICS_STORE: json
+      ETHICS_RUNTIME_DIR: /data/runtime
+      ETHICS_LEADERBOARD_PUSH: "false"
+    volumes:
+      - ./runtime:/data/runtime
+      # 기관 평가 데이터(이용 조건 있음). data/<세트 ID>/를 엔진 기본 경로에 붙인다. 폴더가 없으면 그 세트는 '준비 중'이고 저장된 기록·보고서는 그대로 보인다
+      - ./data:/app/resource/ethics/benchmarks:ro
+    restart: unless-stopped
+    logging: *logging
+
+  console:
+    build:
+      context: ..
+      dockerfile: deploy/console.Dockerfile
+    image: ethics-genaiops-console:local
+    environment:
+      ENGINE_URL: http://engine:8000
+      ETHICS_SERVICE_TOKEN: ${ETHICS_SERVICE_TOKEN:?먼저 bash setup.sh를 실행하세요}
+      HOST: 0.0.0.0
+      PORT: "4000"
+      SESSION_SECRET: ${SESSION_SECRET:?먼저 bash setup.sh를 실행하세요}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-}
+      MODEL_URL_ALLOWLIST: ${MODEL_URL_ALLOWLIST:-}
+      # 로그인 방식. .env에 없으면 LUXIA 로그인(production)으로 뜬다. 개발용 로그인(dev)은 NODE_ENV=development와 함께 둘 때만 열린다
+      AUTH_MODE: ${AUTH_MODE:-luxia}
+      NODE_ENV: ${NODE_ENV:-production}
+      # AUTH_MODE=luxia. 빈 값은 서버 기본값(쿠키 accessToken, 헤더 athorization, 사용자 ID email)을 쓴다
+      LUXIA_MYINFO_URL: ${LUXIA_MYINFO_URL:-}
+      LUXIA_USERS_FILE: ${LUXIA_USERS_FILE:-/config/users/luxia-users.json}
+      LUXIA_LOGIN_URL: ${LUXIA_LOGIN_URL:-}
+      LUXIA_TOKEN_COOKIE: ${LUXIA_TOKEN_COOKIE:-}
+      LUXIA_TOKEN_HEADER: ${LUXIA_TOKEN_HEADER:-}
+      LUXIA_TOKEN_SCHEME: ${LUXIA_TOKEN_SCHEME:-}
+      LUXIA_USER_ID_FIELD: ${LUXIA_USER_ID_FIELD:-}
+      LUXIA_RECHECK_MINUTES: ${LUXIA_RECHECK_MINUTES:-}
+      # AUTH_MODE=dev
+      DEV_USERS_FILE: ${DEV_USERS_FILE:-}
+    volumes:
+      - ./users:/config/users:ro
+    depends_on:
+      engine:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: ethics-genaiops-web:local
+    ports:
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:80"
+    depends_on:
+      console:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging

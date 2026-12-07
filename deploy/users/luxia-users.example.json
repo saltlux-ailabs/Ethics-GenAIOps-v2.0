@@ -1,0 +1,8 @@
+{
+  "_comment": "AUTH_MODE=luxia에서 들어올 수 있는 LUXIA 사용자와 역할. 이 파일을 luxia-users.json으로 복사해 실제 계정으로 바꾼다(luxia-users.json은 커밋하지 않음). 표에 없는 계정은 '사용 권한이 없는 계정'으로 막는다. id는 LUXIA_USER_ID_FIELD 값(기본 email)이고 이메일은 소문자로 적는다. 역할: viewer 열람, requester 평가 요청, approver 내부 결과 열람·승인, admin 전체",
+  "users": [
+    { "id": "viewer@example.com", "name": "열람자 예시", "roles": ["viewer"] },
+    { "id": "requester@example.com", "name": "요청자 예시", "roles": ["viewer", "requester"] },
+    { "id": "admin@example.com", "name": "관리자 예시", "roles": ["admin"] }
+  ]
+}

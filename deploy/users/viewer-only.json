@@ -1,0 +1,6 @@
+{
+  "_comment": "보고용 열람 전용 사용자. 공개·내부 결과를 모두 보지만 평가 요청·재실행·삭제는 못 한다. DEV_USERS_FILE=/config/users/viewer-only.json으로 쓴다",
+  "users": [
+    { "id": "report-viewer", "name": "보고용 열람", "roles": ["viewer", "approver"] }
+  ]
+}
