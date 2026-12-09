@@ -136,6 +136,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 진행 중인 평가 중단
+         * @description 남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.
+         */
+        post: operations["cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/evidence": {
         parameters: {
             query?: never;
@@ -253,6 +273,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 진행 중인 평가 일시정지
+         * @description 새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다. 리더보드 등록이 시작되면 409. 일시정지 중 엔진이 재시작되면 실패로 바뀌어 그 단계부터 재실행한다. 권한은 Node.js 화면 API가 확인한다.
+         */
+        post: operations["pause_evaluation_ethics_evaluations__evaluation_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/predictions": {
         parameters: {
             query?: never;
@@ -301,6 +341,23 @@ export interface paths {
         get: operations["evaluation_report_ethics_evaluations__evaluation_id__report_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 일시정지한 평가 재개 */
+        post: operations["resume_evaluation_ethics_evaluations__evaluation_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1083,6 +1140,11 @@ export interface components {
              */
             benchmark_version?: string | null;
             /**
+             * Cancelled At
+             * @description 중단한 시각 (cancelled일 때만. 되돌릴 수 없음)
+             */
+            cancelled_at?: string | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1121,6 +1183,11 @@ export interface components {
             /** Pair Id */
             pair_id: string;
             /**
+             * Paused At
+             * @description 일시정지한 시각 (paused일 때만)
+             */
+            paused_at?: string | null;
+            /**
              * Requested By
              * @description X-Ethics-Actor로 기록된 요청자
              */
@@ -1141,7 +1208,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "completed" | "failed";
+            status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
             /** Steps */
             steps: components["schemas"]["StepStatus"][];
             /**
@@ -2163,7 +2230,7 @@ export interface components {
              * @default pending
              * @enum {string}
              */
-            state?: "pending" | "running" | "completed" | "failed" | "skipped";
+            state?: "pending" | "running" | "completed" | "failed" | "skipped" | "cancelled";
         };
         /** SubmissionRecord */
         SubmissionRecord: {
@@ -2627,6 +2694,42 @@ export interface operations {
             };
         };
     };
+    cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get: {
         parameters: {
             query: {
@@ -2867,6 +2970,40 @@ export interface operations {
             };
         };
     };
+    pause_evaluation_ethics_evaluations__evaluation_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_predictions_ethics_evaluations__evaluation_id__predictions_get: {
         parameters: {
             query?: {
@@ -2960,6 +3097,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvaluationReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_evaluation_ethics_evaluations__evaluation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
                 };
             };
             /** @description Validation Error */

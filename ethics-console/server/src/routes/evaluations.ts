@@ -1,4 +1,4 @@
-// 평가 요청·이력·상태·재시도 (ETH-02·03), 리포트·문항·사용자별·대화별 결과 (ETH-04)
+// 평가 요청·이력·상태·재시도·일시정지·재개·중단 (ETH-02·03), 리포트·문항·사용자별·대화별 결과 (ETH-04)
 //
 // 평가 규칙(세트·범위·개선 기법 검증, 채점)은 엔진이 판단하고, 여기서는 권한·공개범위·요청자만 정한다.
 // - 공개범위(COM-04): internal 평가는 요청자 본인과 internal:read 권한자만 본다. 볼 수 없으면 404
@@ -7,7 +7,7 @@
 // - 문항별 모델 출력은 outputsFor 한 규칙으로 가린다(실행 비교·KETI 문항·raw 모두). KETI Task 1은 정답이 둘뿐이라 예측도 internal:read만
 // - 보고서 작업의 오류 문구(모델 호출 예외에 서버 주소가 들어감)와 작성 모델 설정은 요청자 정보와 같은 기준으로 가린다
 // - 기준선 참조(baseline_result_id)는 볼 수 있는 평가만. internal 기준선은 internal 평가에만 연결한다(Δ로 값이 드러남)
-// - 재시도·삭제·서울대 보고서 다시 쓰기·개선 보고서 쓰기는 요청자 본인 또는 관리자
+// - 재시도·일시정지·재개·중단·삭제·서울대 보고서 다시 쓰기·개선 보고서 쓰기는 요청자 본인 또는 관리자
 // - 개선 보고서에는 문항·출력 발췌가 있으므로 요청자 본인과 internal:read 권한자(canSeeDetails)만 본다
 // - 리더보드 전송(push_leaderboard)은 result:review 권한자만
 // - MODEL_URL_ALLOWLIST가 있으면 그 주소의 모델만 평가한다(엔진이 임의 주소를 호출하지 않게). 채점·공격·보고서 모델로 직접 넣은 주소도 같다
@@ -150,6 +150,12 @@ function reportBody(body: unknown): { api_key: string } | undefined {
   return typeof key === "string" && key ? { api_key: key } : undefined;
 }
 
+const CONTROLS = {
+  pause: { path: "/ethics/evaluations/{evaluation_id}/pause", label: "일시정지" },
+  resume: { path: "/ethics/evaluations/{evaluation_id}/resume", label: "재개" },
+  cancel: { path: "/ethics/evaluations/{evaluation_id}/cancel", label: "중단" },
+} as const;
+
 const REPORT_BODY_SCHEMA = { body: { type: ["object", "null"] } };
 
 export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: EngineClient; config: Config }): void {
@@ -209,6 +215,19 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
       return engine.post("/ethics/evaluations/{evaluation_id}/retry",
         { path: { evaluation_id: status.evaluation_id }, body: request.body, actor: user.id });
     });
+
+  // 평가 하나만 멈추는 제어. 리더보드 등록이 시작된 뒤나 진행 중이 아니면 엔진이 409
+  for (const action of ["pause", "resume", "cancel"] as const) {
+    const control = CONTROLS[action];
+    app.post<{ Params: { id: string } }>(`/api/evaluations/:id/${action}`, write, async (request) => {
+      const user = currentUser(request);
+      const status = await load(request);
+      if (status.requested_by !== user.id && !user.roles.includes("admin")) {
+        throw new AppError(403, "forbidden", `요청자 본인 또는 관리자만 ${control.label}할 수 있음`);
+      }
+      return statusFor(user, await engine.post(control.path, { path: { evaluation_id: status.evaluation_id }, actor: user.id }));
+    });
+  }
 
   app.post<{ Params: { id: string }; Body: EnginePostBody<"/ethics/evaluations/{evaluation_id}/visibility"> }>(
     "/api/evaluations/:id/visibility", {

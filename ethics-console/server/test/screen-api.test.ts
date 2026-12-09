@@ -64,6 +64,10 @@ function engineHandler(evaluations: Map<string, Status>) {
       const found = evaluations.get(decodeURIComponent(id ?? ""));
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
+      if (req.method === "POST" && (action === "pause" || action === "resume" || action === "cancel")) {
+        if (found.evaluation_id === "ev-registering") return json(res, 409, { detail: "리더보드 등록이 시작되어 멈출 수 없습니다" });
+        return json(res, 200, { ...found, status: { pause: "paused", resume: "running", cancel: "cancelled" }[action] });
+      }
       if (action === "visibility" && req.method === "POST") {
         found.visibility = JSON.parse(req.body).visibility;
         return json(res, 200, found);
@@ -224,6 +228,26 @@ describe("screen API", () => {
     assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
     assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("pause, resume and cancel are limited to the requester and admins and forward the actor", async () => {
+    evaluations.set("ev-registering", status("ev-registering", "dev-requester", "public"));
+    for (const [action, state] of [["pause", "paused"], ["resume", "running"], ["cancel", "cancelled"]]) {
+      const url = (id: string) => `/api/evaluations/${id}/${action}`;
+      assert.equal((await as("dev-requester", "POST", url("ev-pub"))).statusCode, 403, action);
+      assert.equal((await as("dev-viewer", "POST", url("ev-pub"))).statusCode, 403, action);
+      assert.equal((await as("dev-requester", "POST", url("ev-other"))).statusCode, 404, action);
+      engine.requests.length = 0;
+      const own = await as("dev-requester", "POST", url("ev-int"));
+      assert.equal(own.statusCode, 200, action);
+      assert.equal(own.json().status, state);
+      const sent = engine.requests.at(-1);
+      assert.equal(sent?.url, `/ethics/evaluations/ev-int/${action}`);
+      assert.equal(sent?.headers["x-ethics-actor"], "dev-requester");
+      assert.equal((await as("dev-admin", "POST", url("ev-other"))).statusCode, 200, action);
+      // 엔진의 409(등록 시작 등)는 그대로 넘긴다
+      assert.equal((await as("dev-requester", "POST", url("ev-registering"))).statusCode, 409, action);
+    }
   });
 
   test("retry forwards role_api_keys and report routes forward only a string api_key", async () => {
