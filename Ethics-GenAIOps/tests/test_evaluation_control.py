@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.ethics import evaluation as evaluation_module
+from api.ethics import run_control as run_control_module
 from api.ethics import store as store_module
 from api.ethics.evaluation import EvaluationRunner, evaluation_runner
 from api.ethics.leaderboard_rows import rows_of
@@ -89,6 +90,8 @@ def thread_of(eid):
 
 
 def test_pause_stops_new_items_and_resume_finishes(client, monkeypatch):
+    # 진행률 저장 간격을 실제처럼 둔다. 일시정지 중에 돌아온 문항은 간격과 관계없이 바로 저장되어야 한다
+    monkeypatch.setattr(evaluation_module, "PROGRESS_SAVE_SEC", 3600)
     gate = Gate(monkeypatch)
     eid = start(client)
     wait_until(lambda: gate.started == 1, "first call in flight")
@@ -117,6 +120,31 @@ def test_pause_stops_new_items_and_resume_finishes(client, monkeypatch):
     assert gate.finished == 5
     assert "paused_at" not in stored(eid)
     assert len(rows_of(eid)) == 1
+
+
+def test_paused_workers_do_not_block_process_exit(client, monkeypatch):
+    """일시정지 중 프로세스가 끝나면(주 스레드 종료) 작업자가 기다리지 않는다. 남은 문항이 있으니 단계를 끝난 것으로 저장하지 않는다"""
+    gate = Gate(monkeypatch)
+    eid = start(client)
+    wait_until(lambda: gate.started == 1, "first call in flight")
+    assert client.post(f"/ethics/evaluations/{eid}/pause").status_code == 200
+
+    ended = threading.Thread(target=lambda: None)
+    ended.start()
+    ended.join()
+    with monkeypatch.context() as m:  # 이 안에서는 TestClient를 부르지 않는다(주 스레드 판단을 바꿨으므로)
+        m.setattr(run_control_module, "WAIT_CHECK_SEC", 0.05)
+        m.setattr(run_control_module.threading, "main_thread", lambda: ended)
+        gate.release()
+        thread_of(eid).join(TIMEOUT)
+        assert not thread_of(eid).is_alive()
+
+    assert gate.started == 1
+    saved = stored(eid)
+    assert saved["status"] == "paused" and saved["steps"][1]["state"] == "running"
+    assert saved["steps"][1]["progress"]["current"] == 1  # 일시정지 뒤에 돌아온 문항은 저장됨
+    assert evaluation_runner.recover_interrupted() == [eid]
+    assert stored(eid)["status"] == "failed" and "paused_at" not in stored(eid)
 
 
 def wait_until_done(client, eid):

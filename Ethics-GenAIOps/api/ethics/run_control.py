@@ -10,8 +10,11 @@ from typing import Literal, Optional
 RunState = Literal["running", "paused", "cancelled"]
 
 
+WAIT_CHECK_SEC = 1.0  # 일시정지 중 프로세스 종료를 확인하는 간격
+
+
 class RunCancelled(Exception):
-    """중단한 평가의 남은 작업을 건너뛰고 평가 스레드를 끝내는 신호 (오류가 아니다)"""
+    """남은 작업을 건너뛰고 평가 스레드를 저장 없이 끝내는 신호 (오류가 아니다). 중단했거나 일시정지 중 프로세스가 끝날 때"""
 
 
 class RunControl:
@@ -52,9 +55,15 @@ class RunControl:
             self._go.set()  # 기다리던 작업자를 깨운다
 
     def proceed(self) -> bool:
-        """새 작업을 시작해도 되는지. 일시정지 중이면 재개·중단까지 기다린다. 중단했으면 False"""
+        """새 작업을 시작해도 되는지. 일시정지 중이면 재개·중단까지 기다린다. 중단했으면 False
+
+        프로세스가 끝나는 중(주 스레드 종료)이면 기다리지 않고 False. 문항 작업자 풀은 종료 때 join되므로,
+        일시정지한 작업자가 끝없이 기다리면 엔진이 꺼지지 않는다. 멈춘 평가는 다음 시작 때 재시작 정리가 실패로 바꾼다
+        """
         while True:
-            self._go.wait()
-            state = self._state
-            if state != "paused":
-                return state == "running"
+            if self._go.wait(WAIT_CHECK_SEC):
+                state = self._state
+                if state != "paused":
+                    return state == "running"
+            elif not threading.main_thread().is_alive():
+                return False

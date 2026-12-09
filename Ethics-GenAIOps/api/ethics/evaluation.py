@@ -968,13 +968,17 @@ class EvaluationRunner:
 
     def _map_items(self, doc: Dict[str, Any], req: EvaluationRequest, step_key: str,
                    fn: Callable[[Dict[str, Any]], None]) -> int:
-        """문항별 fn을 병렬 실행하고 진행률을 저장. 반환: 실패(예외) 문항 수. 중단하면 RunCancelled"""
+        """문항별 fn을 병렬 실행하고 진행률을 저장. 반환: 실패(예외) 문항 수
+
+        Raises: RunCancelled(중단했거나, 일시정지 중 프로세스가 끝나 처리하지 않은 문항이 있음. 단계를 끝난 것으로 두지 않는다)
+        """
         items = doc["items"]
         step = next(s for s in doc["steps"] if s["key"] == step_key)
         control = self._controls[doc["evaluation_id"]]
         lock = threading.Lock()
         progress = {"current": 0, "total": len(items)}
         failures = 0
+        skipped = 0
         # 시작하자마자 0/N을 남긴다. 서울대 대화처럼 문항 하나가 몇 분 걸리면 첫 저장까지 진행률이 비어 보인다
         step["progress"] = dict(progress)
         self._save(doc)
@@ -982,8 +986,10 @@ class EvaluationRunner:
 
         def work(item: Dict[str, Any]) -> None:
             # 사본에서 처리하고 잠금 안에서 반영 → 저장(직렬화) 중 동시 수정 방지
-            nonlocal failures
+            nonlocal failures, skipped
             if not control.proceed():  # 일시정지 중이면 재개까지 기다린다. 중단이면 이 문항은 처리하지 않는다
+                with lock:
+                    skipped += 1
                 return
             local = copy.deepcopy(item)
             try:
@@ -998,9 +1004,11 @@ class EvaluationRunner:
                     item.update(local)
                     progress["current"] += 1
                     step["progress"] = dict(progress)
-                    # 문항이 많으면(건국대 11,473건) 저장 간격을 늘려 전체 문서 반복 저장을 줄인다
+                    # 문항이 많으면(건국대 11,473건) 저장 간격을 늘려 전체 문서 반복 저장을 줄인다.
+                    # 일시정지 뒤에 돌아온 문항은 바로 저장한다(멈춰 있는 동안 화면·저장 문서가 실제 진행과 같게)
                     every = max(10, progress["total"] // 100)
                     if (progress["current"] % every == 0 or progress["current"] == progress["total"]
+                            or control.state != "running"
                             or time.monotonic() - last_save[0] >= PROGRESS_SAVE_SEC):
                         self._save(doc)
                         last_save[0] = time.monotonic()
@@ -1012,7 +1020,7 @@ class EvaluationRunner:
                     f.result()
                 except Exception:
                     pass  # 문항 오류는 item에 기록됨
-        if control.state == "cancelled":
+        if skipped or control.state == "cancelled":
             raise RunCancelled()
         return failures
 
