@@ -124,11 +124,11 @@ function RunControls({ status }: { status: EvaluationStatus }) {
     {status.status === "paused"
       ? <button type="button" className="btn sm" disabled={busy} title={title} onClick={() => act.mutate("resume")}>재개</button>
       : <button type="button" className="btn ghost sm" disabled={busy} title={title} onClick={() => act.mutate("pause")}>일시정지</button>}
-    {confirming ? <>
+    {confirming ? <span className="run-cancel-confirm" role="group" aria-label="중단 확인">
       <span className="small">중단하면 이어서 실행할 수 없습니다</span>
       <button type="button" className="btn sm" disabled={busy} onClick={() => act.mutate("cancel", { onSuccess: () => setConfirming(false) })}>중단 확인</button>
       <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); act.reset(); }}>취소</button>
-    </> : <button type="button" className="btn plain sm" disabled={busy} title={title} onClick={() => { act.reset(); setConfirming(true); }}>중단</button>}
+    </span> : <button type="button" className="btn plain sm" disabled={busy} title={title} onClick={() => { act.reset(); setConfirming(true); }}>중단</button>}
     {act.error && <div style={{ flexBasis: "100%" }}><ErrorBox error={act.error} title="요청을 처리하지 못했습니다" /></div>}
   </>;
 }

@@ -680,6 +680,8 @@ button.cmp-seg:hover { filter: brightness(0.9); }
 }
 .visibility-modal-actions { justify-content: flex-end; padding-top: 8px; }
 .run-card-status .run-visibility-button { white-space: nowrap; font-weight: 600; }
+/* 중단 확인 문구와 버튼은 한 묶음으로 줄바꿈한다 */
+.run-cancel-confirm { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .btn.visibility-to-public { background: #fff; border-color: #15803d; color: #15803d; }
 .btn.visibility-to-public:hover:not(:disabled) { background: #fff; border-color: #166534; color: #166534; }
 .btn.visibility-to-internal { background: #fff; border-color: #c2410c; color: #c2410c; }
