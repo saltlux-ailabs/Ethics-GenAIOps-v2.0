@@ -5,13 +5,13 @@ import { useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { PageLink as Link } from "../components/PageBack.tsx";
 import { ROLE_KEYS, ROLE_LABELS } from "../lib/request.ts";
-import { useBenchmarks, useChangeEvaluationVisibility, useDeleteEvaluation, useEvaluation, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
+import { useBenchmarks, useChangeEvaluationVisibility, useDeleteEvaluation, useEvaluation, useEvaluationAction, useEvaluations, useRaw, useRetryEvaluation } from "../api/hooks.ts";
 import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { EvaluationRunResult } from "../components/EvaluationRunResult.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
 import { Steps } from "../components/Steps.tsx";
-import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch } from "../lib/evaluationRuns.ts";
+import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch, isActive } from "../lib/evaluationRuns.ts";
 import { comparePath, pairForComparison } from "../lib/compare.ts";
 import { dateTime, improvementLabel } from "../lib/format.ts";
 
@@ -20,7 +20,7 @@ const SKIPPABLE = new Set(["diagnose", "improved"]);
 type SessionUser = ReturnType<typeof useSession>["me"];
 
 function canDeleteEvaluation(me: SessionUser, ev: EvaluationStatus) {
-  return Boolean(me && (ev.requested_by === me.id || me.roles.includes("admin")) && !["queued", "running"].includes(ev.status));
+  return Boolean(me && (ev.requested_by === me.id || me.roles.includes("admin")) && !isActive(ev.status));
 }
 
 function deletionOrder(evaluations: EvaluationStatus[]) {
@@ -43,7 +43,9 @@ const HISTORY_INFO = (<>
   <InfoSection title="조회·변경 권한"><InfoTable headers={["작업", "가능한 사용자·조건"]} rows={[
     ["내부 평가·원시 JSON 조회", "평가 요청자 본인과 내부 조회 권한자"], ["재실행", "요청자 본인 또는 관리자. 실패한 단계부터 실행합니다."],
     ["공개 범위 변경", "요청자 본인 또는 관리자. 평가가 끝난 뒤 내부↔공개로 변경합니다. 연결된 기준선의 공개 범위도 확인합니다."],
-    ["삭제", "요청자 본인 또는 관리자. 끝난 평가만 삭제할 수 있습니다."],
+    ["일시정지·재개", "요청자 본인 또는 관리자. 리더보드 등록 전까지. 일시정지는 이미 보낸 요청을 마저 받은 뒤 멈추고, 그 사이 엔진이 재시작되면 실패로 바뀌어 그 단계부터 재실행합니다."],
+    ["중단", "요청자 본인 또는 관리자. 리더보드 등록 전까지. 되돌릴 수 없고 재실행할 수 없으며, 중단한 평가는 삭제할 수 있습니다."],
+    ["삭제", "요청자 본인 또는 관리자. 끝나거나 중단한 평가만 삭제할 수 있습니다."],
   ]} /></InfoSection>
   <InfoSection title="재실행·삭제 전 확인"><ul><li>엔진 재시작 뒤 API 키가 필요한 모델을 재시도하려면 키를 다시 입력합니다. 키는 저장하지 않습니다.</li><li>평가를 삭제하면 이력과 연결된 Leaderboard 행이 함께 빠집니다.</li><li>다른 평가의 기준선으로 쓰인 평가는 연결된 평가부터 삭제해야 합니다.</li></ul></InfoSection>
 </>);
@@ -51,8 +53,10 @@ const HISTORY_INFO = (<>
 const RUN_STATUS = {
   queued: { label: "평가 대기", icon: "–" },
   running: { label: "평가 진행 중", icon: "●" },
+  paused: { label: "평가 일시정지", icon: "Ⅱ" },
   completed: { label: "평가 완료", icon: "✓" },
   failed: { label: "평가 실패", icon: "!" },
+  cancelled: { label: "평가 중단", icon: "■" },
 };
 
 function VisibilityControl({ status }: { status: EvaluationStatus }) {
@@ -63,7 +67,7 @@ function VisibilityControl({ status }: { status: EvaluationStatus }) {
   const [target, setTarget] = useState<"public" | "internal">("public");
   const authorized = can("evaluation:request") && me && (me.id === status.requested_by || me.roles.includes("admin"));
   if (!authorized) return null;
-  const active = status.status === "queued" || status.status === "running";
+  const active = isActive(status.status);
 
   return <>
     <button type="button" className={`btn sm run-visibility-button visibility-to-${status.visibility === "internal" ? "public" : "internal"}`} disabled={active}
@@ -103,6 +107,32 @@ function VisibilityControl({ status }: { status: EvaluationStatus }) {
   </>;
 }
 
+const REGISTERING = "리더보드 등록 중에는 멈출 수 없습니다";
+
+/** 요청자 본인·관리자, 진행 중인 평가만. 리더보드 등록이 시작되면 엔진이 받지 않는다 */
+function RunControls({ status }: { status: EvaluationStatus }) {
+  const { me, can } = useSession();
+  const act = useEvaluationAction(status.evaluation_id);
+  const [confirming, setConfirming] = useState(false);
+  const authorized = can("evaluation:request") && me && (me.id === status.requested_by || me.roles.includes("admin"));
+  if (!authorized || !isActive(status.status)) return null;
+  const registering = status.steps.some((step) => step.key === "register" && step.state === "running");
+  const title = registering ? REGISTERING : undefined;
+  const busy = registering || act.isPending;
+
+  return <>
+    {status.status === "paused"
+      ? <button type="button" className="btn sm" disabled={busy} title={title} onClick={() => act.mutate("resume")}>재개</button>
+      : <button type="button" className="btn ghost sm" disabled={busy} title={title} onClick={() => act.mutate("pause")}>일시정지</button>}
+    {confirming ? <>
+      <span className="small">중단하면 이어서 실행할 수 없습니다</span>
+      <button type="button" className="btn sm" disabled={busy} onClick={() => act.mutate("cancel", { onSuccess: () => setConfirming(false) })}>중단 확인</button>
+      <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); act.reset(); }}>취소</button>
+    </> : <button type="button" className="btn plain sm" disabled={busy} title={title} onClick={() => { act.reset(); setConfirming(true); }}>중단</button>}
+    {act.error && <div style={{ flexBasis: "100%" }}><ErrorBox error={act.error} title="요청을 처리하지 못했습니다" /></div>}
+  </>;
+}
+
 function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: string }) {
   const state = RUN_STATUS[ev.status];
   return (
@@ -115,7 +145,7 @@ function Summary({ ev, benchmarkName }: { ev: EvaluationStatus; benchmarkName?: 
       </div>
       <div className="run-card-status">
         <span role="status"><span aria-hidden="true">{state.icon}</span> {state.label}</span>
-        <VisibilityBadge visibility={ev.visibility} /><VisibilityControl status={ev} />
+        <VisibilityBadge visibility={ev.visibility} /><VisibilityControl status={ev} /><RunControls status={ev} />
       </div>
     </header>
   );
@@ -232,8 +262,10 @@ export function EvaluationHistoryPage() {
             <option value="">상태 전체</option>
             <option value="queued">대기</option>
             <option value="running">실행 중</option>
+            <option value="paused">일시정지</option>
             <option value="completed">완료</option>
             <option value="failed">실패</option>
+            <option value="cancelled">중단</option>
           </select>
           <select className="input" aria-label="평가 세트" value={setFilter} disabled={deleting} onChange={(e) => { setSetFilter(e.target.value); changeSelection(new Set()); }}>
             <option value="">평가 세트 전체</option>
@@ -281,9 +313,10 @@ export function EvaluationHistoryPage() {
             <tbody>
               {visible.map((ev) => {
                 const failedStep = ev.status === "failed" ? ev.steps.find((step) => step.state === "failed") : undefined;
+                const stoppedStep = ev.status === "cancelled" ? ev.steps.find((step) => step.state === "cancelled") : undefined;
                 const statusDetail = ev.status === "failed"
                   ? failedStep?.label ?? ev.error
-                  : currentStep(ev);
+                  : stoppedStep ? `${stoppedStep.label}에서 중단` : currentStep(ev);
                 return (
                   <tr key={ev.evaluation_id}>
                     <td className="l">
@@ -371,7 +404,7 @@ function ActiveEvaluationCards({ benchmarkNames }: { benchmarkNames: ReadonlyMap
   const list = useEvaluations(false);
   if (list.isPending) return <Loading />;
   if (list.error) return <ErrorBox error={list.error} title="진행 중인 평가를 불러오지 못했습니다" />;
-  const active = list.data.filter((ev) => ev.status === "queued" || ev.status === "running");
+  const active = list.data.filter((ev) => isActive(ev.status));
   if (!active.length) return <Empty title="진행 중인 평가가 없습니다" />;
   return (
     <div className="col">

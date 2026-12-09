@@ -8,6 +8,7 @@ const STATES = {
   completed: { label: "완료", icon: "✓" },
   failed: { label: "실패", icon: "!" },
   skipped: { label: "건너뜀", icon: "–" },
+  cancelled: { label: "중단", icon: "■" },
 };
 
 function inferenceNote(step: StepStatus) {
@@ -39,10 +40,11 @@ export function Steps({ steps, result }: { steps: StepStatus[]; result?: ReactNo
   const panelId = useId();
   const running = steps.find((step) => step.state === "running");
   const failed = steps.find((step) => step.state === "failed");
-  const phase = running?.key ?? failed?.key;
+  const cancelled = steps.find((step) => step.state === "cancelled");
+  const phase = running?.key ?? failed?.key ?? cancelled?.key;
   const [selection, setSelection] = useState<{ key: StepStatus["key"]; phase: typeof phase }>();
   const manuallySelected = selection?.phase === phase ? steps.find((step) => step.key === selection?.key) : undefined;
-  const selected = manuallySelected ?? running ?? steps.find(inferenceNote);
+  const selected = manuallySelected ?? running ?? cancelled ?? steps.find(inferenceNote);
   const { current = 0, total = 0 } = selected?.progress ?? {};
   const note = selected && inferenceNote(selected);
 

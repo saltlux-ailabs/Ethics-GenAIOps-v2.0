@@ -165,7 +165,7 @@ tr.child td:first-child::before { content: "└"; position: absolute; left: 10px
   align-items: center;
 }
 .run-card-header[data-status="completed"] { --run-tone: var(--ok); --run-surface: var(--ok-soft); }
-.run-card-header[data-status="running"] { --run-tone: var(--new); --run-surface: var(--warn-soft); }
+.run-card-header:is([data-status="running"], [data-status="paused"]) { --run-tone: var(--new); --run-surface: var(--warn-soft); }
 .run-card-header[data-status="failed"] { --run-tone: var(--bad); --run-surface: var(--bad-soft); }
 .run-card-header h2 { font-size: 21px; text-wrap: wrap; }
 .run-card-header p { font-size: 14px; }
