@@ -5,7 +5,7 @@
 기관 모듈은 환경변수로 mock/live를 바꾸며, mock 응답은 module.mode="mock"으로 표시됩니다.
 """
 import json
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse, Response
@@ -211,6 +211,34 @@ def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return evaluation_runner.status(evaluation_id)
+
+
+@router.post("/evaluations/{evaluation_id}/pause", response_model=EvaluationStatus, summary="진행 중인 평가 일시정지",
+             description="새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다. 리더보드 등록이 시작되면 409. "
+                         "일시정지 중 엔진이 재시작되면 실패로 바뀌어 그 단계부터 재실행한다. 권한은 Node.js 화면 API가 확인한다.")
+def pause_evaluation(evaluation_id: str) -> EvaluationStatus:
+    return _control_evaluation(evaluation_id, evaluation_runner.pause)
+
+
+@router.post("/evaluations/{evaluation_id}/resume", response_model=EvaluationStatus, summary="일시정지한 평가 재개")
+def resume_evaluation(evaluation_id: str) -> EvaluationStatus:
+    return _control_evaluation(evaluation_id, evaluation_runner.resume)
+
+
+@router.post("/evaluations/{evaluation_id}/cancel", response_model=EvaluationStatus, summary="진행 중인 평가 중단",
+             description="남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. "
+                         "리더보드 등록이 시작되면 409.")
+def cancel_evaluation(evaluation_id: str, cancelled_by: Optional[str] = Depends(actor)) -> EvaluationStatus:
+    return _control_evaluation(evaluation_id, lambda eid: evaluation_runner.cancel(eid, cancelled_by))
+
+
+def _control_evaluation(evaluation_id: str, action: Callable[[str], EvaluationStatus]) -> EvaluationStatus:
+    try:
+        return action(evaluation_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 FEEDBACK_KEYS = ("feedback_report", "feedback_report_history")

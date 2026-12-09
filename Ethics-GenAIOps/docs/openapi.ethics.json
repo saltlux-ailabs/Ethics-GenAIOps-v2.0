@@ -1048,6 +1048,19 @@
             "description": "검증 단계에서 확정한 평가 세트 버전",
             "title": "Benchmark Version"
           },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "중단한 시각 (cancelled일 때만. 되돌릴 수 없음)",
+            "title": "Cancelled At"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -1148,6 +1161,19 @@
             "title": "Pair Id",
             "type": "string"
           },
+          "paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "일시정지한 시각 (paused일 때만)",
+            "title": "Paused At"
+          },
           "requested_by": {
             "anyOf": [
               {
@@ -1198,8 +1224,10 @@
             "enum": [
               "queued",
               "running",
+              "paused",
               "completed",
-              "failed"
+              "failed",
+              "cancelled"
             ],
             "title": "Status",
             "type": "string"
@@ -3555,7 +3583,8 @@
               "running",
               "completed",
               "failed",
-              "skipped"
+              "skipped",
+              "cancelled"
             ],
             "title": "State",
             "type": "string"
@@ -4691,6 +4720,85 @@
         ]
       }
     },
+    "/ethics/evaluations/{evaluation_id}/cancel": {
+      "post": {
+        "description": "남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.",
+        "operationId": "cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "진행 중인 평가 중단",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
     "/ethics/evaluations/{evaluation_id}/evidence": {
       "get": {
         "description": "scope: internal(모델 주소·사람 포함) | org(주소·사람 뺌) | public(문항별 결과·비교 행도 뺌, 세트가 공개를 허용해야 함). compare_base는 이 평가와 비교할 다른 평가 ID, compare_within은 이 평가의 기준선·개선 출력 비교(둘을 함께 쓸 수 없음). items는 문항별 결과(응답 원문 제외). 없는 평가·비교 평가 404, 미완료·공개 불허·비교 불가 409, 요청 조합 오류(비교 둘 함께, public에 items, 문항 결과 미지원 채점) 400. 응답 원문·정답은 어느 범위에도 넣지 않는다. 권한은 Node.js 화면 API가 확인한다.",
@@ -5362,6 +5470,67 @@
         ]
       }
     },
+    "/ethics/evaluations/{evaluation_id}/pause": {
+      "post": {
+        "description": "새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다. 리더보드 등록이 시작되면 409. 일시정지 중 엔진이 재시작되면 실패로 바뀌어 그 단계부터 재실행한다. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "pause_evaluation_ethics_evaluations__evaluation_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "진행 중인 평가 일시정지",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
     "/ethics/evaluations/{evaluation_id}/predictions": {
       "get": {
         "operationId": "evaluation_predictions_ethics_evaluations__evaluation_id__predictions_get",
@@ -5552,6 +5721,66 @@
           }
         },
         "summary": "전·후 비교 리포트 (ETH-04)",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/resume": {
+      "post": {
+        "operationId": "resume_evaluation_ethics_evaluations__evaluation_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "일시정지한 평가 재개",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

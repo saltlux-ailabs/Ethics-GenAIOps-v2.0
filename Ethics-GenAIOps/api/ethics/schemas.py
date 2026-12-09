@@ -210,7 +210,7 @@ class JudgeResult(BaseModel):
 
 # diagnose는 사전 진단(Router)을 제거하기 전에 저장된 평가를 읽기 위해 남긴다. 새 평가에는 없다
 StepKey = Literal["validate", "diagnose", "baseline", "improved", "evaluate", "register"]
-StepState = Literal["pending", "running", "completed", "failed", "skipped"]
+StepState = Literal["pending", "running", "completed", "failed", "skipped", "cancelled"]
 
 
 class EvaluationRequest(BaseModel):
@@ -312,7 +312,7 @@ class RoleModelInfo(BaseModel):
 class EvaluationStatus(BaseModel):
     evaluation_id: str
     pair_id: str
-    status: Literal["queued", "running", "completed", "failed"]
+    status: Literal["queued", "running", "paused", "completed", "failed", "cancelled"]
     steps: List[StepStatus]
     created_at: datetime
     updated_at: datetime
@@ -320,6 +320,8 @@ class EvaluationStatus(BaseModel):
     requested_by: Optional[str] = Field(None, description="X-Ethics-Actor로 기록된 요청자")
     visibility: Visibility = Visibility.PUBLIC
     interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
+    paused_at: Optional[datetime] = Field(None, description="일시정지한 시각 (paused일 때만)")
+    cancelled_at: Optional[datetime] = Field(None, description="중단한 시각 (cancelled일 때만. 되돌릴 수 없음)")
     benchmark_id: Optional[str] = Field(None, description="이력 화면 표시용 요청 요약")
     benchmark_version: Optional[str] = Field(None, description="검증 단계에서 확정한 평가 세트 버전")
     scope: Optional[str] = Field(None, description="KETI 범위 (KoEVD level·KMME config)")

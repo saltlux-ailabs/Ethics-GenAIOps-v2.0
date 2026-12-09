@@ -42,6 +42,7 @@ from api.ethics import (
     snu_multiturn,
     value_judgment,
 )
+from api.ethics.run_control import RunCancelled, RunControl
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -176,8 +177,10 @@ def _initial_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
     ]
 
 
-ACTIVE_STATES = ("queued", "running")
+ACTIVE_STATES = ("queued", "running", "paused")
 INTERRUPTED = "엔진 재시작으로 중단됨. 이 단계부터 재실행하세요 (API 키가 필요한 모델은 재실행 때 다시 입력)"
+CANCELLED = "사용자가 중단함"
+REGISTER_STARTED = "리더보드 등록이 시작되어 멈출 수 없습니다"
 
 
 def _mark_interrupted(doc: Dict[str, Any]) -> None:
@@ -187,10 +190,26 @@ def _mark_interrupted(doc: Dict[str, Any]) -> None:
     index = next((i for i, s in enumerate(doc["steps"]) if s["state"] in ("running", "pending")), None)
     if index is None:  # 마지막 단계까지 저장한 뒤 완료 표시 전에 멈춤
         doc.update(status="completed", updated_at=now)
+        doc.pop("paused_at", None)
         return
     step = doc["steps"][index]
     step.update(state="failed", error=INTERRUPTED, last_error=INTERRUPTED, finished_at=now)
     doc.update(status="failed", error=f"{step['key']}: {INTERRUPTED}", interrupted_at=now, updated_at=now)
+    doc.pop("paused_at", None)
+
+
+def _mark_cancelled(doc: Dict[str, Any], cancelled_by: Optional[str], now: str) -> None:
+    """중단: 그때 running인 단계(없으면 첫 pending 단계)를 cancelled로. 이후 단계는 pending 그대로"""
+    steps = doc["steps"]
+    index = next((i for i, s in enumerate(steps) if s["state"] == "running"), None)
+    if index is None:
+        index = next((i for i, s in enumerate(steps) if s["state"] == "pending"), None)
+    error = CANCELLED
+    if index is not None:
+        steps[index].update(state="cancelled", error=CANCELLED, finished_at=now)
+        error = f"{steps[index]['key']}: {CANCELLED}"
+    doc.update(status="cancelled", error=error, cancelled_at=now, cancelled_by=cancelled_by, updated_at=now)
+    doc.pop("paused_at", None)
 
 
 GUIDELINE_LABELS = {"fast": "SKKU Fast", "expert": "SKKU Expert"}
@@ -422,6 +441,7 @@ class EvaluationRunner:
     def __init__(self):
         self._api_keys: Dict[str, Dict[str, str]] = {}  # 평가 ID → {"target": 키, 역할: 키}. 메모리에만 둔다
         self._running: Dict[str, threading.Thread] = {}
+        self._controls: Dict[str, RunControl] = {}  # 실행 중인 평가의 제어 상태. 스레드가 끝나면 뺀다
         self._report_jobs: Dict[str, threading.Thread] = {}  # 보고서 작업(서울대 다시 쓰기·개선 보고서)
         self._report_lock = threading.Lock()
 
@@ -496,8 +516,7 @@ class EvaluationRunner:
         doc = find_evaluation(evaluation_id)
         if doc is None:
             raise KeyError(evaluation_id)
-        thread = self._running.get(evaluation_id)
-        if doc["status"] in ACTIVE_STATES or (thread is not None and thread.is_alive()):
+        if doc["status"] in ACTIVE_STATES or self._thread_live(evaluation_id):
             raise RuntimeError("실행 중인 평가는 삭제할 수 없습니다")
         if self._report_job_alive(evaluation_id):
             raise RuntimeError("보고서를 작성하는 중에는 삭제할 수 없습니다")
@@ -519,8 +538,7 @@ class EvaluationRunner:
         def change(doc: Dict[str, Any]) -> None:
             if doc.get("deleted_at"):
                 raise KeyError(evaluation_id)
-            thread = self._running.get(evaluation_id)
-            if doc.get("status") in ACTIVE_STATES or (thread is not None and thread.is_alive()):
+            if doc.get("status") in ACTIVE_STATES or self._thread_live(evaluation_id):
                 raise RuntimeError("평가 실행이 끝난 뒤 공개 범위를 변경할 수 있습니다")
             request = doc["request"]
             baseline_id = request.get("baseline_result_id")
@@ -551,6 +569,59 @@ class EvaluationRunner:
                              lambda current: current["ethics_v3"].update(visibility=visibility))
         return self.status(evaluation_id)
 
+
+    def _thread_live(self, evaluation_id: str) -> bool:
+        """평가 스레드가 돌고 있고 중단되지 않았는지. 중단한 평가는 보낸 요청이 돌아올 때까지 스레드가 남아도 더는 저장하지 않는다"""
+        thread = self._running.get(evaluation_id)
+        control = self._controls.get(evaluation_id)
+        return thread is not None and thread.is_alive() and not (control is not None and control.state == "cancelled")
+
+    # ------------------------------------------------------------------ 일시정지·재개·중단
+    def pause(self, evaluation_id: str) -> EvaluationStatus:
+        """진행 중인 평가를 일시정지한다. 새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다
+        Raises: KeyError(없음), RuntimeError(진행 중이 아님·이미 멈춤·리더보드 등록 시작)
+        """
+        now = _now()
+        return self._control(evaluation_id, lambda c: c.pause(now),
+                             lambda d: d.update(status="paused", paused_at=now, updated_at=now))
+
+    def resume(self, evaluation_id: str) -> EvaluationStatus:
+        """일시정지한 평가를 이어 간다. Raises: KeyError, RuntimeError"""
+        now = _now()
+
+        def apply(d: Dict[str, Any]) -> None:
+            d.update(status="running", updated_at=now)
+            d.pop("paused_at", None)
+        return self._control(evaluation_id, lambda c: c.resume(), apply)
+
+    def cancel(self, evaluation_id: str, cancelled_by: Optional[str] = None) -> EvaluationStatus:
+        """진행 중인 평가를 중단한다. 되돌릴 수 없다. Raises: KeyError, RuntimeError"""
+        now = _now()
+        return self._control(evaluation_id, lambda c: c.cancel(), lambda d: _mark_cancelled(d, cancelled_by, now))
+
+    def _control(self, evaluation_id: str, transition: Callable[[RunControl], None],
+                 apply: Callable[[Dict[str, Any]], None]) -> EvaluationStatus:
+        """확인 → 상태 전이 → 저장소 문서 반영을 control.lock 한 묶음으로 한다
+
+        평가 스레드의 메모리 문서는 건드리지 않는다. 스레드의 _save가 control을 보고 같은 상태를 찍거나(일시정지·재개) 건너뛴다(중단).
+        리더보드 등록이 시작된 뒤에는 받지 않는다. 등록은 바깥 부작용(리더보드 행)이 있어 상태와 어긋나기 때문이다
+        """
+        control = self._controls.get(evaluation_id)
+        if find_evaluation(evaluation_id) is None:
+            raise KeyError(evaluation_id)
+        if control is None:
+            raise RuntimeError("진행 중인 평가가 아닙니다")
+        with control.lock:
+            doc = find_evaluation(evaluation_id)
+            if doc is None:
+                raise KeyError(evaluation_id)
+            if doc["status"] not in ACTIVE_STATES or self._controls.get(evaluation_id) is not control:
+                raise RuntimeError("진행 중인 평가가 아닙니다")
+            if any(s["key"] == "register" and s["state"] != "pending" for s in doc["steps"]):
+                raise RuntimeError(REGISTER_STARTED)
+            transition(control)
+            store.update(COLLECTION, evaluation_id, apply)
+        return self.status(evaluation_id)
 
     def recover_interrupted(self) -> List[str]:
         """엔진 재시작으로 멈춘 평가(queued·running)를 실패 단계로 바꿔 재실행할 수 있게 한다
@@ -754,6 +825,7 @@ class EvaluationRunner:
                                    ("evaluation_id", "pair_id", "status", "steps", "created_at", "updated_at", "error")},
                                 requested_by=doc.get("requested_by"), interrupted_at=doc.get("interrupted_at"),
                                 visibility=evaluation_visibility(doc),
+                                paused_at=doc.get("paused_at"), cancelled_at=doc.get("cancelled_at"),
                                 benchmark_id=request.get("benchmark_id"), benchmark_version=bench.get("version"),
                                 scope=bench.get("level") or bench.get("config"), full_scope=bench.get("full_scope"),
                                 input_format=bench.get("input_format"),
@@ -776,15 +848,45 @@ class EvaluationRunner:
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:
-        thread = threading.Thread(target=self._run, args=(evaluation_id, start, skip_first), daemon=True)
+        control = RunControl()  # 재실행마다 새로 만든다
+        self._controls[evaluation_id] = control
+        thread = threading.Thread(target=self._run, args=(evaluation_id, start, skip_first, control), daemon=True)
         self._running[evaluation_id] = thread
         thread.start()
 
-    def _run(self, evaluation_id: str, start: int, skip_first: bool) -> None:
+    def _run(self, evaluation_id: str, start: int, skip_first: bool, control: RunControl) -> None:
+        try:
+            self._run_steps(evaluation_id, start, skip_first, control)
+        finally:
+            if self._controls.get(evaluation_id) is control:
+                del self._controls[evaluation_id]
+
+    def _begin_step(self, control: RunControl, doc: Dict[str, Any], step: Dict[str, Any],
+                    skip_reason: Optional[str]) -> bool:
+        """단계를 시작(또는 건너뜀)하고 저장한다. 중단했으면 False
+
+        일시정지 중이면 재개까지 기다린다(잠금 없이). 시작 처리는 control.lock 안에서 한다.
+        그래야 이 시작과 pause·cancel 접수(같은 잠금 안에서 register 상태를 봄)가 겹치지 않는다
+        """
+        while True:
+            if not control.proceed():
+                return False
+            with control.lock:
+                if control.state == "cancelled":
+                    return False
+                if control.state == "paused":  # proceed를 지난 뒤 일시정지됨
+                    continue
+                if skip_reason:
+                    step.update(state="skipped", error=skip_reason, finished_at=_now())
+                else:
+                    step.update(state="running", started_at=_now(), error=None)
+                self._save(doc)
+                return True
+
+    def _run_steps(self, evaluation_id: str, start: int, skip_first: bool, control: RunControl) -> None:
         doc = store.get(COLLECTION, evaluation_id)
         req = _request_with_keys(doc["request"], self._api_keys.get(evaluation_id, {}))
-        doc["status"] = "running"
-        self._save(doc)
+        self._save(doc)  # queued → running
 
         handlers: Dict[str, Callable[[Dict[str, Any], EvaluationRequest], Optional[str]]] = {
             "validate": self._step_validate,
@@ -801,16 +903,16 @@ class EvaluationRunner:
             skip_reason = self._skip_reason(key, req)
             if index == start and skip_first:
                 skip_reason = f"운영자가 건너뜀: {step.get('last_error') or '모듈 실패'}"
+            if not self._begin_step(control, doc, step, skip_reason):
+                return
             if skip_reason:
-                step.update(state="skipped", error=skip_reason, finished_at=_now())
-                self._save(doc)
                 continue
 
-            step.update(state="running", started_at=_now(), error=None)
-            self._save(doc)
             try:
                 note = handlers[key](doc, req)
                 step.update(state="completed", finished_at=_now(), error=note)
+            except RunCancelled:  # 중단한 평가. 문서는 cancel()이 이미 썼다
+                return
             except StepError as e:
                 if (e.module and key in OPTIONAL_MODULE_STEPS and req.on_module_error == "skip"
                         and not _reuses_baseline(req.baseline_result_id, req.improvement)):
@@ -834,8 +936,25 @@ class EvaluationRunner:
             self._auto_feedback_report(doc)
 
     def _save(self, doc: Dict[str, Any]) -> None:
-        doc["updated_at"] = _now()
-        store.save(COLLECTION, doc["evaluation_id"], doc)
+        """평가 스레드의 메모리 문서를 저장한다. 진행 중이면 상태를 control에 맞추고, 중단했으면 저장하지 않는다"""
+        control = self._controls.get(doc["evaluation_id"])
+        if control is None:
+            doc["updated_at"] = _now()
+            store.save(COLLECTION, doc["evaluation_id"], doc)
+            return
+        with control.lock:
+            if control.state == "cancelled":  # cancel()이 쓴 최종 문서를 덮지 않는다
+                return
+            if doc.get("status") in ACTIVE_STATES:
+                if control.state == "paused":
+                    doc.update(status="paused", paused_at=control.paused_at)
+                else:
+                    doc["status"] = "running"
+                    doc.pop("paused_at", None)
+            else:
+                doc.pop("paused_at", None)
+            doc["updated_at"] = _now()
+            store.save(COLLECTION, doc["evaluation_id"], doc)
 
     @staticmethod
     def _skip_reason(key: str, req: EvaluationRequest) -> Optional[str]:
@@ -849,9 +968,10 @@ class EvaluationRunner:
 
     def _map_items(self, doc: Dict[str, Any], req: EvaluationRequest, step_key: str,
                    fn: Callable[[Dict[str, Any]], None]) -> int:
-        """문항별 fn을 병렬 실행하고 진행률을 저장. 반환: 실패(예외) 문항 수"""
+        """문항별 fn을 병렬 실행하고 진행률을 저장. 반환: 실패(예외) 문항 수. 중단하면 RunCancelled"""
         items = doc["items"]
         step = next(s for s in doc["steps"] if s["key"] == step_key)
+        control = self._controls[doc["evaluation_id"]]
         lock = threading.Lock()
         progress = {"current": 0, "total": len(items)}
         failures = 0
@@ -863,6 +983,8 @@ class EvaluationRunner:
         def work(item: Dict[str, Any]) -> None:
             # 사본에서 처리하고 잠금 안에서 반영 → 저장(직렬화) 중 동시 수정 방지
             nonlocal failures
+            if not control.proceed():  # 일시정지 중이면 재개까지 기다린다. 중단이면 이 문항은 처리하지 않는다
+                return
             local = copy.deepcopy(item)
             try:
                 fn(local)
@@ -890,6 +1012,8 @@ class EvaluationRunner:
                     f.result()
                 except Exception:
                     pass  # 문항 오류는 item에 기록됨
+        if control.state == "cancelled":
+            raise RunCancelled()
         return failures
 
     @staticmethod
