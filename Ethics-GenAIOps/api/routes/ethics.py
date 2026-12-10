@@ -40,6 +40,7 @@ from api.ethics.schemas import (
     JudgeResult,
     ReportKey,
     RetryRequest,
+    RunConfig,
     SafetyPromptRequest,
     SafetyPromptResult,
     Submission,
@@ -202,15 +203,32 @@ def change_evaluation_visibility(evaluation_id: str, req: VisibilityChange,
         raise HTTPException(status_code=503, detail="결과 행 저장을 완료하지 못했습니다. 공개 범위를 확인하고 다시 시도하세요")
 
 
-@router.post("/evaluations/{evaluation_id}/retry", response_model=EvaluationStatus, summary="실패 단계부터 재실행")
-def retry_evaluation(evaluation_id: str, req: RetryRequest) -> EvaluationStatus:
+@router.post("/evaluations/{evaluation_id}/retry", response_model=EvaluationStatus, summary="실패·중단·일시정지한 평가 재실행",
+             description="같은 평가 ID로 다시 시작한다. change로 설정을 바꿀 수 있다. 연결 설정(model.url·model.timeout_s·max_workers)만 "
+                         "바꾸면 멈춘 단계부터 이어 가고, 평가 조건(모델명·revision·extra_body·generation_config·role_models, "
+                         "mock↔실제 주소 전환)을 바꾸면 요청 검증부터 다시 하며 이전 문항 결과를 지운다. 일시정지한 평가는 "
+                         "보낸 요청의 응답을 버리고 다시 띄운다. 바뀐 항목은 restarts에 남는다(키 제외). "
+                         "진행 중·완료·리더보드 등록 결과가 있는데 평가 조건을 바꿈은 409, 잘못된 설정은 422. 권한은 Node.js 화면 API가 확인한다.")
+def retry_evaluation(evaluation_id: str, req: RetryRequest, requested_by: Optional[str] = Depends(actor)) -> EvaluationStatus:
     try:
-        evaluation_runner.retry(evaluation_id, req.skip_module, req.api_key, req.role_api_keys)
+        evaluation_runner.retry(evaluation_id, req.skip_module, req.api_key, req.role_api_keys, req.change, requested_by)
     except KeyError:
         raise HTTPException(status_code=404, detail="evaluation not found")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return evaluation_runner.status(evaluation_id)
+
+
+@router.get("/evaluations/{evaluation_id}/config", response_model=RunConfig, summary="재실행 화면용 지금 평가 설정",
+            description="모델 이름·주소·revision·timeout_s·extra_body, generation_config, role_models, max_workers와 재실행 기록. "
+                        "API 키는 없다. 권한은 Node.js 화면 API가 확인한다.")
+def evaluation_config(evaluation_id: str) -> Dict[str, Any]:
+    try:
+        return evaluation_runner.run_config(evaluation_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="evaluation not found")
 
 
 @router.post("/evaluations/{evaluation_id}/pause", response_model=EvaluationStatus, summary="진행 중인 평가 일시정지",
@@ -226,7 +244,7 @@ def resume_evaluation(evaluation_id: str) -> EvaluationStatus:
 
 
 @router.post("/evaluations/{evaluation_id}/cancel", response_model=EvaluationStatus, summary="진행 중인 평가 중단",
-             description="남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. "
+             description="남은 문항을 처리하지 않고 끝낸다. 중단한 단계부터 retry로 다시 시작하거나 삭제할 수 있다. 리더보드 행은 만들지 않는다. "
                          "리더보드 등록이 시작되면 409.")
 def cancel_evaluation(evaluation_id: str, cancelled_by: Optional[str] = Depends(actor)) -> EvaluationStatus:
     return _control_evaluation(evaluation_id, lambda eid: evaluation_runner.cancel(eid, cancelled_by))

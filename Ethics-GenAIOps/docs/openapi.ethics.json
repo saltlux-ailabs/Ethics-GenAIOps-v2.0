@@ -559,6 +559,26 @@
         "title": "ConditionRow",
         "type": "object"
       },
+      "ConfigChangeRecord": {
+        "properties": {
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "field": {
+            "description": "model.name, model.url, generation_config 등",
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "ConfigChangeRecord",
+        "type": "object"
+      },
       "DatasetCard": {
         "description": "평가 데이터 카드 v1 (초안). 데이터셋 구성·파일 해시·이용 조건만 등록하고 점수·리더보드 행은 만들지 않는다",
         "properties": {
@@ -1058,7 +1078,7 @@
                 "type": "null"
               }
             ],
-            "description": "중단한 시각 (cancelled일 때만. 되돌릴 수 없음)",
+            "description": "중단한 시각 (cancelled일 때만. 중단한 단계부터 재실행할 수 있음)",
             "title": "Cancelled At"
           },
           "created_at": {
@@ -1891,6 +1911,74 @@
         "title": "MetricSource",
         "type": "object"
       },
+      "ModelChange": {
+        "description": "재실행 때 바꿀 평가 대상 모델 항목. 넣은 항목만 바꾸고, null을 넣으면 비운다(revision·extra_body). API 키는 RetryRequest.api_key",
+        "properties": {
+          "extra_body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Body"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "timeout_s": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3600.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout S"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "ModelChange",
+        "type": "object"
+      },
       "ModelSpec": {
         "description": "평가·비교 대상 모델 (OpenAI 호환 chat completions endpoint)\n\nurl이 mock:// 로 시작하면 네트워크 호출 없이 고정 응답을 돌려줍니다(연동 점검용).",
         "properties": {
@@ -2718,6 +2806,56 @@
         "title": "ReportWriter",
         "type": "object"
       },
+      "RestartRecord": {
+        "description": "재실행 한 번의 기록 (API 키 없음)",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "By"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigChangeRecord"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "from_status": {
+            "title": "From Status",
+            "type": "string"
+          },
+          "from_step": {
+            "description": "실패·중단·일시정지했던 단계",
+            "title": "From Step",
+            "type": "string"
+          },
+          "restart_step": {
+            "description": "다시 시작한 단계. 평가 조건을 바꿨으면 validate",
+            "title": "Restart Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "from_status",
+          "from_step",
+          "restart_step"
+        ],
+        "title": "RestartRecord",
+        "type": "object"
+      },
       "ResultItem": {
         "properties": {
           "item_id": {
@@ -2928,6 +3066,17 @@
             "description": "서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)",
             "title": "Api Key"
           },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunConfigChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "바꿀 평가 설정. 실패·중단·일시정지한 평가에 쓸 수 있다"
+          },
           "role_api_keys": {
             "anyOf": [
               {
@@ -3126,6 +3275,103 @@
           }
         },
         "title": "RoleModels",
+        "type": "object"
+      },
+      "RunConfig": {
+        "description": "재실행 화면이 채워 보여 줄 지금 평가 설정 (API 키 없음)",
+        "properties": {
+          "generation_config": {
+            "$ref": "#/components/schemas/GenerationConfig"
+          },
+          "max_workers": {
+            "title": "Max Workers",
+            "type": "integer"
+          },
+          "model": {
+            "additionalProperties": true,
+            "description": "name·url·revision·timeout_s·extra_body",
+            "title": "Model",
+            "type": "object"
+          },
+          "restarts": {
+            "items": {
+              "$ref": "#/components/schemas/RestartRecord"
+            },
+            "title": "Restarts",
+            "type": "array"
+          },
+          "resumable_fields": {
+            "description": "바꿔도 멈춘 단계부터 이어 가는 항목. 그 밖의 항목이나 mock↔실제 주소 전환은 요청 검증부터 다시",
+            "items": {
+              "type": "string"
+            },
+            "title": "Resumable Fields",
+            "type": "array"
+          },
+          "role_models": {
+            "$ref": "#/components/schemas/RoleModels"
+          }
+        },
+        "required": [
+          "model",
+          "generation_config",
+          "role_models",
+          "max_workers",
+          "resumable_fields"
+        ],
+        "title": "RunConfig",
+        "type": "object"
+      },
+      "RunConfigChange": {
+        "description": "재실행 때 바꿀 평가 설정. 넣은 항목만 바꾼다\n\n연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 간다.\n평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면\n같은 평가 ID에서 요청 검증부터 다시 하고 이전 문항 결과를 지운다.",
+        "properties": {
+          "generation_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerationConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "넣으면 통째로 바꾼다. 비운 항목은 세트 기본값"
+          },
+          "max_workers": {
+            "anyOf": [
+              {
+                "maximum": 16.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Workers"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role_models": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoleModels"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "넣으면 통째로 바꾼다. 직접 넣은 역할의 API 키는 저장하지 않는다"
+          }
+        },
+        "title": "RunConfigChange",
         "type": "object"
       },
       "RunRef": {
@@ -4722,7 +4968,7 @@
     },
     "/ethics/evaluations/{evaluation_id}/cancel": {
       "post": {
-        "description": "남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.",
+        "description": "남은 문항을 처리하지 않고 끝낸다. 중단한 단계부터 retry로 다시 시작하거나 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.",
         "operationId": "cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post",
         "parameters": [
           {
@@ -4794,6 +5040,67 @@
           }
         },
         "summary": "진행 중인 평가 중단",
+        "tags": [
+          "Ethics v3 (3차년도 연동)"
+        ]
+      }
+    },
+    "/ethics/evaluations/{evaluation_id}/config": {
+      "get": {
+        "description": "모델 이름·주소·revision·timeout_s·extra_body, generation_config, role_models, max_workers와 재실행 기록. API 키는 없다. 권한은 Node.js 화면 API가 확인한다.",
+        "operationId": "evaluation_config_ethics_evaluations__evaluation_id__config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Node.js 서버와 공유한 서비스 토큰",
+            "in": "header",
+            "name": "X-Ethics-Service-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js 서버와 공유한 서비스 토큰",
+              "title": "X-Ethics-Service-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "재실행 화면용 지금 평가 설정",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]
@@ -5788,6 +6095,7 @@
     },
     "/ethics/evaluations/{evaluation_id}/retry": {
       "post": {
+        "description": "같은 평가 ID로 다시 시작한다. change로 설정을 바꿀 수 있다. 연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 가고, 평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면 요청 검증부터 다시 하며 이전 문항 결과를 지운다. 일시정지한 평가는 보낸 요청의 응답을 버리고 다시 띄운다. 바뀐 항목은 restarts에 남는다(키 제외). 진행 중·완료·리더보드 등록 결과가 있는데 평가 조건을 바꿈은 409, 잘못된 설정은 422. 권한은 Node.js 화면 API가 확인한다.",
         "operationId": "retry_evaluation_ethics_evaluations__evaluation_id__retry_post",
         "parameters": [
           {
@@ -5815,6 +6123,24 @@
               ],
               "description": "Node.js 서버와 공유한 서비스 토큰",
               "title": "X-Ethics-Service-Token"
+            }
+          },
+          {
+            "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+            "in": "header",
+            "name": "X-Ethics-Actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Node.js가 확인한 사용자 ID (요청자·검토자 기록)",
+              "title": "X-Ethics-Actor"
             }
           }
         ],
@@ -5850,7 +6176,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "실패 단계부터 재실행",
+        "summary": "실패·중단·일시정지한 평가 재실행",
         "tags": [
           "Ethics v3 (3차년도 연동)"
         ]

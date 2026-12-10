@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
+from pydantic import ValidationError
+
 from api.ethics import (
     category_summary,
     classification_bench,
@@ -58,6 +60,7 @@ from api.ethics.schemas import (
     RoleModel,
     RoleModelInfo,
     RoleModels,
+    RunConfigChange,
     SafetyPromptResult,
 )
 from api.ethics.settings import (
@@ -320,6 +323,93 @@ def _request_with_keys(stored: Dict[str, Any], keys: Dict[str, str]) -> Evaluati
     return EvaluationRequest(**data)
 
 
+# 재실행 때 바꿀 수 있는 항목. 연결 설정은 멈춘 단계부터 이어 가고, 나머지(평가 조건)는 요청 검증부터 다시 한다
+CHANGE_FIELDS = ("model.name", "model.url", "model.revision", "model.timeout_s", "model.extra_body",
+                 "generation_config", "role_models", "max_workers")
+RESUMABLE_FIELDS = ("model.url", "model.timeout_s", "max_workers")
+
+
+def _field(data: Dict[str, Any], path: str) -> Any:
+    for part in path.split("."):
+        data = (data or {}).get(part)
+    return data
+
+
+def _put_field(data: Dict[str, Any], path: str, value: Any) -> None:
+    *parents, last = path.split(".")
+    for part in parents:
+        data = data.setdefault(part, {})
+    data[last] = value
+
+
+def apply_change(stored: Dict[str, Any], change: RunConfigChange,
+                 keys: Dict[str, str]) -> Tuple[Dict[str, Any], Dict[str, str], List[Dict[str, Any]]]:
+    """저장된 요청(키 없음)에 바꿀 설정을 더한다
+
+    Returns: (새로 저장할 요청, 메모리 키, 바뀐 항목 [{field, before, after}]). CHANGE_FIELDS 밖의 저장 항목은 그대로 둔다
+    Raises: ValueError(바꾼 결과가 올바른 평가 요청이 아님)
+    """
+    merged = copy.deepcopy(stored)
+    if change.model is not None:
+        merged["model"] = {**merged["model"], **change.model.model_dump(mode="json", include=change.model.model_fields_set)}
+    if change.generation_config is not None:
+        merged["generation_config"] = change.generation_config.model_dump(mode="json")
+    if change.role_models is not None:
+        merged["role_models"] = change.role_models.model_dump(mode="json")  # 직접 넣은 역할의 키도 여기에 있다
+    if change.max_workers is not None:
+        merged["max_workers"] = change.max_workers
+    # 이번에 넣은 역할 키가 이미 받은 키보다 앞선다. 직접 입력이 아니게 된 역할의 키는 _request_keys가 뺀다
+    given = {role: choice.model.api_key for role in ROLE_KEYS
+             if change.role_models is not None and (choice := getattr(change.role_models, role)).model and choice.model.api_key}
+    try:
+        req = _request_with_keys(merged, {**keys, **given})
+    except ValidationError as e:
+        raise ValueError(str(e)) from e
+    new_keys = _request_keys(req)
+    # 넣은 항목만 비교한다. 이전 엔진이 저장한 요청은 기본값이 빠져 있을 수 있어 같은 모양으로 다시 만든 값과 비교한다
+    touched = ([f"model.{k}" for k in change.model.model_fields_set] if change.model is not None else []) + [
+        name for name in ("generation_config", "role_models", "max_workers") if getattr(change, name) is not None]
+    old = _request_with_keys(stored, {}).model_dump(mode="json", exclude=STORED_REQUEST_EXCLUDE)
+    dumped = req.model_dump(mode="json", exclude=STORED_REQUEST_EXCLUDE)
+    new = copy.deepcopy(stored)
+    changes = []
+    for path in (p for p in CHANGE_FIELDS if p in touched):
+        before, after = _field(old, path), _field(dumped, path)
+        if before != after:
+            _put_field(new, path, after)
+            changes.append({"field": path, "before": before, "after": after})
+    return new, new_keys, changes
+
+
+def needs_revalidate(changes: List[Dict[str, Any]]) -> bool:
+    """평가 조건이 바뀌어 요청 검증부터 다시 해야 하는지. mock↔실제 주소 전환은 역할 기록(mode)이 바뀌므로 평가 조건이다"""
+    for c in changes:
+        if c["field"] not in RESUMABLE_FIELDS:
+            return True
+        if c["field"] == "model.url" and str(c["before"]).startswith("mock://") != str(c["after"]).startswith("mock://"):
+            return True
+    return False
+
+
+def _restart_index(doc: Dict[str, Any]) -> Optional[int]:
+    """다시 시작할 단계: 실패·중단한 단계, 일시정지한 평가는 진행 중이던 단계(없으면 첫 대기 단계)"""
+    for states in (("failed", "cancelled"), ("running",), ("pending",)):
+        index = next((i for i, s in enumerate(doc["steps"]) if s["state"] in states), None)
+        if index is not None:
+            return index
+    return None
+
+
+def _fresh_steps(req: EvaluationRequest) -> List[Dict[str, Any]]:
+    return [{**s, "state": "pending", "progress": None, "error": None,
+             "started_at": None, "finished_at": None} for s in _initial_steps(req)]
+
+
+def _explicit_fields(req: EvaluationRequest) -> List[str]:
+    """요청에 직접 넣은 필드(기록용). 생략한 생성 조건은 세트 기본값을 쓴다"""
+    return sorted(req.model_fields_set) + [f"generation_config.{k}" for k in sorted(req.generation_config.model_fields_set)]
+
+
 def _generation_note(gen: Dict[str, Any]) -> str:
     """요청 검증 메모에 붙일 생성 조건 변경 표기 (세트 기본값과 다른 항목)"""
     changed = generation.describe(gen)
@@ -444,6 +534,7 @@ class EvaluationRunner:
         self._controls: Dict[str, RunControl] = {}  # 실행 중인 평가의 제어 상태. 스레드가 끝나면 뺀다
         self._report_jobs: Dict[str, threading.Thread] = {}  # 보고서 작업(서울대 다시 쓰기·개선 보고서)
         self._report_lock = threading.Lock()
+        self._restart_lock = threading.Lock()  # 같은 평가를 두 번 띄우지 않게 재실행 확인·저장·시작을 한 묶음으로 한다
 
     # ------------------------------------------------------------------ public
     def start(self, req: EvaluationRequest, requested_by: Optional[str] = None) -> Dict[str, Any]:
@@ -464,14 +555,11 @@ class EvaluationRunner:
             "request": req.model_dump(mode="json", exclude=STORED_REQUEST_EXCLUDE),
             "requested_by": requested_by,
             "engine_version": ENGINE_VERSION,
-            "steps": [{**s, "state": "pending", "progress": None, "error": None,
-                       "started_at": None, "finished_at": None} for s in _initial_steps(req)],
+            "steps": _fresh_steps(req),
             "items": [],
             "results": {},
             "leaderboard": None,
-            # 요청에 직접 넣은 필드. 생략한 생성 조건에 세트 기본값을 쓸지 판단한다(재시도 때도 같은 판단)
-            "explicit_fields": sorted(req.model_fields_set)
-            + [f"generation_config.{k}" for k in sorted(req.generation_config.model_fields_set)],
+            "explicit_fields": _explicit_fields(req),
             "created_at": _now(),
             "updated_at": _now(),
             "error": None,
@@ -482,31 +570,91 @@ class EvaluationRunner:
         return doc
 
     def retry(self, evaluation_id: str, skip_module: bool, api_key: Optional[str],
-              role_api_keys: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+              role_api_keys: Optional[Dict[str, str]] = None, change: Optional[RunConfigChange] = None,
+              requested_by: Optional[str] = None) -> Dict[str, Any]:
+        """실패·중단·일시정지한 평가를 같은 ID로 다시 시작한다. change가 있으면 설정을 바꾼다
+
+        연결 설정만 바꾸면 멈춘 단계부터 이어 가고(끝난 문항 유지), 평가 조건을 바꾸면 요청 검증부터 다시 한다(문항 결과 지움).
+        일시정지한 평가는 그 실행을 끝내고(보낸 요청의 응답은 버린다) 새로 띄운다.
+        Raises: KeyError(없음), ValueError(바꾼 요청이 올바르지 않음), RuntimeError(진행 중·완료·건너뛸 수 없음·등록된 결과 있음)
+        """
+        with self._restart_lock:
+            doc = find_evaluation(evaluation_id)
+            if doc is None:
+                raise KeyError(evaluation_id)
+            control = self._controls.get(evaluation_id)
+            paused = doc["status"] == "paused" and control is not None and control.state == "paused"
+            if doc["status"] in ACTIVE_STATES and not paused:
+                raise RuntimeError("evaluation is still running")
+            if doc["status"] == "completed":
+                raise RuntimeError("완료된 평가는 다시 실행하지 않습니다")
+            stopped = _restart_index(doc)
+            if stopped is None:
+                raise RuntimeError("no failed step to retry")
+            keys = dict(self._api_keys.get(evaluation_id, {}))
+            if api_key:
+                keys["target"] = api_key
+            keys.update({role: key for role, key in (role_api_keys or {}).items() if key})
+            request, changes = doc["request"], []
+            if change is not None:
+                request, keys, changes = apply_change(doc["request"], change, keys)
+            revalidate = needs_revalidate(changes)
+            start = 0 if revalidate else stopped
+            if skip_module:
+                step = doc["steps"][stopped]
+                if revalidate:
+                    raise RuntimeError("평가 조건을 바꾸면 요청 검증부터 다시 하므로 단계를 건너뛸 수 없습니다")
+                if step["state"] != "failed" or step["key"] not in OPTIONAL_MODULE_STEPS:
+                    raise RuntimeError(f"step '{step['key']}' cannot be skipped")
+                if _reuses_baseline(request.get("baseline_result_id"), request.get("improvement")):
+                    raise RuntimeError("기준선을 연결한 안전지침 평가는 지침 단계를 건너뛸 수 없습니다 (남는 결과가 없음)")
+            if revalidate and any(not r.get("deleted_at") for r in rows_of(evaluation_id)):
+                raise RuntimeError("리더보드에 등록된 결과가 있어 평가 조건을 바꿀 수 없습니다")
+            req = _request_with_keys(request, keys)
+            now = _now()
+            record = {"at": now, "by": requested_by, "from_status": doc["status"],
+                      "from_step": doc["steps"][stopped]["key"], "restart_step": doc["steps"][start]["key"],
+                      "changes": changes}
+
+            def restart(d: Dict[str, Any]) -> None:
+                if d["status"] != doc["status"]:
+                    raise RuntimeError("평가 상태가 바뀌었습니다. 새로 불러와 다시 시도하세요")
+                d["request"] = request
+                if revalidate:
+                    d.update(steps=_fresh_steps(req), items=[], results={}, leaderboard=None,
+                             explicit_fields=_explicit_fields(req), engine_version=ENGINE_VERSION)
+                    d.pop("benchmark", None)
+                else:
+                    for s in d["steps"][start:]:
+                        s.update(state="pending", error=None, progress=None, started_at=None, finished_at=None)
+                for key in ("interrupted_at", "paused_at", "cancelled_at", "cancelled_by"):
+                    d.pop(key, None)
+                d.update(status="queued", error=None, updated_at=now)
+                d.setdefault("restarts", []).append(record)
+
+            if paused:
+                # 같은 잠금 안에서 저장하고 끝낸다. 이전 실행의 _save는 중단된 control을 보고 더는 저장하지 않는다
+                with control.lock:
+                    if control.state != "paused":
+                        raise RuntimeError("평가 상태가 바뀌었습니다. 새로 불러와 다시 시도하세요")
+                    store.update(COLLECTION, evaluation_id, restart)
+                    control.cancel()
+            else:
+                store.update(COLLECTION, evaluation_id, restart)
+            self._api_keys[evaluation_id] = keys
+            self._launch(evaluation_id, start, skip_first=skip_module)
+            return store.get(COLLECTION, evaluation_id)
+
+    def run_config(self, evaluation_id: str) -> Dict[str, Any]:
+        """재실행 화면에 채울 지금 설정 (API 키 없음). Raises: KeyError"""
         doc = find_evaluation(evaluation_id)
         if doc is None:
             raise KeyError(evaluation_id)
-        if evaluation_id in self._running and self._running[evaluation_id].is_alive():
-            raise RuntimeError("evaluation is still running")
-        failed = next((i for i, s in enumerate(doc["steps"]) if s["state"] == "failed"), None)
-        if failed is None:
-            raise RuntimeError("no failed step to retry")
-        if skip_module and doc["steps"][failed]["key"] not in OPTIONAL_MODULE_STEPS:
-            raise RuntimeError(f"step '{doc['steps'][failed]['key']}' cannot be skipped")
-        if skip_module and _reuses_baseline(doc["request"].get("baseline_result_id"), doc["request"].get("improvement")):
-            raise RuntimeError("기준선을 연결한 안전지침 평가는 지침 단계를 건너뛸 수 없습니다 (남는 결과가 없음)")
-        keys = self._api_keys.setdefault(evaluation_id, {})
-        if api_key:
-            keys["target"] = api_key
-        keys.update({role: key for role, key in (role_api_keys or {}).items() if key})
-
-        def reset(d: Dict[str, Any]) -> None:
-            for s in d["steps"][failed:]:
-                s.update(state="pending", error=None, progress=None, started_at=None, finished_at=None)
-            d.update(status="queued", error=None, updated_at=_now())
-        store.update(COLLECTION, evaluation_id, reset)
-        self._launch(evaluation_id, failed, skip_first=skip_module)
-        return store.get(COLLECTION, evaluation_id)
+        req = _request_with_keys(doc["request"], {})
+        model = req.model.model_dump(mode="json", include={"name", "url", "revision", "timeout_s", "extra_body"})
+        return {"model": model, "generation_config": req.generation_config, "role_models": req.role_models,
+                "max_workers": req.max_workers, "resumable_fields": list(RESUMABLE_FIELDS),
+                "restarts": doc.get("restarts", [])}
 
     def delete(self, evaluation_id: str, deleted_by: Optional[str] = None) -> None:
         """이력에서 지운다. 목록·조회·리더보드에서 빠지고, 문서에는 삭제 표시만 남긴다
@@ -595,7 +743,7 @@ class EvaluationRunner:
         return self._control(evaluation_id, lambda c: c.resume(), apply)
 
     def cancel(self, evaluation_id: str, cancelled_by: Optional[str] = None) -> EvaluationStatus:
-        """진행 중인 평가를 중단한다. 되돌릴 수 없다. Raises: KeyError, RuntimeError"""
+        """진행 중인 평가를 중단한다. 중단한 단계부터 retry로 다시 시작할 수 있다. Raises: KeyError, RuntimeError"""
         now = _now()
         return self._control(evaluation_id, lambda c: c.cancel(), lambda d: _mark_cancelled(d, cancelled_by, now))
 
@@ -848,13 +996,18 @@ class EvaluationRunner:
 
     # ------------------------------------------------------------------ runner
     def _launch(self, evaluation_id: str, start: int, skip_first: bool) -> None:
-        control = RunControl()  # 재실행마다 새로 만든다
-        self._controls[evaluation_id] = control
-        thread = threading.Thread(target=self._run, args=(evaluation_id, start, skip_first, control), daemon=True)
+        previous = self._running.get(evaluation_id)
+        thread = threading.Thread(target=self._run, args=(evaluation_id, start, skip_first, previous), daemon=True)
         self._running[evaluation_id] = thread
         thread.start()
 
-    def _run(self, evaluation_id: str, start: int, skip_first: bool, control: RunControl) -> None:
+    def _run(self, evaluation_id: str, start: int, skip_first: bool, previous: Optional[threading.Thread]) -> None:
+        # 중단한 이전 실행이 보낸 요청을 마저 받고 끝날 때까지 기다린 뒤 control을 바꾼다.
+        # 먼저 바꾸면 이전 실행의 _save가 새 control(running)을 보고 옛 문서로 저장을 덮는다
+        if previous is not None:
+            previous.join()
+        control = RunControl()  # 재실행마다 새로 만든다
+        self._controls[evaluation_id] = control
         try:
             self._run_steps(evaluation_id, start, skip_first, control)
         finally:

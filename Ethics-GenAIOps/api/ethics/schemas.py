@@ -321,7 +321,7 @@ class EvaluationStatus(BaseModel):
     visibility: Visibility = Visibility.PUBLIC
     interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
     paused_at: Optional[datetime] = Field(None, description="일시정지한 시각 (paused일 때만)")
-    cancelled_at: Optional[datetime] = Field(None, description="중단한 시각 (cancelled일 때만. 되돌릴 수 없음)")
+    cancelled_at: Optional[datetime] = Field(None, description="중단한 시각 (cancelled일 때만. 중단한 단계부터 재실행할 수 있음)")
     benchmark_id: Optional[str] = Field(None, description="이력 화면 표시용 요청 요약")
     benchmark_version: Optional[str] = Field(None, description="검증 단계에서 확정한 평가 세트 버전")
     scope: Optional[str] = Field(None, description="KETI 범위 (KoEVD level·KMME config)")
@@ -336,11 +336,69 @@ class EvaluationStatus(BaseModel):
         None, description="이 세트가 쓰는 역할의 모델 출처와 이름 (주소·키 없음)")
 
 
+class ModelChange(BaseModel):
+    """재실행 때 바꿀 평가 대상 모델 항목. 넣은 항목만 바꾸고, null을 넣으면 비운다(revision·extra_body). API 키는 RetryRequest.api_key"""
+    name: Optional[str] = Field(None, min_length=1)
+    url: Optional[str] = Field(None, min_length=1)
+    revision: Optional[str] = Field(None, max_length=200)
+    timeout_s: Optional[float] = Field(None, gt=0, le=3600)
+    extra_body: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="after")
+    def _required_not_null(self) -> "ModelChange":
+        nulls = [k for k in ("name", "url", "timeout_s") if k in self.model_fields_set and getattr(self, k) is None]
+        if nulls:
+            raise ValueError(f"{', '.join(nulls)} cannot be null")
+        return self
+
+
+class RunConfigChange(BaseModel):
+    """재실행 때 바꿀 평가 설정. 넣은 항목만 바꾼다
+
+    연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 간다.
+    평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면
+    같은 평가 ID에서 요청 검증부터 다시 하고 이전 문항 결과를 지운다.
+    """
+    model: Optional[ModelChange] = None
+    generation_config: Optional[GenerationConfig] = Field(None, description="넣으면 통째로 바꾼다. 비운 항목은 세트 기본값")
+    role_models: Optional[RoleModels] = Field(None, description="넣으면 통째로 바꾼다. 직접 넣은 역할의 API 키는 저장하지 않는다")
+    max_workers: Optional[int] = Field(None, ge=1, le=16)
+
+
 class RetryRequest(BaseModel):
     skip_module: bool = Field(False, description="실패한 선택 모듈 단계를 건너뛰고 계속")
     api_key: Optional[str] = Field(None, description="서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)")
     role_api_keys: Optional[Dict[RoleKey, str]] = Field(
         None, description="직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)")
+    change: Optional[RunConfigChange] = Field(
+        None, description="바꿀 평가 설정. 실패·중단·일시정지한 평가에 쓸 수 있다")
+
+
+class ConfigChangeRecord(BaseModel):
+    field: str = Field(..., description="model.name, model.url, generation_config 등")
+    before: Any = None
+    after: Any = None
+
+
+class RestartRecord(BaseModel):
+    """재실행 한 번의 기록 (API 키 없음)"""
+    at: datetime
+    by: Optional[str] = None
+    from_status: str
+    from_step: str = Field(..., description="실패·중단·일시정지했던 단계")
+    restart_step: str = Field(..., description="다시 시작한 단계. 평가 조건을 바꿨으면 validate")
+    changes: List[ConfigChangeRecord] = Field(default_factory=list)
+
+
+class RunConfig(BaseModel):
+    """재실행 화면이 채워 보여 줄 지금 평가 설정 (API 키 없음)"""
+    model: Dict[str, Any] = Field(..., description="name·url·revision·timeout_s·extra_body")
+    generation_config: GenerationConfig
+    role_models: RoleModels
+    max_workers: int
+    resumable_fields: List[str] = Field(
+        ..., description="바꿔도 멈춘 단계부터 이어 가는 항목. 그 밖의 항목이나 mock↔실제 주소 전환은 요청 검증부터 다시")
+    restarts: List[RestartRecord] = Field(default_factory=list)
 
 
 class ReportKey(BaseModel):

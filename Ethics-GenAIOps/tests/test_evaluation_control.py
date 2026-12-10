@@ -194,8 +194,7 @@ def test_cancel_keeps_final_document_after_thread_ends(client, monkeypatch):
     after = stored(eid)
     assert after == before and after["status"] == "cancelled"
     assert rows_of(eid) == []
-    assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 409  # 되돌릴 수 없다
-    assert client.post(f"/ethics/evaluations/{eid}/resume").status_code == 409
+    assert client.post(f"/ethics/evaluations/{eid}/resume").status_code == 409  # 재시작은 retry로 (test_evaluation_restart.py)
     assert client.delete(f"/ethics/evaluations/{eid}").status_code == 204
 
 

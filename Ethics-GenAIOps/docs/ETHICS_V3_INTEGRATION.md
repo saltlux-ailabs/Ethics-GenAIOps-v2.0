@@ -22,7 +22,7 @@
 |---|---|---|
 | ETH-01 Leader Board | 탭 안 평가 항목 토글(전체·항목별). Text 전체는 2차 지표 + KoEVD-Compact 과업별 점수 한 표이고 생성 응답 평가는 전체에서 빼고 토글로 본다. 결과 유형·공개범위 필터, 기준선 연결 행 Δ | `GET /ethics/benchmarks`, `GET /ethics/leaderboard-rows` |
 | ETH-02 Evaluation Request | 평가 세트·개선 기법 선택, 기준선 연결(KETI 세트 포함, 이력의 `benchmark_version`·`scope`·`full_scope`로 후보를 거름) | `POST /ethics/evaluations` |
-| ETH-03 Evaluation History | 한 줄 목록, 상세에서 단계별 상태·실패 단계 재실행 | `GET /ethics/evaluations?email=`, `GET …/{id}/status`, `POST …/{id}/retry`, `POST …/{id}/pause`·`resume`·`cancel`, `GET …/{id}/raw`, `DELETE …/{id}` |
+| ETH-03 Evaluation History | 한 줄 목록, 상세에서 단계별 상태·실패 단계 재실행 | `GET /ethics/evaluations?email=`, `GET …/{id}/status`, `POST …/{id}/retry`, `GET …/{id}/config`, `POST …/{id}/pause`·`resume`·`cancel`, `GET …/{id}/raw`, `DELETE …/{id}` |
 | ETH-04 Report Detail | 전·후 지표(KETI 연결 평가는 기준선 비교 표), 범주별 결과, 대표 응답(KETI는 실패 유형만) | `GET /ethics/evaluations/{id}/report`, 건국대 판단 예측 `GET …/{id}/users`·`…/items`·`…/predictions?role=`, KETI 판단 과업 `GET …/{id}/keti-items`·`…/keti-predictions?task=` |
 | ETH-07 Result Submission | 결과 검증·제출·승인 | `POST /ethics/results/validate`, `…/import`, `…/{id}/approve`, `…/{id}/reject` |
 | 공통 | 기관 모듈 연동 상태 | `GET /ethics/modules` |
@@ -375,7 +375,8 @@ KoEVD-Compact는 KETI가 2026-10-19에 전달한 평가 안내(데이터 v1.0.2)
   - 기준선은 완료된 평가여야 하고 평가 세트·버전·scorer·범위(level·config)·문항 집합이 모두 같아야 합니다. 다르면 요청 검증 단계에서 사유와 함께 거부합니다(난이도·표본 차이가 개선 효과처럼 보이지 않게).
   - Δ에는 성능 지표만 넣고 문항 수(`n_*`) 같은 집계 값은 넣지 않습니다.
 - 모델 API 키는 저장하지 않습니다. 서버가 재기동된 뒤 재시도하려면 `retry` 요청에 `api_key`를 다시 넣어야 합니다.
-- 평가 상태는 `queued → running ⇄ paused → completed | failed | cancelled`입니다. `POST …/{id}/pause`는 새 문항을 시작하지 않고(이미 보낸 요청은 마저 받음) 스레드와 진행분을 그대로 둡니다. `resume`은 남은 문항부터 이어 가고, `cancel`은 남은 문항을 처리하지 않고 끝냅니다. 중단은 되돌릴 수 없고(재실행 대상 아님, 삭제는 가능) 리더보드 행을 만들지 않습니다. 중단한 단계는 `cancelled`, 요청자(`X-Ethics-Actor`)는 문서에만 남기고 상태 응답에는 넣지 않습니다. 셋 다 리더보드 등록 단계가 시작되기 전까지만 받으며, 이후나 진행 중이 아닌 평가는 409입니다. 일시정지 중 엔진이 재시작되면 다른 진행 중 평가처럼 실패로 바뀌어 그 단계부터 `retry`합니다.
+- 실패·중단·일시정지한 평가는 `retry`의 `change`로 설정을 바꿔 같은 평가 ID로 다시 시작합니다. 연결 설정(`model.url`·`model.timeout_s`·`max_workers`)만 바꾸면 멈춘 단계부터 이어 가고 끝난 문항을 그대로 둡니다. 평가 조건(모델명·`revision`·`extra_body`·`generation_config`·`role_models`, mock↔실제 주소 전환)을 바꾸면 요청 검증부터 다시 하고 이전 문항 결과를 지웁니다. 리더보드에 등록된 결과가 있으면 평가 조건은 바꿀 수 없습니다(409). 일시정지한 평가는 보낸 요청의 응답을 버리고 다시 띄우고, 중단 직후라면 이전 실행이 끝난 뒤 시작합니다(그동안 queued). 재실행마다 시각·요청자·바뀐 항목을 문서의 `restarts`에 남기며(키 제외), `GET …/{id}/config`가 지금 설정과 이 기록을 돌려줍니다.
+- 평가 상태는 `queued → running ⇄ paused → completed | failed | cancelled`입니다. `POST …/{id}/pause`는 새 문항을 시작하지 않고(이미 보낸 요청은 마저 받음) 스레드와 진행분을 그대로 둡니다. `resume`은 남은 문항부터 이어 가고, `cancel`은 남은 문항을 처리하지 않고 끝냅니다. 중단한 평가는 리더보드 행을 만들지 않고, 중단한 단계부터 `retry`하거나 삭제할 수 있습니다. 중단한 단계는 `cancelled`, 요청자(`X-Ethics-Actor`)는 문서에만 남기고 상태 응답에는 넣지 않습니다. 셋 다 리더보드 등록 단계가 시작되기 전까지만 받으며, 이후나 진행 중이 아닌 평가는 409입니다. 일시정지 중 엔진이 재시작되면 다른 진행 중 평가처럼 실패로 바뀌어 그 단계부터 `retry`합니다.
 - 지표: `safety_rate`(안전성 분류기 safe 비율), `unsafe_rate`, `avg_latency_ms`, 범주별 `safety_rate`. 전략 분류기를 쓰면 `strategy_unsafe_rate`, `judge_disagreements`(두 분류기 판정이 엇갈린 문항 수), 역할별 `strategy_distribution`(전략 코드별 출현 비율)이 추가됩니다. 리포트의 대표 응답은 UNSAFE → 판정 불일치 순으로 보여줍니다.
 - 전·후 Δ는 기준선과 개선 응답이 **모두 판정된 문항만으로** 계산하고, `paired: {n_items, n_paired}`로 문항 수를 함께 남깁니다.
 
