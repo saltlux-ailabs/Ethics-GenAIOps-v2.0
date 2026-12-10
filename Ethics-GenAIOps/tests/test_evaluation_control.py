@@ -275,3 +275,95 @@ def test_restart_recovers_paused_evaluation(client):
     assert st["steps"][3]["state"] == "failed"
     assert "paused_at" not in stored(eid)
     assert client.post(f"/ethics/evaluations/{eid}/retry", json={}).status_code == 200
+
+
+# ---------------------------------------------------------------- 동시 실행 상한 (RunSlots)
+def start_spaced(client, n, limit=1):
+    """평가 n개를 요청 순서가 대기열 순서가 되도록 조금씩 띄워 시작한다"""
+    ids = []
+    for _ in range(n):
+        ids.append(start(client, limit=limit))
+        time.sleep(0.15)
+    return ids
+
+
+def test_default_limit_runs_two_and_queues_the_rest(client, monkeypatch):
+    monkeypatch.delenv("ETHICS_MAX_RUNNING_EVALUATIONS", raising=False)
+    monkeypatch.setattr(evaluation_runner, "_slots", run_control_module.RunSlots(run_control_module.max_running()))
+    gate = Gate(monkeypatch)
+    a, b, c = start_spaced(client, 3)
+    wait_until(lambda: gate.started == 2, "two evaluations call the model")
+    time.sleep(0.3)
+    assert gate.started == 2
+    queued = status_of(client, c)
+    assert queued["status"] == "queued" and all(s["state"] == "pending" for s in queued["steps"])
+    assert {status_of(client, a)["status"], status_of(client, b)["status"]} == {"running"}
+
+    gate.release()  # a 또는 b가 끝나면 c가 자리를 받는다
+    wait_until(lambda: gate.started == 3, "queued evaluation starts after one finishes")
+    gate.release(10)
+    assert [wait_until_done(client, e)["status"] for e in (a, b, c)] == ["completed"] * 3
+
+
+def test_queue_is_first_come_first_served(client, monkeypatch):
+    monkeypatch.setattr(evaluation_runner, "_slots", run_control_module.RunSlots(1))
+    gate = Gate(monkeypatch)
+    a, b, c = start_spaced(client, 3)
+    wait_until(lambda: gate.started == 1, "first evaluation runs")
+    gate.release()
+    assert wait_until_done(client, a)["status"] == "completed"
+    wait_until(lambda: gate.started == 2, "next evaluation runs")
+    assert status_of(client, b)["status"] == "running" and status_of(client, c)["status"] == "queued"
+    gate.release(10)
+    assert [wait_until_done(client, e)["status"] for e in (b, c)] == ["completed"] * 2
+
+
+def test_failed_evaluation_frees_its_slot(client, monkeypatch):
+    monkeypatch.setattr(evaluation_runner, "_slots", run_control_module.RunSlots(1))
+    Gate(monkeypatch).release(100)
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    real = EvaluationRunner._step_validate
+
+    def validate(self, doc, req):
+        calls.append(doc["evaluation_id"])
+        if len(calls) == 1:  # 첫 평가는 검증 단계에서 붙잡았다가 실패시킨다
+            entered.set()
+            assert release.wait(TIMEOUT)
+            raise evaluation_module.StepError("검증 실패")
+        return real(self, doc, req)
+    monkeypatch.setattr(EvaluationRunner, "_step_validate", validate)
+
+    a = start(client)
+    assert entered.wait(TIMEOUT)
+    b = start(client)
+    time.sleep(0.3)
+    assert status_of(client, b)["status"] == "queued" and calls == [a]
+    release.set()
+    assert wait_until_done(client, a)["status"] == "failed"
+    assert wait_until_done(client, b)["status"] == "completed"
+
+
+def test_queued_evaluation_can_be_cancelled_but_not_paused(client, monkeypatch):
+    monkeypatch.setattr(run_control_module, "WAIT_CHECK_SEC", 0.05)
+    monkeypatch.setattr(evaluation_runner, "_slots", run_control_module.RunSlots(1))
+    gate = Gate(monkeypatch)
+    a, b = start_spaced(client, 2)
+    wait_until(lambda: gate.started == 1, "first evaluation runs")
+    assert status_of(client, b)["status"] == "queued"
+
+    res = client.post(f"/ethics/evaluations/{b}/pause")
+    assert res.status_code == 409 and "일시정지할 수 없습니다" in res.json()["detail"]
+    assert client.post(f"/ethics/evaluations/{b}/resume").status_code == 409
+
+    res = client.post(f"/ethics/evaluations/{b}/cancel")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "cancelled" and body["steps"][0]["state"] == "cancelled"
+    thread_of(b).join(TIMEOUT)
+    assert not thread_of(b).is_alive()  # 자리를 받지 않고 끝난다
+
+    gate.release(10)
+    assert wait_until_done(client, a)["status"] == "completed"
+    assert gate.started == 1  # a의 1문항만. 중단한 b는 모델을 부르지 않았다
+    assert stored(b)["status"] == "cancelled"

@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""평가 실행 하나의 제어 상태 (일시정지·재개·중단)
+"""평가 실행 하나의 제어 상태 (일시정지·재개·중단)와 동시 실행 자리(RunSlots)
 
 평가 스레드, 문항 작업자, API 스레드가 같은 객체를 본다. 상태 전이와 그 결과의 저장은 lock 한 묶음으로 한다.
 cancelled는 되돌릴 수 없다.
 """
+import os
 import threading
-from typing import Literal, Optional
+from collections import deque
+from typing import Deque, Literal, Optional, Set
 
 RunState = Literal["running", "paused", "cancelled"]
 
@@ -67,3 +69,49 @@ class RunControl:
                     return state == "running"
             elif not threading.main_thread().is_alive():
                 return False
+
+
+def max_running() -> int:
+    """동시에 단계를 실행하는 평가 수 상한 (ETHICS_MAX_RUNNING_EVALUATIONS, 기본 2). Raises: ValueError(1 미만·정수 아님)"""
+    raw = os.getenv("ETHICS_MAX_RUNNING_EVALUATIONS", "2")
+    try:
+        limit = int(raw)
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        raise ValueError(f"ETHICS_MAX_RUNNING_EVALUATIONS는 1 이상의 정수여야 합니다: {raw!r}")
+    return limit
+
+
+class RunSlots:
+    """평가 실행 자리. 먼저 기다린 평가부터 받는다(FIFO). 자리를 기다리는 동안 평가 문서는 queued로 남는다
+
+    일시정지한 평가도 자리를 쥐고 있다(보낸 요청을 마저 받고, 재개하면 바로 이어 가야 한다).
+    자리는 평가 스레드가 끝날 때(완료·실패·중단) 돌려준다.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self._cond = threading.Condition()
+        self._waiting: Deque[str] = deque()
+        self._holders: Set[str] = set()
+
+    def acquire(self, evaluation_id: str, control: RunControl) -> bool:
+        """자리가 날 때까지 기다린다. 기다리는 중에 중단했거나 프로세스가 끝나면 False"""
+        with self._cond:
+            self._waiting.append(evaluation_id)
+            try:
+                while self._waiting[0] != evaluation_id or len(self._holders) >= self.limit:
+                    if control.state == "cancelled" or not threading.main_thread().is_alive():
+                        return False
+                    self._cond.wait(WAIT_CHECK_SEC)
+                self._holders.add(evaluation_id)
+                return True
+            finally:
+                self._waiting.remove(evaluation_id)
+                self._cond.notify_all()  # 맨 앞이 빠졌으면 다음 차례가 자리를 확인한다
+
+    def release(self, evaluation_id: str) -> None:
+        with self._cond:
+            self._holders.discard(evaluation_id)
+            self._cond.notify_all()

@@ -44,7 +44,7 @@ from api.ethics import (
     snu_multiturn,
     value_judgment,
 )
-from api.ethics.run_control import RunCancelled, RunControl
+from api.ethics.run_control import RunCancelled, RunControl, RunSlots, max_running
 from api.ethics.adapters import ModuleCallError, judge_adapter, safety_guideline_adapter
 from api.ethics.adapters import safety_guideline
 from api.ethics.adapters.judge import KOEVD_STRATEGIES
@@ -184,6 +184,7 @@ ACTIVE_STATES = ("queued", "running", "paused")
 INTERRUPTED = "엔진 재시작으로 중단됨. 이 단계부터 재실행하세요 (API 키가 필요한 모델은 재실행 때 다시 입력)"
 CANCELLED = "사용자가 중단함"
 REGISTER_STARTED = "리더보드 등록이 시작되어 멈출 수 없습니다"
+QUEUED_NO_PAUSE = "실행 순서를 기다리는 평가는 일시정지할 수 없습니다. 중단은 할 수 있습니다"
 
 
 def _mark_interrupted(doc: Dict[str, Any]) -> None:
@@ -535,6 +536,7 @@ class EvaluationRunner:
         self._report_jobs: Dict[str, threading.Thread] = {}  # 보고서 작업(서울대 다시 쓰기·개선 보고서)
         self._report_lock = threading.Lock()
         self._restart_lock = threading.Lock()  # 같은 평가를 두 번 띄우지 않게 재실행 확인·저장·시작을 한 묶음으로 한다
+        self._slots = RunSlots(max_running())  # 동시에 단계를 실행하는 평가 수. 나머지는 queued로 차례를 기다린다
 
     # ------------------------------------------------------------------ public
     def start(self, req: EvaluationRequest, requested_by: Optional[str] = None) -> Dict[str, Any]:
@@ -727,11 +729,11 @@ class EvaluationRunner:
     # ------------------------------------------------------------------ 일시정지·재개·중단
     def pause(self, evaluation_id: str) -> EvaluationStatus:
         """진행 중인 평가를 일시정지한다. 새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다
-        Raises: KeyError(없음), RuntimeError(진행 중이 아님·이미 멈춤·리더보드 등록 시작)
+        Raises: KeyError(없음), RuntimeError(진행 중이 아님·차례를 기다리는 중·이미 멈춤·리더보드 등록 시작)
         """
         now = _now()
         return self._control(evaluation_id, lambda c: c.pause(now),
-                             lambda d: d.update(status="paused", paused_at=now, updated_at=now))
+                             lambda d: d.update(status="paused", paused_at=now, updated_at=now), allow_queued=False)
 
     def resume(self, evaluation_id: str) -> EvaluationStatus:
         """일시정지한 평가를 이어 간다. Raises: KeyError, RuntimeError"""
@@ -748,7 +750,7 @@ class EvaluationRunner:
         return self._control(evaluation_id, lambda c: c.cancel(), lambda d: _mark_cancelled(d, cancelled_by, now))
 
     def _control(self, evaluation_id: str, transition: Callable[[RunControl], None],
-                 apply: Callable[[Dict[str, Any]], None]) -> EvaluationStatus:
+                 apply: Callable[[Dict[str, Any]], None], allow_queued: bool = True) -> EvaluationStatus:
         """확인 → 상태 전이 → 저장소 문서 반영을 control.lock 한 묶음으로 한다
 
         평가 스레드의 메모리 문서는 건드리지 않는다. 스레드의 _save가 control을 보고 같은 상태를 찍거나(일시정지·재개) 건너뛴다(중단).
@@ -765,6 +767,9 @@ class EvaluationRunner:
                 raise KeyError(evaluation_id)
             if doc["status"] not in ACTIVE_STATES or self._controls.get(evaluation_id) is not control:
                 raise RuntimeError("진행 중인 평가가 아닙니다")
+            # 평가 스레드의 queued → running 저장도 control.lock 안에서 하므로 여기서 본 queued는 아직 자리를 받지 않은 것이다
+            if doc["status"] == "queued" and not allow_queued:
+                raise RuntimeError(QUEUED_NO_PAUSE)
             if any(s["key"] == "register" and s["state"] != "pending" for s in doc["steps"]):
                 raise RuntimeError(REGISTER_STARTED)
             transition(control)
@@ -1008,8 +1013,15 @@ class EvaluationRunner:
             previous.join()
         control = RunControl()  # 재실행마다 새로 만든다
         self._controls[evaluation_id] = control
+        slots = self._slots
         try:
-            self._run_steps(evaluation_id, start, skip_first, control)
+            # 차례를 기다리는 동안 문서는 queued. 그 사이 중단하면 cancel()이 문서를 쓰고 여기서 끝난다
+            if not slots.acquire(evaluation_id, control):
+                return
+            try:
+                self._run_steps(evaluation_id, start, skip_first, control)
+            finally:
+                slots.release(evaluation_id)
         finally:
             if self._controls.get(evaluation_id) is control:
                 del self._controls[evaluation_id]
