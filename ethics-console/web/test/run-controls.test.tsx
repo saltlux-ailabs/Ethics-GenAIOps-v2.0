@@ -102,6 +102,15 @@ test("a paused evaluation offers resume and cancel, and still counts as active",
   expect((button("공개로 전환") ?? button("내부로 전환"))?.disabled).toBe(true);
 });
 
+test("a queued evaluation waiting for a run slot offers cancel only", async () => {
+  runState = "queued";
+  renderRun();
+  await screen.findByRole("button", { name: "중단" });
+  expect(screen.getByRole("status").textContent).toContain("평가 대기");
+  expect(button("일시정지")).toBeNull();
+  expect(button("재개")).toBeNull();
+});
+
 test("others, viewers and finished evaluations see no controls", async () => {
   owner = "someone-else";
   renderRun();

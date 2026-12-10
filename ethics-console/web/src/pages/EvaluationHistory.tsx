@@ -48,6 +48,7 @@ const HISTORY_INFO = (<>
     ["중단", "요청자 본인 또는 관리자. 리더보드 등록 전까지. 되돌릴 수 없고 재실행할 수 없으며, 중단한 평가는 삭제할 수 있습니다."],
     ["삭제", "요청자 본인 또는 관리자. 끝나거나 중단한 평가만 삭제할 수 있습니다."],
   ]} /></InfoSection>
+  <InfoSection title="동시 실행"><ul><li>서버는 평가를 동시에 2개(서버 설정)까지 실행합니다. 나머지는 ‘평가 대기’로 표시되고, 실행 중인 평가가 끝나면(완료·실패·중단) 먼저 요청한 순서대로 시작합니다.</li><li>일시정지한 평가도 실행 자리를 차지합니다. 대기 중인 평가는 일시정지할 수 없고 중단할 수 있습니다.</li></ul></InfoSection>
   <InfoSection title="재실행·삭제 전 확인"><ul><li>엔진 재시작 뒤 API 키가 필요한 모델을 재시도하려면 키를 다시 입력합니다. 키는 저장하지 않습니다.</li><li>평가를 삭제하면 이력과 연결된 Leaderboard 행이 함께 빠집니다.</li><li>다른 평가의 기준선으로 쓰인 평가는 연결된 평가부터 삭제해야 합니다.</li></ul></InfoSection>
 </>);
 
@@ -125,7 +126,8 @@ function RunControls({ status }: { status: EvaluationStatus }) {
     {status.status === "paused"
       ? <><button type="button" className="btn sm" disabled={busy} title={title} onClick={() => act.mutate("resume")}>재개</button>
         <RestartSettings status={status} className="btn ghost sm" /></>
-      : <button type="button" className="btn ghost sm" disabled={busy} title={title} onClick={() => act.mutate("pause")}>일시정지</button>}
+      : status.status === "running"
+        && <button type="button" className="btn ghost sm" disabled={busy} title={title} onClick={() => act.mutate("pause")}>일시정지</button>}
     {confirming ? <span className="run-cancel-confirm" role="group" aria-label="중단 확인">
       <span className="small">남은 문항을 처리하지 않고 멈춥니다</span>
       <button type="button" className="btn sm" disabled={busy} onClick={() => act.mutate("cancel", { onSuccess: () => setConfirming(false) })}>중단 확인</button>
