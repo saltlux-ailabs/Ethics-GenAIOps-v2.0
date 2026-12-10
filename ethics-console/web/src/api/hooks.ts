@@ -4,8 +4,7 @@ import { isActive } from "../lib/evaluationRuns.ts";
 import { api } from "./client.ts";
 import type {
   AuthModeInfo, Benchmark, CompareItem, CompareResult, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
-  ReportView, SnuDialogues, UserView,
-} from "./types.ts";
+  ReportView, SnuDialogues, UserView, RetryBody, RunConfig } from "./types.ts";
 
 /** 리더보드 응답은 엔진이 저장소 전체를 읽어 만든다. 화면을 다시 열 때마다 다시 부르지 않도록 이 시간 동안은 캐시를 쓴다 */
 export const LEADERBOARD_STALE_MS = 60_000;
@@ -156,14 +155,24 @@ export function useDeleteEvaluation() {
 export function useRetryEvaluation(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { skip_module?: boolean; api_key?: string; role_api_keys?: Record<string, string> }) =>
+    mutationFn: (body: RetryBody) =>
       api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}/retry`, { method: "POST", body }),
     onSuccess: (status) => {
       client.setQueryData(["evaluation", id], status);
+      client.removeQueries({ queryKey: ["evaluation-config", id] });
       return client.invalidateQueries({ queryKey: ["evaluations"] });
     },
   });
 }
+
+/** 재실행 화면이 채울 지금 설정 (요청자·관리자만). 열 때마다 새로 읽는다 */
+export const useRunConfig = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["evaluation-config", id],
+    queryFn: () => api<RunConfig>(`/api/evaluations/${encodeURIComponent(id)}/config`),
+    enabled,
+    staleTime: 0,
+  });
 
 /** 진행 중인 평가 하나를 일시정지·재개·중단한다. 응답(새 상태)으로 상세를 바꾸고 목록을 다시 읽는다 */
 export function useEvaluationAction(id: string) {

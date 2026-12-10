@@ -22,7 +22,7 @@ const CLS_LEVEL_LABELS: Record<Draft["clsLevel"], string> = { all: "전체 난�
 const CLS_INPUT_FORMAT = "transcript";
 const STEPS = ["모델 API 연결", "평가 세트", "개선 기법", "공개 범위"];
 
-function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
+export function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
   return (
     <div className="field">
       <label className="field">
@@ -152,7 +152,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
 }
 
 /** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·16384, KETI 0·16384, 서울대 0.7·16384), 기본값이 없는 항목은 서버 기본값 */
-function GenerationSettings({ fields, errors, set }: {
+export function GenerationSettings({ fields, errors, set }: {
   fields: GenerationFields; errors: Record<string, string>; set: <K extends keyof GenerationFields>(key: K, value: GenerationFields[K]) => void;
 }) {
   return (
@@ -184,7 +184,7 @@ function GenerationSettings({ fields, errors, set }: {
 }
 
 /** 채점·공격·보고서 모델: 평가 모델 그대로 쓰거나 직접 입력한다 */
-function RoleModels({ roles, errors, set }: {
+export function RoleModels({ roles, errors, set }: {
   roles: Draft["roles"]; errors: FieldErrors; set: (key: RoleKey, update: Partial<RoleDraft>) => void;
 }) {
   return (

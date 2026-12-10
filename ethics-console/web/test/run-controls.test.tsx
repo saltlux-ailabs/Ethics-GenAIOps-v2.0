@@ -76,7 +76,7 @@ test("the requester pauses a running evaluation and then resumes it", async () =
 test("cancel asks first, then posts, and the card ends without controls", async () => {
   renderRun();
   fireEvent.click(await screen.findByRole("button", { name: "중단" }));
-  expect(screen.getByText("중단하면 이어서 실행할 수 없습니다")).toBeTruthy();
+  expect(screen.getByText("남은 문항을 처리하지 않고 멈춥니다")).toBeTruthy();
   expect(posts).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(button("중단")).toBeTruthy();
@@ -89,6 +89,8 @@ test("cancel asks first, then posts, and the card ends without controls", async 
   expect(button("중단")).toBeNull();
   expect(button("일시정지")).toBeNull();
   expect(button("삭제")).toBeTruthy(); // 중단한 평가는 삭제할 수 있다
+  expect(button("중단한 단계부터 재실행")).toBeTruthy(); // 중단한 단계부터 다시 시작하거나 설정을 바꿔 다시 시작한다
+  expect(button("설정 변경")).toBeTruthy();
 });
 
 test("a paused evaluation offers resume and cancel, and still counts as active", async () => {
@@ -96,6 +98,7 @@ test("a paused evaluation offers resume and cancel, and still counts as active",
   renderRun("/history/runs");
   expect(await screen.findByRole("button", { name: "재개" })).toBeTruthy();
   expect(button("중단")).toBeTruthy();
+  expect(button("설정 변경")).toBeTruthy();
   expect((button("공개로 전환") ?? button("내부로 전환"))?.disabled).toBe(true);
 });
 

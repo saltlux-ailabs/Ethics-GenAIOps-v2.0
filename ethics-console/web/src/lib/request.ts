@@ -1,5 +1,5 @@
 // ETH-02 입력 → 엔진 EvaluationRequest. 필수 입력만 여기서 확인하고, 세트·범위·기법 조합 검증은 엔진이 한다(422를 그대로 보여 줌)
-import type { Benchmark, EvaluationRequest } from "../api/types.ts";
+import type { Benchmark, EvaluationRequest, RetryBody, RunConfig } from "../api/types.ts";
 import { isClsId, KETI_KMME, KU_ID, SNU_ID, SOGANG_ID } from "./leaderboard.ts";
 
 export const ETHICS_RUN_API = "POST /ethics/evaluations";
@@ -184,7 +184,7 @@ export function generationErrors(fields: GenerationFields): Record<string, strin
 }
 
 /** 입력한 생성 설정 → 엔진 generation_config (비운 항목은 넣지 않음 = 세트 기본값). 범위 밖이면 errors에 적는다 */
-function generationConfig(draft: GenerationFields, errors: Record<string, string>): Record<string, number | boolean> {
+export function generationConfig(draft: GenerationFields, errors: Record<string, string>): Record<string, number | boolean> {
   const gen: Record<string, number | boolean> = {};
   const temperature = number(draft.temperature);
   if (draft.temperature.trim() && (temperature === undefined || temperature < 0 || temperature > 2)) errors.temperature = "temperature는 0~2";
@@ -272,4 +272,90 @@ export function buildRequest(draft: Draft, benchmark: Benchmark | undefined): { 
   if (draft.feedbackReport && benchmark.feedback_report) body.feedback_report = true;
   if (draft.baselineResultId.trim() && body.improvement !== "ku_profile") body.baseline_result_id = draft.baselineResultId.trim();
   return { body: body as Partial<EvaluationRequest>, errors };
+}
+
+/** 재실행 설정 입력. 지금 설정(RunConfig)으로 채운다. API 키는 저장하지 않으므로 비어 있다 */
+export interface RestartDraft extends GenerationFields {
+  modelName: string;
+  modelUrl: string;
+  apiKey: string;
+  modelRevision: string;
+  timeoutS: string;
+  maxWorkers: string;
+  roles: RoleDrafts;
+}
+
+const text = (value: unknown) => (value == null ? "" : String(value));
+
+export function restartDraft(config: RunConfig): RestartDraft {
+  const gen = config.generation_config;
+  const roles = Object.fromEntries(ROLE_KEYS.map((key) => {
+    const choice = config.role_models[key];
+    const role: RoleDraft = { source: choice?.source ?? "target", name: choice?.model?.name ?? "", url: choice?.model?.url ?? "",
+                              apiKey: "", thinkingOff: choice?.thinking === false };
+    return [key, role];
+  })) as RoleDrafts;
+  return {
+    modelName: text(config.model.name), modelUrl: text(config.model.url), apiKey: "", modelRevision: text(config.model.revision),
+    timeoutS: text(config.model.timeout_s), maxWorkers: text(config.max_workers),
+    temperature: text(gen.temperature), topP: text(gen.top_p), topK: text(gen.top_k), maxTokens: text(gen.max_tokens),
+    thinking: gen.thinking == null ? "" : gen.thinking ? "on" : "off",
+    roles,
+  };
+}
+
+const withoutKeys = (roles: RoleDrafts): RoleDrafts =>
+  Object.fromEntries(ROLE_KEYS.map((key) => [key, { ...roles[key], apiKey: "" }])) as RoleDrafts;
+
+/** 재실행 설정 → 엔진 retry 본문. 바뀐 항목만 change에 넣는다
+
+ revalidate: 평가 조건이 바뀌어 요청 검증부터 다시 하는지(엔진 needs_revalidate와 같은 규칙). changed: 엔진 항목 이름
+ */
+export function buildRestart(config: RunConfig, draft: RestartDraft): {
+  body?: RetryBody; errors: Record<string, string>; changed: string[]; revalidate: boolean;
+} {
+  const errors: Record<string, string> = { ...roleErrors(draft.roles) };
+  if (!draft.modelName.trim()) errors.modelName = "모델 이름을 입력하세요";
+  if (!draft.modelUrl.trim()) errors.modelUrl = "chat completions URL 또는 mock://<이름>을 입력하세요";
+  const timeout = number(draft.timeoutS);
+  if (timeout === undefined || timeout <= 0 || timeout > 3600) errors.timeoutS = "시간 제한은 0 초과 3600 이하(초)";
+  const workers = positiveInt(draft.maxWorkers);
+  if (workers === undefined || workers > 16) errors.maxWorkers = "동시 실행 수는 1~16 정수";
+  const gen = generationConfig(draft, errors);
+  const before = restartDraft(config);
+
+  const model: Record<string, unknown> = {};
+  if (draft.modelName.trim() !== before.modelName) model.name = draft.modelName.trim();
+  if (draft.modelUrl.trim() !== before.modelUrl) model.url = draft.modelUrl.trim();
+  if (draft.modelRevision.trim() !== before.modelRevision) model.revision = draft.modelRevision.trim() || null;
+  if (timeout !== undefined && timeout !== config.model.timeout_s) model.timeout_s = timeout;
+  const change: Record<string, unknown> = {};
+  if (Object.keys(model).length) change.model = model;
+  const beforeGen = generationConfig(before, {});
+  if (JSON.stringify(gen) !== JSON.stringify(beforeGen)) {
+    // 화면에 없는 seed는 그대로 둔다
+    const seed = config.generation_config.seed;
+    change.generation_config = { ...(seed != null ? { seed } : {}), ...gen };
+  }
+  const rolesChanged = JSON.stringify(roleModelsBody(withoutKeys(draft.roles)) ?? {})
+    !== JSON.stringify(roleModelsBody(before.roles) ?? {});
+  if (rolesChanged) change.role_models = roleModelsBody(draft.roles) ?? {};
+  if (workers !== undefined && workers !== config.max_workers) change.max_workers = workers;
+
+  const changed = [
+    ...Object.keys(model).map((key) => `model.${key}`),
+    ...(["generation_config", "role_models", "max_workers"] as const).filter((key) => key in change),
+  ];
+  const mockFlip = "url" in model && before.modelUrl.startsWith("mock://") !== draft.modelUrl.trim().startsWith("mock://");
+  const revalidate = mockFlip || changed.some((field) => !config.resumable_fields.includes(field));
+  if (Object.keys(errors).length) return { errors, changed, revalidate };
+
+  const body: Record<string, unknown> = {};
+  if (changed.length) body.change = change;
+  if (draft.apiKey) body.api_key = draft.apiKey;
+  // 역할을 바꾸지 않았으면 다시 넣은 키만 따로 보낸다 (바꿨으면 role_models 안에 있다)
+  const roleKeys = Object.fromEntries(ROLE_KEYS.flatMap((key) =>
+    draft.roles[key].source === "custom" && draft.roles[key].apiKey ? [[key, draft.roles[key].apiKey]] : []));
+  if (!rolesChanged && Object.keys(roleKeys).length) body.role_api_keys = roleKeys;
+  return { body: body as RetryBody, errors, changed, revalidate };
 }

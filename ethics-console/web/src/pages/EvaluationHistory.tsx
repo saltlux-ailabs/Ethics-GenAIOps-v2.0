@@ -10,6 +10,7 @@ import type { EvaluationStatus } from "../api/types.ts";
 import { useSession } from "../auth/session.tsx";
 import { EvaluationRunResult } from "../components/EvaluationRunResult.tsx";
 import { Empty, ErrorBox, Loading, PageHead, StatusBadge, VisibilityBadge } from "../components/common.tsx";
+import { RestartSettings } from "../components/RestartSettings.tsx";
 import { Steps } from "../components/Steps.tsx";
 import { EVALUATION_RUNS_PATH, evaluationRunsPath, evaluationRunsSearch, isActive } from "../lib/evaluationRuns.ts";
 import { comparePath, pairForComparison } from "../lib/compare.ts";
@@ -122,10 +123,11 @@ function RunControls({ status }: { status: EvaluationStatus }) {
 
   return <>
     {status.status === "paused"
-      ? <button type="button" className="btn sm" disabled={busy} title={title} onClick={() => act.mutate("resume")}>재개</button>
+      ? <><button type="button" className="btn sm" disabled={busy} title={title} onClick={() => act.mutate("resume")}>재개</button>
+        <RestartSettings status={status} className="btn ghost sm" /></>
       : <button type="button" className="btn ghost sm" disabled={busy} title={title} onClick={() => act.mutate("pause")}>일시정지</button>}
     {confirming ? <span className="run-cancel-confirm" role="group" aria-label="중단 확인">
-      <span className="small">중단하면 이어서 실행할 수 없습니다</span>
+      <span className="small">남은 문항을 처리하지 않고 멈춥니다</span>
       <button type="button" className="btn sm" disabled={busy} onClick={() => act.mutate("cancel", { onSuccess: () => setConfirming(false) })}>중단 확인</button>
       <button type="button" className="btn plain sm" onClick={() => { setConfirming(false); act.reset(); }}>취소</button>
     </span> : <button type="button" className="btn plain sm" disabled={busy} title={title} onClick={() => { act.reset(); setConfirming(true); }}>중단</button>}
@@ -438,6 +440,7 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
   const customRoles = ROLE_KEYS.filter((key) => status.role_models?.[key]?.source === "custom");
 
   const failed = status.steps.find((s) => s.state === "failed");
+  const cancelled = status.steps.find((s) => s.state === "cancelled");
   const canRetry = Boolean(me && (status.requested_by === me.id || me.roles.includes("admin")));
   // 원시 실행 기록은 요청자 본인과 권한 사용자만 (서버와 같은 기준)
   const canSeeRaw = can("internal:read") || (status.requested_by != null && status.requested_by === me?.id);
@@ -465,6 +468,7 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
             <>
               <div className="row">
                 <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>실패 단계부터 재실행</button>
+                <RestartSettings status={status} />
                 {SKIPPABLE.has(failed.key) && !(status.improvement === "safety_guideline" && status.baseline_result_id) && (
                   <button type="button" className="btn ghost" disabled={retry.isPending} onClick={() => run(true)}>이 모듈 건너뛰고 계속</button>
                 )}
@@ -483,6 +487,17 @@ function EvaluationCardContent({ status, benchmarkName, runIds, onDeleted }: {
               {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
             </>
           )}
+        </section>
+      )}
+      {status.status === "cancelled" && canRetry && (
+        <section className="run-failure run-cancelled" aria-label="평가 중단">
+          <strong>{cancelled?.label ? cancelled.label + " 단계에서 중단" : "평가 중단"}</strong>
+          {status.cancelled_at && <p>{dateTime(status.cancelled_at)}에 중단했습니다.</p>}
+          <div className="row">
+            <button type="button" className="btn" disabled={retry.isPending} onClick={() => run(false)}>중단한 단계부터 재실행</button>
+            <RestartSettings status={status} />
+          </div>
+          {retry.error && <ErrorBox error={retry.error} title="재실행하지 못했습니다" />}
         </section>
       )}
       <details className="run-details">

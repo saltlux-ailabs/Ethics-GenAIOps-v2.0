@@ -9,6 +9,9 @@ export type ModuleInfo = Schemas["api__ethics__responses__ModuleInfo"];
 export type EvaluationStatus = Schemas["EvaluationStatus"];
 export type StepStatus = Schemas["StepStatus"];
 export type EvaluationRequest = Schemas["EvaluationRequest"];
+/** 재실행 화면이 채울 지금 설정 (키 없음)과 재실행 기록 */
+export type RunConfig = Schemas["RunConfig"];
+export type RetryBody = Schemas["RetryRequest"];
 export type EvaluationReport = Schemas["EvaluationReport"];
 /** 화면 서버가 돌려주는 리포트. 개선 보고서를 볼 권한이 없으면 보고서를 비우고 hidden을 켠다 */
 export type ReportView = EvaluationReport & { feedback_report_hidden?: boolean };
