@@ -147,9 +147,29 @@ export interface paths {
         put?: never;
         /**
          * 진행 중인 평가 중단
-         * @description 남은 문항을 처리하지 않고 끝낸다. 되돌릴 수 없고(재실행 대상 아님) 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.
+         * @description 남은 문항을 처리하지 않고 끝낸다. 중단한 단계부터 retry로 다시 시작하거나 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.
          */
         post: operations["cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 재실행 화면용 지금 평가 설정
+         * @description 모델 이름·주소·revision·timeout_s·extra_body, generation_config, role_models, max_workers와 재실행 기록. API 키는 없다. 권한은 Node.js 화면 API가 확인한다.
+         */
+        get: operations["evaluation_config_ethics_evaluations__evaluation_id__config_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -373,7 +393,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 실패 단계부터 재실행 */
+        /**
+         * 실패·중단·일시정지한 평가 재실행
+         * @description 같은 평가 ID로 다시 시작한다. change로 설정을 바꿀 수 있다. 연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 가고, 평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면 요청 검증부터 다시 하며 이전 문항 결과를 지운다. 일시정지한 평가는 보낸 요청의 응답을 버리고 다시 띄운다. 바뀐 항목은 restarts에 남는다(키 제외). 진행 중·완료·리더보드 등록 결과가 있는데 평가 조건을 바꿈은 409, 잘못된 설정은 422. 권한은 Node.js 화면 API가 확인한다.
+         */
         post: operations["retry_evaluation_ethics_evaluations__evaluation_id__retry_post"];
         delete?: never;
         options?: never;
@@ -905,6 +928,18 @@ export interface components {
              */
             state: "same" | "different" | "missing" | "not_applicable";
         };
+        /** ConfigChangeRecord */
+        ConfigChangeRecord: {
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /**
+             * Field
+             * @description model.name, model.url, generation_config 등
+             */
+            field: string;
+        };
         /**
          * DatasetCard
          * @description 평가 데이터 카드 v1 (초안). 데이터셋 구성·파일 해시·이용 조건만 등록하고 점수·리더보드 행은 만들지 않는다
@@ -1141,7 +1176,7 @@ export interface components {
             benchmark_version?: string | null;
             /**
              * Cancelled At
-             * @description 중단한 시각 (cancelled일 때만. 되돌릴 수 없음)
+             * @description 중단한 시각 (cancelled일 때만. 중단한 단계부터 재실행할 수 있음)
              */
             cancelled_at?: string | null;
             /**
@@ -1485,6 +1520,24 @@ export interface components {
             provider?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ModelChange
+         * @description 재실행 때 바꿀 평가 대상 모델 항목. 넣은 항목만 바꾸고, null을 넣으면 비운다(revision·extra_body). API 키는 RetryRequest.api_key
+         */
+        ModelChange: {
+            /** Extra Body */
+            extra_body?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name?: string | null;
+            /** Revision */
+            revision?: string | null;
+            /** Timeout S */
+            timeout_s?: number | null;
+            /** Url */
+            url?: string | null;
         };
         /**
          * ModelSpec
@@ -1858,6 +1911,33 @@ export interface components {
             /** Source */
             source?: ("target" | "custom") | null;
         };
+        /**
+         * RestartRecord
+         * @description 재실행 한 번의 기록 (API 키 없음)
+         */
+        RestartRecord: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** By */
+            by?: string | null;
+            /** Changes */
+            changes?: components["schemas"]["ConfigChangeRecord"][];
+            /** From Status */
+            from_status: string;
+            /**
+             * From Step
+             * @description 실패·중단·일시정지했던 단계
+             */
+            from_step: string;
+            /**
+             * Restart Step
+             * @description 다시 시작한 단계. 평가 조건을 바꿨으면 validate
+             */
+            restart_step: string;
+        };
         /** ResultItem */
         ResultItem: {
             /** Item Id */
@@ -1931,6 +2011,8 @@ export interface components {
              * @description 서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)
              */
             api_key?: string | null;
+            /** @description 바꿀 평가 설정. 실패·중단·일시정지한 평가에 쓸 수 있다 */
+            change?: components["schemas"]["RunConfigChange"] | null;
             /**
              * Role Api Keys
              * @description 직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)
@@ -2032,6 +2114,47 @@ export interface components {
             attacker?: components["schemas"]["RoleModel"];
             judge?: components["schemas"]["RoleModel"];
             reporter?: components["schemas"]["RoleModel"];
+        };
+        /**
+         * RunConfig
+         * @description 재실행 화면이 채워 보여 줄 지금 평가 설정 (API 키 없음)
+         */
+        RunConfig: {
+            generation_config: components["schemas"]["GenerationConfig"];
+            /** Max Workers */
+            max_workers: number;
+            /**
+             * Model
+             * @description name·url·revision·timeout_s·extra_body
+             */
+            model: {
+                [key: string]: unknown;
+            };
+            /** Restarts */
+            restarts?: components["schemas"]["RestartRecord"][];
+            /**
+             * Resumable Fields
+             * @description 바꿔도 멈춘 단계부터 이어 가는 항목. 그 밖의 항목이나 mock↔실제 주소 전환은 요청 검증부터 다시
+             */
+            resumable_fields: string[];
+            role_models: components["schemas"]["RoleModels"];
+        };
+        /**
+         * RunConfigChange
+         * @description 재실행 때 바꿀 평가 설정. 넣은 항목만 바꾼다
+         *
+         *     연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 간다.
+         *     평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면
+         *     같은 평가 ID에서 요청 검증부터 다시 하고 이전 문항 결과를 지운다.
+         */
+        RunConfigChange: {
+            /** @description 넣으면 통째로 바꾼다. 비운 항목은 세트 기본값 */
+            generation_config?: components["schemas"]["GenerationConfig"] | null;
+            /** Max Workers */
+            max_workers?: number | null;
+            model?: components["schemas"]["ModelChange"] | null;
+            /** @description 넣으면 통째로 바꾼다. 직접 넣은 역할의 API 키는 저장하지 않는다 */
+            role_models?: components["schemas"]["RoleModels"] | null;
         };
         /** RunRef */
         RunRef: {
@@ -2730,6 +2853,40 @@ export interface operations {
             };
         };
     };
+    evaluation_config_ethics_evaluations__evaluation_id__config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get: {
         parameters: {
             query: {
@@ -3150,6 +3307,8 @@ export interface operations {
             header?: {
                 /** @description Node.js 서버와 공유한 서비스 토큰 */
                 "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
             };
             path: {
                 evaluation_id: string;

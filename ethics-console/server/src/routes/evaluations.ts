@@ -144,6 +144,15 @@ export function disallowedRole(allowlist: readonly URL[], roleModels: unknown): 
   return undefined;
 }
 
+/** 평가 모델·직접 입력한 역할 모델 주소가 허용 목록에 있는지. 새 평가 요청과 설정을 바꾼 재실행이 같이 쓴다 */
+function checkModelUrls(allowlist: readonly URL[], model: unknown, roleModels: unknown): void {
+  if (!allowedModelUrl(allowlist, isDict(model) ? model.url : undefined)) {
+    throw new AppError(400, "bad_request", "허용 목록에 없는 모델 주소 (MODEL_URL_ALLOWLIST)");
+  }
+  const role = disallowedRole(allowlist, roleModels);
+  if (role) throw new AppError(400, "bad_request", `허용 목록에 없는 ${role} 주소 (MODEL_URL_ALLOWLIST)`);
+}
+
 /** 보고서 작성 요청 본문: 보고서 모델 API 키만 엔진에 넘긴다 */
 function reportBody(body: unknown): { api_key: string } | undefined {
   const key = isDict(body) ? body.api_key : undefined;
@@ -184,11 +193,7 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
     if (body.push_leaderboard && !can(user, "result:review")) {
       throw new AppError(403, "forbidden", "리더보드 전송(push_leaderboard)은 승인 권한이 필요함");
     }
-    if (!allowedModelUrl(deps.config.modelUrlAllowlist, (body.model as { url?: unknown } | undefined)?.url)) {
-      throw new AppError(400, "bad_request", "허용 목록에 없는 모델 주소 (MODEL_URL_ALLOWLIST)");
-    }
-    const role = disallowedRole(deps.config.modelUrlAllowlist, body.role_models);
-    if (role) throw new AppError(400, "bad_request", `허용 목록에 없는 ${role} 주소 (MODEL_URL_ALLOWLIST)`);
+    checkModelUrls(deps.config.modelUrlAllowlist, body.model, body.role_models);
     if (body.baseline_result_id) {
       const baseline = await engine.get("/ethics/evaluations/{evaluation_id}/status",
         { path: { evaluation_id: body.baseline_result_id } });
@@ -212,9 +217,22 @@ export function registerEvaluationRoutes(app: FastifyInstance, deps: { engine: E
       if (status.requested_by !== user.id && !user.roles.includes("admin")) {
         throw new AppError(403, "forbidden", "요청자 본인 또는 관리자만 재시도할 수 있음");
       }
-      return engine.post("/ethics/evaluations/{evaluation_id}/retry",
-        { path: { evaluation_id: status.evaluation_id }, body: request.body, actor: user.id });
+      // 바꾼 설정의 주소도 새 평가 요청과 같은 허용 목록으로 검사한다. 넣지 않은 주소는 이미 검사한 값이다
+      const change = request.body.change;
+      if (change) checkModelUrls(deps.config.modelUrlAllowlist, change.model ?? undefined, change.role_models);
+      return statusFor(user, await engine.post("/ethics/evaluations/{evaluation_id}/retry",
+        { path: { evaluation_id: status.evaluation_id }, body: request.body, actor: user.id }));
     });
+
+  // 재실행 화면이 채울 지금 설정. 모델 주소가 들어 있으므로 재실행할 수 있는 사람(요청자·관리자)만 본다
+  app.get<{ Params: { id: string } }>("/api/evaluations/:id/config", read, async (request) => {
+    const user = currentUser(request);
+    const status = await load(request);
+    if (status.requested_by !== user.id && !user.roles.includes("admin")) {
+      throw new AppError(403, "forbidden", "요청자 본인 또는 관리자만 설정을 볼 수 있음");
+    }
+    return engine.get("/ethics/evaluations/{evaluation_id}/config", { path: { evaluation_id: status.evaluation_id } });
+  });
 
   // 평가 하나만 멈추는 제어. 리더보드 등록이 시작된 뒤나 진행 중이 아니면 엔진이 409
   for (const action of ["pause", "resume", "cancel"] as const) {

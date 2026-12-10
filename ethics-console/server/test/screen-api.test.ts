@@ -250,6 +250,36 @@ describe("screen API", () => {
     }
   });
 
+  test("retry with a settings change checks model URLs against MODEL_URL_ALLOWLIST and forwards the change", async () => {
+    const retry = (change: unknown) => as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { change });
+    engine.requests.length = 0;
+    const blocked = await retry({ model: { url: "http://evil.example/v1/chat/completions" } });
+    assert.equal(blocked.statusCode, 400);
+    const blockedRole = await retry({ role_models: { attacker: { source: "custom", model: { name: "a", url: "http://evil.example/v1" } } } });
+    assert.equal(blockedRole.statusCode, 400);
+    assert.match(blockedRole.json().error.message, /공격 모델/);
+    assert.equal(engine.requests.filter((r) => r.url.endsWith("/retry")).length, 0);  // 상태 조회만 하고 엔진에 넘기지 않는다
+
+    const change = { model: { name: "luxia4", url: "http://llm.internal.example:14003/v1/chat/completions" },
+                     generation_config: { temperature: 0.7 } };
+    const ok = await retry(change);
+    assert.equal(ok.statusCode, 200);
+    const sent = engine.requests.at(-1)!;
+    assert.deepEqual(JSON.parse(sent.body), { change });
+    assert.equal(sent.headers["x-ethics-actor"], "dev-requester");
+    assert.equal((await retry({ model: { name: "only-name" } })).statusCode, 200);  // 주소를 넣지 않으면 검사할 것이 없다
+  });
+
+  test("run config is limited to the requester and admins", async () => {
+    assert.equal((await as("dev-viewer", "GET", "/api/evaluations/ev-pub/config")).statusCode, 403);
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-pub/config")).statusCode, 403);
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-other/config")).statusCode, 404);
+    const own = await as("dev-requester", "GET", "/api/evaluations/ev-int/config");
+    assert.equal(own.statusCode, 200);
+    assert.equal(engine.requests.at(-1)?.url, "/ethics/evaluations/ev-int/config");
+    assert.equal((await as("dev-admin", "GET", "/api/evaluations/ev-other/config")).statusCode, 200);
+  });
+
   test("retry forwards role_api_keys and report routes forward only a string api_key", async () => {
     const retry = await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { role_api_keys: { judge: "k1" } });
     assert.equal(retry.statusCode, 200);
