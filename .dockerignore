@@ -1,0 +1,18 @@
+# deploy/docker-compose.yml의 빌드 문맥(저장소 루트)에서 이미지에 넣지 않을 것
+**/.git
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/*.log
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+Ethics-GenAIOps/resource/sessions
+Ethics-GenAIOps/resource/ethics/runtime
+Ethics-GenAIOps/resource/ethics/benchmarks
+deploy/runtime
+deploy/data
+deploy/users
+ethics-console/mockups
+deploy/engine.env

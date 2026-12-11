@@ -3,15 +3,20 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { fetchLuxiaUserId, parseLuxiaUserId, readCookie } from "../src/auth/luxia.ts";
+import { canSee } from "../src/auth/roles.ts";
 import { UserDirectory } from "../src/auth/users.ts";
 import type { LuxiaAuthConfig } from "../src/config.ts";
 import { engineClient, json, startFakeEngine, testApp, type FakeEngine } from "./helpers.ts";
 
-const USERS = new UserDirectory([{ id: "alice@example.com", name: "앨리스", roles: ["viewer", "requester"] }]);
+const USERS = new UserDirectory([
+  { id: "alice@example.com", name: "앨리스", roles: ["viewer", "requester"] },
+  { id: "bob@example.com", name: "밥", roles: ["viewer"] },
+]);
 
 // 토큰별 응답. 그 밖의 토큰은 만료로 본다
 const LUXIA_USERS: Record<string, unknown> = {
   "alice-token": { res: "ok", msg: "", data: { email: "Alice@Example.com", name: "alice" } },
+  "bob-token": { res: "ok", msg: "", data: { email: "bob@example.com" } },
   "outsider-token": { res: "ok", msg: "", data: { email: "outsider@example.com" } },
   "no-email-token": { res: "ok", msg: "", data: { name: "nobody" } },
   "refused-token": { res: "fail", msg: "Invalid token" },
@@ -20,7 +25,7 @@ const LUXIA_USERS: Record<string, unknown> = {
 async function startFakeLuxia(): Promise<FakeEngine> {
   return startFakeEngine((req, res) => {
     if (req.url !== "/users/myinfo") return json(res, 404, {});
-    const token = req.headers.athorization;
+    const token = req.headers.authorization;
     if (token === "broken-token") return json(res, 500, { res: "fail" });
     const body = typeof token === "string" ? LUXIA_USERS[token] : undefined;
     if (!body) return json(res, 401, { res: "fail", msg: "Unauthorized" });
@@ -50,11 +55,12 @@ describe("LUXIA user info call", () => {
   const config = (overrides: Partial<LuxiaAuthConfig> = {}): LuxiaAuthConfig => ({
     myinfoUrl: `${luxia.url}/users/myinfo`,
     tokenCookie: "accessToken",
-    tokenHeader: "athorization",
+    tokenHeader: "authorization",
     tokenScheme: undefined,
     userIdField: "email",
     timeoutMs: 2_000,
     loginUrl: undefined,
+    recheckMinutes: 5,
     ...overrides,
   });
 
@@ -67,9 +73,9 @@ describe("LUXIA user info call", () => {
 
   test("sends the token in the configured header, with the scheme when one is set", async () => {
     assert.equal(await fetchLuxiaUserId(config(), "alice-token"), "alice@example.com");
-    assert.equal(luxia.requests.at(-1)?.headers.athorization, "alice-token");
+    assert.equal(luxia.requests.at(-1)?.headers.authorization, "alice-token");
     await assert.rejects(fetchLuxiaUserId(config({ tokenScheme: "Bearer" }), "alice-token"), { code: "luxia_login_required" });
-    assert.equal(luxia.requests.at(-1)?.headers.athorization, "Bearer alice-token");
+    assert.equal(luxia.requests.at(-1)?.headers.authorization, "Bearer alice-token");
   });
 
   test("maps LUXIA failures to login required, unavailable or bad response", async () => {
@@ -119,12 +125,39 @@ describe("luxia login route", () => {
     const response = await luxiaLogin("theme=dark; accessToken=alice-token");
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().user.id, "alice@example.com");
-    const me = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${response.json().token}` } });
+    const me = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${response.json().token}`, cookie: "accessToken=alice-token" } });
     assert.equal(me.statusCode, 200);
     assert.equal(me.json().name, "앨리스");
     assert.ok(me.json().permissions.includes("evaluation:request"));
     // LUXIA에는 토큰 헤더만 보내고 우리 쪽 쿠키는 넘기지 않는다
     assert.equal(luxia.requests.at(-1)?.headers.cookie, undefined);
+  });
+
+  test("after login, the same cookie passes without another LUXIA request", async () => {
+    const login = await luxiaLogin("accessToken=alice-token");
+    const calls = luxia.requests.length;
+    const headers = { authorization: `Bearer ${login.json().token}`, cookie: "accessToken=alice-token" };
+    assert.equal((await app.inject({ url: "/api/me", headers })).statusCode, 200);
+    assert.equal((await app.inject({ url: "/api/me", headers })).statusCode, 200);
+    assert.equal(luxia.requests.length, calls);
+  });
+
+  test("the session token alone is refused once the LUXIA cookie is gone", async () => {
+    const login = await luxiaLogin("accessToken=alice-token");
+    const me = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${login.json().token}` } });
+    assert.equal(me.statusCode, 401);
+    assert.equal(me.json().error.code, "luxia_login_required");
+  });
+
+  test("the session token is refused when the cookie belongs to another listed user", async () => {
+    const login = await luxiaLogin("accessToken=alice-token");
+    const me = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${login.json().token}`, cookie: "accessToken=bob-token" } });
+    assert.equal(me.statusCode, 401);
+    assert.equal(me.json().error.code, "luxia_login_required");
+  });
+
+  test("public routes work without a cookie", async () => {
+    assert.equal((await app.inject({ url: "/api/auth/mode" })).statusCode, 200);
   });
 
   test("no cookie or an expired token asks for LUXIA login", async () => {
@@ -148,6 +181,53 @@ describe("luxia login route", () => {
     const response = await luxiaLogin("accessToken=broken-token");
     assert.equal(response.statusCode, 502);
     assert.equal(response.json().error.code, "luxia_unavailable");
+  });
+});
+
+describe("luxia login with default roles", () => {
+  let luxia: FakeEngine;
+  let app: FastifyInstance;
+  // 누구나 열람·요청, 표에는 승인자 한 사람만
+  const users = new UserDirectory([{ id: "alice@example.com", name: "앨리스", roles: ["approver"] }], ["viewer", "requester"]);
+
+  before(async () => {
+    luxia = await startFakeLuxia();
+    app = testApp({
+      engine: engineClient("http://127.0.0.1:9"),
+      users,
+      env: { AUTH_MODE: "luxia", LUXIA_MYINFO_URL: `${luxia.url}/users/myinfo`, LUXIA_USERS_FILE: "unused.json" },
+    });
+    await app.ready();
+  });
+  after(async () => {
+    await app.close();
+    await luxia.close();
+  });
+
+  async function me(token: string) {
+    const login = await app.inject({ method: "POST", url: "/api/auth/luxia-login", headers: { cookie: `accessToken=${token}` } });
+    assert.equal(login.statusCode, 200);
+    const response = await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${login.json().token}`, cookie: `accessToken=${token}` } });
+    assert.equal(response.statusCode, 200);
+    return response.json();
+  }
+
+  test("a LUXIA user missing from the users file can view and request, but not see others' internal results", async () => {
+    const outsider = await me("outsider-token");
+    assert.equal(outsider.id, "outsider@example.com");
+    assert.deepEqual(outsider.roles, ["viewer", "requester"]);
+    assert.ok(outsider.permissions.includes("evaluation:request"));
+    assert.ok(!outsider.permissions.includes("internal:read"));
+    const user = users.get("outsider@example.com")!;
+    assert.equal(canSee(user, { visibility: "internal", owner: "alice@example.com" }), false);
+    assert.equal(canSee(user, { visibility: "internal", owner: "outsider@example.com" }), true);
+  });
+
+  test("the users file adds roles on top of the default ones", async () => {
+    const alice = await me("alice-token");
+    assert.equal(alice.name, "앨리스");
+    assert.deepEqual(alice.roles, ["viewer", "requester", "approver"]);
+    assert.ok(alice.permissions.includes("internal:read"));
   });
 });
 

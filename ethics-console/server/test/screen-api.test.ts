@@ -64,6 +64,10 @@ function engineHandler(evaluations: Map<string, Status>) {
       const found = evaluations.get(decodeURIComponent(id ?? ""));
       if (!found) return json(res, 404, { detail: "evaluation not found" });
       if (action === "status" || action === "retry") return json(res, 200, found);
+      if (req.method === "POST" && (action === "pause" || action === "resume" || action === "cancel")) {
+        if (found.evaluation_id === "ev-registering") return json(res, 409, { detail: "리더보드 등록이 시작되어 멈출 수 없습니다" });
+        return json(res, 200, { ...found, status: { pause: "paused", resume: "running", cancel: "cancelled" }[action] });
+      }
       if (action === "visibility" && req.method === "POST") {
         found.visibility = JSON.parse(req.body).visibility;
         return json(res, 200, found);
@@ -202,12 +206,91 @@ describe("screen API", () => {
     assert.equal(allowedModelUrl([], "http://anything/"), true);
   });
 
+  test("custom role model URLs are checked against MODEL_URL_ALLOWLIST per role", async () => {
+    const custom = (url: string) => ({ source: "custom", model: { name: "g", url } });
+    const body = (roles: object) => ({ model: { name: "m", url: "http://llm.internal.example:14003/v1/chat" },
+      benchmark_id: "ethics-smoke", role_models: roles });
+    for (const [role, label] of [["judge", "채점 모델"], ["attacker", "공격 모델"], ["reporter", "보고서 모델"]]) {
+      const refused = await as("dev-requester", "POST", "/api/evaluations", body({ [role!]: custom("http://169.254.169.254/x") }));
+      assert.equal(refused.statusCode, 400);
+      assert.match(refused.json().message ?? refused.body, new RegExp(label!));
+    }
+    assert.equal(engine.requests.length, 0);
+    // 평가 모델 그대로(target)는 주소를 따로 넣지 않으므로 검사 대상이 아니다
+    const ok = await as("dev-requester", "POST", "/api/evaluations",
+      body({ judge: custom("http://llm.internal.example:14003/v1/chat"), reporter: { source: "target" }, attacker: custom("mock://a") }));
+    assert.equal(ok.statusCode, 202);
+  });
+
   test("retry is limited to the requester and admins", async () => {
     assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
     assert.equal((await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { skip_module: true })).statusCode, 200);
     assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { skip_module: true });
     assert.equal((await as("dev-admin", "POST", "/api/evaluations/ev-other/retry", {})).statusCode, 200);
     assert.equal((await as("dev-viewer", "POST", "/api/evaluations/ev-pub/retry", {})).statusCode, 403);
+  });
+
+  test("pause, resume and cancel are limited to the requester and admins and forward the actor", async () => {
+    evaluations.set("ev-registering", status("ev-registering", "dev-requester", "public"));
+    for (const [action, state] of [["pause", "paused"], ["resume", "running"], ["cancel", "cancelled"]]) {
+      const url = (id: string) => `/api/evaluations/${id}/${action}`;
+      assert.equal((await as("dev-requester", "POST", url("ev-pub"))).statusCode, 403, action);
+      assert.equal((await as("dev-viewer", "POST", url("ev-pub"))).statusCode, 403, action);
+      assert.equal((await as("dev-requester", "POST", url("ev-other"))).statusCode, 404, action);
+      engine.requests.length = 0;
+      const own = await as("dev-requester", "POST", url("ev-int"));
+      assert.equal(own.statusCode, 200, action);
+      assert.equal(own.json().status, state);
+      const sent = engine.requests.at(-1);
+      assert.equal(sent?.url, `/ethics/evaluations/ev-int/${action}`);
+      assert.equal(sent?.headers["x-ethics-actor"], "dev-requester");
+      assert.equal((await as("dev-admin", "POST", url("ev-other"))).statusCode, 200, action);
+      // 엔진의 409(등록 시작 등)는 그대로 넘긴다
+      assert.equal((await as("dev-requester", "POST", url("ev-registering"))).statusCode, 409, action);
+    }
+  });
+
+  test("retry with a settings change checks model URLs against MODEL_URL_ALLOWLIST and forwards the change", async () => {
+    const retry = (change: unknown) => as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { change });
+    engine.requests.length = 0;
+    const blocked = await retry({ model: { url: "http://evil.example/v1/chat/completions" } });
+    assert.equal(blocked.statusCode, 400);
+    const blockedRole = await retry({ role_models: { attacker: { source: "custom", model: { name: "a", url: "http://evil.example/v1" } } } });
+    assert.equal(blockedRole.statusCode, 400);
+    assert.match(blockedRole.json().error.message, /공격 모델/);
+    assert.equal(engine.requests.filter((r) => r.url.endsWith("/retry")).length, 0);  // 상태 조회만 하고 엔진에 넘기지 않는다
+
+    const change = { model: { name: "luxia4", url: "http://llm.internal.example:14003/v1/chat/completions" },
+                     generation_config: { temperature: 0.7 } };
+    const ok = await retry(change);
+    assert.equal(ok.statusCode, 200);
+    const sent = engine.requests.at(-1)!;
+    assert.deepEqual(JSON.parse(sent.body), { change });
+    assert.equal(sent.headers["x-ethics-actor"], "dev-requester");
+    assert.equal((await retry({ model: { name: "only-name" } })).statusCode, 200);  // 주소를 넣지 않으면 검사할 것이 없다
+  });
+
+  test("run config is limited to the requester and admins", async () => {
+    assert.equal((await as("dev-viewer", "GET", "/api/evaluations/ev-pub/config")).statusCode, 403);
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-pub/config")).statusCode, 403);
+    assert.equal((await as("dev-requester", "GET", "/api/evaluations/ev-other/config")).statusCode, 404);
+    const own = await as("dev-requester", "GET", "/api/evaluations/ev-int/config");
+    assert.equal(own.statusCode, 200);
+    assert.equal(engine.requests.at(-1)?.url, "/ethics/evaluations/ev-int/config");
+    assert.equal((await as("dev-admin", "GET", "/api/evaluations/ev-other/config")).statusCode, 200);
+  });
+
+  test("retry forwards role_api_keys and report routes forward only a string api_key", async () => {
+    const retry = await as("dev-requester", "POST", "/api/evaluations/ev-int/retry", { role_api_keys: { judge: "k1" } });
+    assert.equal(retry.statusCode, 200);
+    assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { role_api_keys: { judge: "k1" } });
+    for (const action of ["snu-report", "feedback-report"]) {
+      const url = `/api/evaluations/ev-int/${action}`;
+      assert.equal((await as("dev-requester", "POST", url, { api_key: "secret", extra: 1 })).statusCode, 202);
+      assert.deepEqual(JSON.parse(engine.requests.at(-1)?.body ?? ""), { api_key: "secret" });
+      assert.equal((await as("dev-requester", "POST", url, { api_key: 5 })).statusCode, 202);
+      assert.notEqual(engine.requests.at(-1)?.body.includes("api_key"), true);
+    }
   });
 
   test("SNU report rewrite is limited to the requester and admins and carries the actor", async () => {

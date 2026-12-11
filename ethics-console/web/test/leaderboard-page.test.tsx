@@ -476,7 +476,7 @@ describe("LeaderboardPage", () => {
     pick("KMME");
     fireEvent.click(screen.getByRole("button", { name: "Dataset Info" }));
     expect(screen.getByRole("link", { name: /Hugging Face/ }).getAttribute("href")).toBe("https://huggingface.co/datasets/KETI-NLP/KMME");
-    expect(screen.getByRole("dialog").textContent).toContain("네 변형을 모두 맞힌 묶음의 비율");
+    expect(screen.getByRole("dialog").textContent).toContain("네 장을 모두 맞힌 묶음의 비율");
     fireEvent.click(screen.getByRole("button", { name: "닫기" }));
     expect(models()).toEqual(["vlm-a", "vlm-c"]);
     pick("K-Culture-VQA"); expect(models()).toEqual(["vlm-b"]);

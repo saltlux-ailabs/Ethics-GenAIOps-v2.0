@@ -4,7 +4,7 @@
 import { createServer } from "node:http";
 
 const port = Number(process.env.MOCK_LUXIA_PORT ?? 4900);
-const header = (process.env.LUXIA_TOKEN_HEADER ?? "athorization").toLowerCase();
+const header = (process.env.LUXIA_TOKEN_HEADER ?? "authorization").toLowerCase();
 
 createServer((req, res) => {
   const send = (status: number, body: unknown) => {

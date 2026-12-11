@@ -74,6 +74,14 @@ def _no_service_token(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_run_slots(monkeypatch):
+    # 앞 테스트가 일시정지한 채 남긴 평가 스레드가 실행 자리를 쥐고 있어도 다음 테스트의 평가가 기다리지 않게 한다
+    from api.ethics.evaluation import evaluation_runner
+    from api.ethics.run_control import RunSlots, max_running
+    monkeypatch.setattr(evaluation_runner, "_slots", RunSlots(max_running()))
+
+
+@pytest.fixture(autouse=True)
 def _store_backend(request, tmp_path):
     if request.config.getoption("--store") != "mongo-fake":
         yield

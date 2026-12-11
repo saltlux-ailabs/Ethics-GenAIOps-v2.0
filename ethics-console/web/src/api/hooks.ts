@@ -1,19 +1,18 @@
 // 화면별 조회·요청. 값은 모두 서버 응답을 그대로 쓰고 화면에서 규칙을 다시 계산하지 않는다
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isActive } from "../lib/evaluationRuns.ts";
 import { api } from "./client.ts";
 import type {
   AuthModeInfo, Benchmark, CompareItem, CompareResult, EvaluationRequest, EvaluationStatus, EvidenceOptions, KetiItems, LeaderboardResponse, Me, ModuleInfo,
-  ReportView, SnuDialogues, UserView,
-} from "./types.ts";
+  ReportView, SnuDialogues, UserView, RetryBody, RunConfig } from "./types.ts";
 
-const ACTIVE = new Set(["queued", "running"]);
 /** 리더보드 응답은 엔진이 저장소 전체를 읽어 만든다. 화면을 다시 열 때마다 다시 부르지 않도록 이 시간 동안은 캐시를 쓴다 */
 export const LEADERBOARD_STALE_MS = 60_000;
 
 /** 실행이 진행 중에서 끝남으로 바뀌면 리더보드 캐시를 낡은 것으로 표시한다. 열려 있는 화면만 다시 부르고, 없으면 다음 진입 때 부른다 */
 function markLeaderboardStale(client: ReturnType<typeof useQueryClient>, before: EvaluationStatus[], after: EvaluationStatus[]) {
-  const wasActive = new Set(before.filter((e) => ACTIVE.has(e.status)).map((e) => e.evaluation_id));
-  if (after.some((e) => wasActive.has(e.evaluation_id) && !ACTIVE.has(e.status))) void client.invalidateQueries({ queryKey: ["leaderboard"] });
+  const wasActive = new Set(before.filter((e) => isActive(e.status)).map((e) => e.evaluation_id));
+  if (after.some((e) => wasActive.has(e.evaluation_id) && !isActive(e.status))) void client.invalidateQueries({ queryKey: ["leaderboard"] });
 }
 
 export const useMe = (enabled: boolean) =>
@@ -44,7 +43,7 @@ export function useEvaluations(mine: boolean) {
       markLeaderboardStale(client, before, after);
       return after;
     },
-    refetchInterval: (query) => (query.state.data?.some((e) => ACTIVE.has(e.status)) ? 2_000 : false),
+    refetchInterval: (query) => (query.state.data?.some((e) => isActive(e.status)) ? 2_000 : false),
   });
 }
 
@@ -57,10 +56,10 @@ export function useEvaluation(id: string) {
       const after = await api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}`);
       markLeaderboardStale(client, before ? [before] : [], [after]);
       // 진행 중에 열어 둔 리포트는 끝난 결과·보고서 작업을 다시 받아야 한다
-      if (before && ACTIVE.has(before.status) && !ACTIVE.has(after.status)) void client.invalidateQueries({ queryKey: ["report", id] });
+      if (before && isActive(before.status) && !isActive(after.status)) void client.invalidateQueries({ queryKey: ["report", id] });
       return after;
     },
-    refetchInterval: (query) => (query.state.data && ACTIVE.has(query.state.data.status) ? 1_500 : false),
+    refetchInterval: (query) => (query.state.data && isActive(query.state.data.status) ? 1_500 : false),
   });
 }
 
@@ -90,7 +89,8 @@ export const useReport = (id: string, waitingFeedback = false) =>
 export function useRegenerateSnuReport(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`, { method: "POST" }),
+    mutationFn: (apiKey?: string) => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/snu-report`,
+      { method: "POST", body: apiKey ? { api_key: apiKey } : undefined }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
   });
 }
@@ -99,7 +99,8 @@ export function useRegenerateSnuReport(id: string) {
 export function useWriteFeedbackReport(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/feedback-report`, { method: "POST" }),
+    mutationFn: (apiKey?: string) => api<{ evaluation_id: string }>(`/api/evaluations/${encodeURIComponent(id)}/feedback-report`,
+      { method: "POST", body: apiKey ? { api_key: apiKey } : undefined }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["report", id] }),
   });
 }
@@ -154,8 +155,31 @@ export function useDeleteEvaluation() {
 export function useRetryEvaluation(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { skip_module?: boolean; api_key?: string }) =>
+    mutationFn: (body: RetryBody) =>
       api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}/retry`, { method: "POST", body }),
+    onSuccess: (status) => {
+      client.setQueryData(["evaluation", id], status);
+      client.removeQueries({ queryKey: ["evaluation-config", id] });
+      return client.invalidateQueries({ queryKey: ["evaluations"] });
+    },
+  });
+}
+
+/** 재실행 화면이 채울 지금 설정 (요청자·관리자만). 열 때마다 새로 읽는다 */
+export const useRunConfig = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["evaluation-config", id],
+    queryFn: () => api<RunConfig>(`/api/evaluations/${encodeURIComponent(id)}/config`),
+    enabled,
+    staleTime: 0,
+  });
+
+/** 진행 중인 평가 하나를 일시정지·재개·중단한다. 응답(새 상태)으로 상세를 바꾸고 목록을 다시 읽는다 */
+export function useEvaluationAction(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "pause" | "resume" | "cancel") =>
+      api<EvaluationStatus>(`/api/evaluations/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
     onSuccess: (status) => {
       client.setQueryData(["evaluation", id], status);
       return client.invalidateQueries({ queryKey: ["evaluations"] });

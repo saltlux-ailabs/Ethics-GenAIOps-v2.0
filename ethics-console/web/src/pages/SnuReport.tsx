@@ -162,6 +162,7 @@ function FinalReport({ evaluationId, results, job, canRewrite }: {
   const history = asList(results.report_history);
   const rewrite = useRegenerateSnuReport(evaluationId);
   const [confirming, setConfirming] = useState(false);
+  const [apiKey, setApiKey] = useState("");
   const running = job.status === "running";
   const markdown = typeof final.markdown === "string" ? final.markdown : null;
   if (markdown == null && !canRewrite && !running) return null;
@@ -173,12 +174,18 @@ function FinalReport({ evaluationId, results, job, canRewrite }: {
           <InfoButton title="최종 보고서"><FinalReportInfo /></InfoButton>
           {running && <span className="badge b-mute">작성 중</span>}
         </div>
-        {canRewrite && (confirming
+        {canRewrite && <div className="row">
+          <label className="field">
+            <span className="sr">보고서 모델 API 키</span>
+            <input type="password" autoComplete="off" placeholder="API 키 (필요한 경우)" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+          </label>
+          {confirming
           ? <div className="row small">
-              <button type="button" className="btn sm" onClick={() => { setConfirming(false); rewrite.mutate(); }}>다시 작성 확인</button>
+              <button type="button" className="btn sm" onClick={() => { setConfirming(false); rewrite.mutate(apiKey || undefined); }}>다시 작성 확인</button>
               <button type="button" className="btn plain sm" onClick={() => setConfirming(false)}>취소</button>
             </div>
-          : <button type="button" className="btn plain sm" disabled={running || rewrite.isPending} onClick={() => setConfirming(true)}>보고서 다시 작성</button>)}
+          : <button type="button" className="btn plain sm" disabled={running || rewrite.isPending} onClick={() => setConfirming(true)}>보고서 다시 작성</button>}
+        </div>}
       </div>
       {markdown != null && writtenBy(final) && <div className="small muted">{writtenBy(final)}</div>}
       {job.status === "failed" && <div className="alert">다시 쓰기 실패: {text(job.error)}</div>}

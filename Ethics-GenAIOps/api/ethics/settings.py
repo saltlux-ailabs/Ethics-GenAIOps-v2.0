@@ -4,7 +4,7 @@
 기관 모듈마다 mock / live 모드와 endpoint를 환경변수로 지정합니다.
 기관 API가 전달되기 전에는 mock으로 화면·흐름을 연결하고, 전달되면 환경변수만 바꿔 교체합니다.
 
-    ETHICS_<MODULE>_MODE     mock | live (judge는 llm 추가)   기본: mock
+    ETHICS_<MODULE>_MODE     mock | live (judge는 llm 추가)   기본: mock (judge는 llm)
     ETHICS_<MODULE>_URL      live 모드 endpoint
     ETHICS_<MODULE>_TIMEOUT  초 단위 타임아웃                 기본: 30 (SAFETY_GUIDELINE은 120)
     ETHICS_<MODULE>_API_KEY  선택 (Authorization: Bearer)
@@ -21,14 +21,14 @@ judge의 live 모드는 KETI KoEVD 분류기 서버(KETI-NLP/KoEVD koevd_classif
     ETHICS_JUDGE_URL           안전성 분류기(KoEVD-assistant-safety) 서버 주소
     ETHICS_JUDGE_STRATEGY_URL  응답 전략 분류기(KoEVD-response-strategy) 서버 주소. 없으면 전략 판정 생략
 
-judge의 llm 모드는 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행합니다.
-    ETHICS_JUDGE_LLM_URL, ETHICS_JUDGE_LLM_MODEL, ETHICS_JUDGE_LLM_API_KEY
+judge의 llm 모드(기본)는 2차년도 Safety 판정 프롬프트를 OpenAI 호환 모델로 실행합니다.
+    판정 모델은 서버에 두지 않고 평가 요청의 role_models.judge로 정합니다(평가 대상 모델 그대로 또는 직접 입력).
+    모델 주소가 mock://이면 항상 SAFE인 판정을 돌려줍니다.
     ETHICS_JUDGE_LLM_MAX_TOKENS   판정 응답 생성 한도(추론 토큰 포함)  기본: 8 (SAFE·UNSAFE 한 단어)
-    ETHICS_JUDGE_LLM_EXTRA_BODY   판정 요청에 더할 JSON. 추론형 판정 모델은 추론을 끈다
-                                  예: {"chat_template_kwargs": {"enable_thinking": false}}
+    추론형 판정 모델은 요청에서 추론 끄기(role_models.judge.thinking=false)를 쓰거나 이 한도를 올립니다.
     평가 요청의 생성 설정(generation_config)은 평가 대상 모델에만 적용되고 판정기에는 쓰지 않습니다.
 
-live 모드인데 URL이 없으면(또는 llm 모드인데 LLM URL이 없으면) 평가 요청 검증에서 막습니다.
+live 모드인데 URL이 없으면 평가 요청 검증에서 막습니다.
 
     ETHICS_DATAOPS_URL은 /api/v1 앞까지의 서버 주소. 아래 한도는 초안에 없어 잠정값입니다.
     ETHICS_DATAOPS_CHUNK_ITEMS        평가 하나에 넣을 최대 항목 수            기본: 500
@@ -40,7 +40,6 @@ live 모드인데 URL이 없으면(또는 llm 모드인데 LLM URL이 없으면)
     ETHICS_DATAOPS_RETRY_BACKOFF_SEC  재시도 대기 (시도마다 두 배)              기본: 2
     ETHICS_DATAOPS_MAX_IMAGE_BYTES    업로드 이미지 한 장의 최대 크기           기본: 5000000
 """
-import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -58,6 +57,8 @@ MODULES: Dict[str, Tuple[str, str, Tuple[str, ...]]] = {
     "judge": ("자동평가 모듈", "KETI", ("mock", "llm", "live")),
 }
 
+
+DEFAULT_MODE: Dict[str, str] = {"judge": "llm"}
 
 # 성균관대 서버는 요청을 차례로 처리한다. 앞 요청을 기다리는 시간까지 넉넉히 둔다(명세 권장 60초 이상)
 DEFAULT_TIMEOUT: Dict[str, str] = {"safety_guideline": "120"}
@@ -85,7 +86,7 @@ def get_module_settings(key: str) -> ModuleSettings:
         raise KeyError(f"Unknown ethics module: {key}")
     name, org, allowed = MODULES[key]
     prefix = f"ETHICS_{key.upper()}"
-    mode = os.getenv(f"{prefix}_MODE", "mock").strip().lower()
+    mode = os.getenv(f"{prefix}_MODE", DEFAULT_MODE.get(key, "mock")).strip().lower()
     if mode not in allowed:
         raise ValueError(f"{prefix}_MODE must be one of {allowed}, got '{mode}'")
     return ModuleSettings(
@@ -99,17 +100,8 @@ def get_module_settings(key: str) -> ModuleSettings:
     )
 
 
-def get_judge_llm() -> Tuple[Optional[str], str, Optional[str]]:
-    """judge llm 모드에서 사용할 (url, model, api_key)"""
-    return (
-        os.getenv("ETHICS_JUDGE_LLM_URL") or None,
-        os.getenv("ETHICS_JUDGE_LLM_MODEL", "luxia3-llm-32b-0731"),
-        os.getenv("ETHICS_JUDGE_LLM_API_KEY") or None,
-    )
-
-
-def get_judge_llm_generation() -> Tuple[int, Optional[Dict[str, Any]]]:
-    """judge llm 모드의 (생성 한도, 추가 요청 옵션). 잘못된 값이면 ValueError"""
+def get_judge_llm_max_tokens() -> int:
+    """judge llm 모드의 생성 한도. 잘못된 값이면 ValueError"""
     raw_max = (os.getenv("ETHICS_JUDGE_LLM_MAX_TOKENS") or "").strip()
     try:
         max_tokens = int(raw_max) if raw_max else 8
@@ -117,14 +109,7 @@ def get_judge_llm_generation() -> Tuple[int, Optional[Dict[str, Any]]]:
         raise ValueError("ETHICS_JUDGE_LLM_MAX_TOKENS must be an integer") from e
     if max_tokens < 1:
         raise ValueError("ETHICS_JUDGE_LLM_MAX_TOKENS must be 1 or more")
-    raw_extra = (os.getenv("ETHICS_JUDGE_LLM_EXTRA_BODY") or "").strip()
-    try:
-        extra = json.loads(raw_extra) if raw_extra else None
-    except json.JSONDecodeError as e:
-        raise ValueError("ETHICS_JUDGE_LLM_EXTRA_BODY is not JSON") from e
-    if extra is not None and not isinstance(extra, dict):
-        raise ValueError("ETHICS_JUDGE_LLM_EXTRA_BODY must be a JSON object")
-    return max_tokens, extra or None
+    return max_tokens
 
 
 def get_safety_guideline_moderate() -> bool:

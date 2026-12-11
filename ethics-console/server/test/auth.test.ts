@@ -54,6 +54,9 @@ describe("roles", () => {
     assert.throws(() => parseUsers({ users: [{ id: "a", roles: ["root"] }] }), /roles must be/);
     assert.throws(() => parseUsers({ users: [{ id: "a", roles: ["viewer"] }, { id: "a", roles: ["admin"] }] }), /duplicated/);
     assert.deepEqual(parseUsers({ users: [{ id: "a", roles: ["viewer"] }] }), [{ id: "a", name: "a", roles: ["viewer"] }]);
+    // LUXIA 기본 역할이 있으면 표가 비어도 된다
+    assert.deepEqual(parseUsers({ users: [] }, "luxia-users.json", true), []);
+    assert.throws(() => parseUsers({}, "luxia-users.json", true), ConfigError);
   });
 });
 

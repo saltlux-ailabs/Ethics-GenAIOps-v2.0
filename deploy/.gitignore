@@ -1,0 +1,6 @@
+# 서버에서 생기는 것: 비밀값, 역할 모델 설정, LUXIA 사용자 표(실제 계정), 평가 기록, 기관 평가 데이터
+.env
+engine.env
+users/luxia-users.json
+runtime/
+data/

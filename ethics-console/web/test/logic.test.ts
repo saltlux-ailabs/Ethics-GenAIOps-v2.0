@@ -106,6 +106,24 @@ describe("evaluation request", () => {
     });
   });
 
+  test("role models are sent only when changed, and custom roles need a URL and a record name", () => {
+    const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
+    expect(buildRequest(base, smoke).body).not.toHaveProperty("role_models");
+    const roles = { ...DEFAULT_DRAFT.roles,
+      judge: { source: "custom" as const, name: " g ", url: " mock://g ", apiKey: "", thinkingOff: true },
+      reporter: { ...DEFAULT_DRAFT.roles.reporter, thinkingOff: true } };
+    expect(buildRequest({ ...base, roles }, smoke).body?.role_models).toEqual({
+      judge: { source: "custom", model: { name: "g", url: "mock://g" }, thinking: false },
+      reporter: { source: "target", thinking: false },
+    });
+    const keyed = { ...roles, judge: { ...roles.judge, apiKey: "k" } };
+    expect(buildRequest({ ...base, roles: keyed }, smoke).body?.role_models).toHaveProperty("judge.model.api_key", "k");
+    const missing = { ...DEFAULT_DRAFT.roles, attacker: { ...DEFAULT_DRAFT.roles.attacker, source: "custom" as const } };
+    const { body, errors } = buildRequest({ ...base, roles: missing }, smoke);
+    expect(body).toBeUndefined();
+    expect(Object.keys(errors).sort()).toEqual(["role.attacker.name", "role.attacker.url"]);
+  });
+
   test("the model revision is sent trimmed, and only when filled", () => {
     const base = { ...selectBenchmark(DEFAULT_DRAFT, smoke), modelName: "m", modelUrl: "mock://m" };
     expect(buildRequest({ ...base, modelRevision: "  step80  " }, smoke).body?.model).toEqual({ name: "m", url: "mock://m", revision: "step80" });

@@ -12,10 +12,6 @@ export const MENU = [
 
 const ROLE_LABELS: Record<string, string> = { viewer: "열람자", requester: "요청자", approver: "승인자", admin: "관리자" };
 
-function Group({ name, color }: { name: string; color: string }) {
-  return <div className="grp"><i style={{ background: color }} />{name}<small>›</small></div>;
-}
-
 export function Shell() {
   const { me, logout } = useSession();
   // LUXIA 로그인으로 들어오면 사용자는 LUXIA 계정으로 정해지므로 바꾸는 버튼을 두지 않는다
@@ -38,8 +34,6 @@ export function Shell() {
       </header>
       <div className="shell">
         <nav className="side" aria-label="Playground 메뉴">
-          <Group name="AI Search" color="#C084FC" />
-          <Group name="LUXIA" color="#22C55E" />
           <div className="grp keep"><i style={{ background: "#0EA5E9" }} />Ethics GenAIOps</div>
           <div className="sub">
             {MENU.map((item) => (
@@ -48,10 +42,6 @@ export function Shell() {
               </NavLink>
             ))}
           </div>
-          <Group name="GOOVER" color="#F97316" />
-          <Group name="LANGUAGE MODEL" color="#EF4444" />
-          <Group name="IMAGE MODEL" color="#3B82F6" />
-          <Group name="AUDIO MODEL" color="#8B5CF6" />
         </nav>
         <div className="main">
           <main className="panel" tabIndex={-1}>

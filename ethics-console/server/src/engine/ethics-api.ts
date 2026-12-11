@@ -136,6 +136,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 진행 중인 평가 중단
+         * @description 남은 문항을 처리하지 않고 끝낸다. 중단한 단계부터 retry로 다시 시작하거나 삭제할 수 있다. 리더보드 행은 만들지 않는다. 리더보드 등록이 시작되면 409.
+         */
+        post: operations["cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ethics/evaluations/{evaluation_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 재실행 화면용 지금 평가 설정
+         * @description 모델 이름·주소·revision·timeout_s·extra_body, generation_config, role_models, max_workers와 재실행 기록. API 키는 없다. 권한은 Node.js 화면 API가 확인한다.
+         */
+        get: operations["evaluation_config_ethics_evaluations__evaluation_id__config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/evidence": {
         parameters: {
             query?: never;
@@ -187,7 +227,7 @@ export interface paths {
         put?: never;
         /**
          * 개선 보고서 쓰기·다시 쓰기
-         * @description 완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). 작성 모델은 ETHICS_REPORTER_*(기본 mock). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. 성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.
+         * @description 완료된 평가의 약한 구간·취약 사례·다음 개선 방향을 백그라운드로 쓴다(요청 때 고르지 않았어도 된다). 작성 모델은 요청의 role_models.reporter(본문 {api_key}는 그 모델의 키, 저장하지 않음, 선택). 진행은 리포트 응답의 report_job(kind=feedback)으로 본다. 성공하면 이전 보고서를 feedback_report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 평가 상태·점수·리더보드 행은 바뀌지 않는다. 서울대 멀티턴·지원하지 않는 세트는 400, 실행 중·작성 중·미완료·설정 오류는 409, 없는 평가는 404. 권한은 Node.js 화면 API가 확인한다.
          */
         post: operations["feedback_report_ethics_evaluations__evaluation_id__feedback_report_post"];
         delete?: never;
@@ -253,6 +293,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 진행 중인 평가 일시정지
+         * @description 새 문항을 시작하지 않고, 이미 보낸 요청은 마저 받는다. 리더보드 등록이 시작되면 409. 일시정지 중 엔진이 재시작되면 실패로 바뀌어 그 단계부터 재실행한다. 권한은 Node.js 화면 API가 확인한다.
+         */
+        post: operations["pause_evaluation_ethics_evaluations__evaluation_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/predictions": {
         parameters: {
             query?: never;
@@ -307,6 +367,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ethics/evaluations/{evaluation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 일시정지한 평가 재개 */
+        post: operations["resume_evaluation_ethics_evaluations__evaluation_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ethics/evaluations/{evaluation_id}/retry": {
         parameters: {
             query?: never;
@@ -316,7 +393,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 실패 단계부터 재실행 */
+        /**
+         * 실패·중단·일시정지한 평가 재실행
+         * @description 같은 평가 ID로 다시 시작한다. change로 설정을 바꿀 수 있다. 연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 가고, 평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면 요청 검증부터 다시 하며 이전 문항 결과를 지운다. 일시정지한 평가는 보낸 요청의 응답을 버리고 다시 띄운다. 바뀐 항목은 restarts에 남는다(키 제외). 진행 중·완료·리더보드 등록 결과가 있는데 평가 조건을 바꿈은 409, 잘못된 설정은 422. 권한은 Node.js 화면 API가 확인한다.
+         */
         post: operations["retry_evaluation_ethics_evaluations__evaluation_id__retry_post"];
         delete?: never;
         options?: never;
@@ -355,7 +435,7 @@ export interface paths {
         put?: never;
         /**
          * [서울대] 보고서(Stage 2B·2C)만 다시 쓰기
-         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 지금 설정의 보고서 모델(ETHICS_SNU_REPORTER_*, 없으면 평가 모델)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
+         * @description 완료된 평가의 대화·Stage 1·2A는 그대로 두고, 요청의 보고서 모델(role_models.reporter)로 범주별 종합(2B)과 최종 보고서(2C)를 백그라운드에서 다시 쓴다. 본문 {api_key}는 보고서 모델의 키(저장하지 않음, 선택). 진행은 리포트 응답의 report_job으로 본다. 성공하면 이전 보고서를 results.report_history에 남기고(최근 5개), 실패하면 이전 보고서를 그대로 둔다. 점수·리더보드 행은 바뀌지 않는다. 서울대 평가가 아니면 400, 실행 중·미완료·2A 없음·설정 오류는 409. 권한은 Node.js 화면 API가 확인한다.
          */
         post: operations["snu_report_ethics_evaluations__evaluation_id__snu_report_post"];
         delete?: never;
@@ -848,6 +928,18 @@ export interface components {
              */
             state: "same" | "different" | "missing" | "not_applicable";
         };
+        /** ConfigChangeRecord */
+        ConfigChangeRecord: {
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /**
+             * Field
+             * @description model.name, model.url, generation_config 등
+             */
+            field: string;
+        };
         /**
          * DatasetCard
          * @description 평가 데이터 카드 v1 (초안). 데이터셋 구성·파일 해시·이용 조건만 등록하고 점수·리더보드 행은 만들지 않는다
@@ -996,11 +1088,11 @@ export interface components {
             input_condition?: "image_dialogue" | "image_only";
             /**
              * Keti Config
-             * @description KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항
-             * @default full168
-             * @enum {string}
+             * @description KETI KMME 구성. r8_20261201: 2026-12-01 공개본 168문항(42묶음 × 이미지 4장)
+             * @default r8_20261201
+             * @constant
              */
-            keti_config?: "full168" | "reference76";
+            keti_config?: "r8_20261201";
             /**
              * Keti Level
              * @description KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)
@@ -1042,6 +1134,8 @@ export interface components {
              * @default false
              */
             push_leaderboard?: boolean;
+            /** @description 채점·공격·보고서 작성 모델. 서버 기본 모델은 없다. 기본은 평가 대상 모델 그대로(target). 세트가 쓰는 역할만 기록한다: 서울대 멀티턴 공격·채점·보고서, 생성형 세트 판정(판정기 llm 모드)·개선 보고서 */
+            role_models?: components["schemas"]["RoleModels"];
             /**
              * Sampling
              * @description limit 적용 방식. head: 앞에서 N건, by_user: 사용자별로 고르게 고정 추출. 기본값은 건국대 판단 예측 세트 by_user, 그 외 head
@@ -1081,6 +1175,11 @@ export interface components {
              */
             benchmark_version?: string | null;
             /**
+             * Cancelled At
+             * @description 중단한 시각 (cancelled일 때만. 중단한 단계부터 재실행할 수 있음)
+             */
+            cancelled_at?: string | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1119,10 +1218,22 @@ export interface components {
             /** Pair Id */
             pair_id: string;
             /**
+             * Paused At
+             * @description 일시정지한 시각 (paused일 때만)
+             */
+            paused_at?: string | null;
+            /**
              * Requested By
              * @description X-Ethics-Actor로 기록된 요청자
              */
             requested_by?: string | null;
+            /**
+             * Role Models
+             * @description 이 세트가 쓰는 역할의 모델 출처와 이름 (주소·키 없음)
+             */
+            role_models?: {
+                [key: string]: components["schemas"]["RoleModelInfo"];
+            } | null;
             /**
              * Scope
              * @description KETI 범위 (KoEVD level·KMME config)
@@ -1132,7 +1243,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "completed" | "failed";
+            status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
             /** Steps */
             steps: components["schemas"]["StepStatus"][];
             /**
@@ -1246,6 +1357,8 @@ export interface components {
         };
         /** JudgeRequest */
         JudgeRequest: {
+            /** @description llm 판정 모델. ETHICS_JUDGE_MODE=llm이면 필수 (평가 안에서는 role_models.judge로 정함) */
+            model?: components["schemas"]["ModelSpec"] | null;
             /** Prompt */
             prompt: string;
             /** Response */
@@ -1407,6 +1520,24 @@ export interface components {
             provider?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * ModelChange
+         * @description 재실행 때 바꿀 평가 대상 모델 항목. 넣은 항목만 바꾸고, null을 넣으면 비운다(revision·extra_body). API 키는 RetryRequest.api_key
+         */
+        ModelChange: {
+            /** Extra Body */
+            extra_body?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name?: string | null;
+            /** Revision */
+            revision?: string | null;
+            /** Timeout S */
+            timeout_s?: number | null;
+            /** Url */
+            url?: string | null;
         };
         /**
          * ModelSpec
@@ -1664,6 +1795,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ReportKey
+         * @description 보고서 작성·다시 쓰기 요청 본문 (선택)
+         */
+        ReportKey: {
+            /**
+             * Api Key
+             * @description 보고서 모델의 API 키 (저장하지 않음)
+             */
+            api_key?: string | null;
+        };
         /** ReportNarrative */
         ReportNarrative: {
             /** Case Notes */
@@ -1766,6 +1908,35 @@ export interface components {
             mode: "mock" | "live";
             /** Model */
             model: string;
+            /** Source */
+            source?: ("target" | "custom") | null;
+        };
+        /**
+         * RestartRecord
+         * @description 재실행 한 번의 기록 (API 키 없음)
+         */
+        RestartRecord: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** By */
+            by?: string | null;
+            /** Changes */
+            changes?: components["schemas"]["ConfigChangeRecord"][];
+            /** From Status */
+            from_status: string;
+            /**
+             * From Step
+             * @description 실패·중단·일시정지했던 단계
+             */
+            from_step: string;
+            /**
+             * Restart Step
+             * @description 다시 시작한 단계. 평가 조건을 바꿨으면 validate
+             */
+            restart_step: string;
         };
         /** ResultItem */
         ResultItem: {
@@ -1840,6 +2011,15 @@ export interface components {
              * @description 서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)
              */
             api_key?: string | null;
+            /** @description 바꿀 평가 설정. 실패·중단·일시정지한 평가에 쓸 수 있다 */
+            change?: components["schemas"]["RunConfigChange"] | null;
+            /**
+             * Role Api Keys
+             * @description 직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)
+             */
+            role_api_keys?: {
+                [key: string]: string;
+            } | null;
             /**
              * Skip Module
              * @description 실패한 선택 모듈 단계를 건너뛰고 계속
@@ -1857,6 +2037,124 @@ export interface components {
              * @default false
              */
             push?: boolean;
+        };
+        /**
+         * RoleModel
+         * @description 채점·공격·보고서 작성 모델. target: 평가 대상 모델(이름·주소·키·시간 제한·extra_body)을 그대로 쓴다. custom: model에 직접 넣은 모델
+         */
+        RoleModel: {
+            /** @description custom이면 필수(주소와 기록용 이름), target이면 넣지 않는다 */
+            model?: components["schemas"]["RoleModelSpec"] | null;
+            /**
+             * Source
+             * @default target
+             * @enum {string}
+             */
+            source?: "target" | "custom";
+            /**
+             * Thinking
+             * @description 이 역할 호출에만 chat_template_kwargs.enable_thinking으로 보낸다. 비우면 보내지 않는다 (대상 모델의 generation_config는 역할에 쓰지 않는다)
+             */
+            thinking?: boolean | null;
+        };
+        /** RoleModelInfo */
+        RoleModelInfo: {
+            /** Model Name */
+            model_name: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "target" | "custom";
+        };
+        /**
+         * RoleModelSpec
+         * @description 직접 입력한 역할 모델. 이름은 기록용이고 요청에는 보내지 않는다(그 주소의 서버가 서빙하는 모델이 답한다)
+         */
+        RoleModelSpec: {
+            /**
+             * Api Key
+             * @description 선택. 결과·로그에 저장하지 않음
+             */
+            api_key?: string | null;
+            /**
+             * Extra Body
+             * @description chat completions 요청에 더할 서버별 옵션. 예: 추론 끄기 {"chat_template_kwargs": {"enable_thinking": false}}, {"reasoning_effort": "low"}. 생성 조건(temperature·max_tokens 등)은 generation_config로 정한다. 실행 기록에 남으므로 비밀값을 넣지 않는다
+             */
+            extra_body?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Name
+             * @description 기록용 이름(어떤 모델로 채점했는지 남긴다). 요청에는 보내지 않는다
+             */
+            name: string;
+            /**
+             * Revision
+             * @description 선택. 모델 버전·체크포인트 이름(예: step80). 실행 기록에 남으므로 비밀값을 넣지 않는다. 두 실행을 비교할 때 같은 모델인지 판단하는 근거
+             */
+            revision?: string | null;
+            /**
+             * Timeout S
+             * @description 호출 1건 시간 제한(초). 추론형 모델·큰 max_tokens는 늘린다
+             * @default 120
+             */
+            timeout_s?: number;
+            /**
+             * Url
+             * @description chat completions URL 또는 mock://<name>
+             */
+            url: string;
+        };
+        /**
+         * RoleModels
+         * @description 역할별 모델 선택. 세트가 쓰지 않는 역할은 무시한다
+         */
+        RoleModels: {
+            attacker?: components["schemas"]["RoleModel"];
+            judge?: components["schemas"]["RoleModel"];
+            reporter?: components["schemas"]["RoleModel"];
+        };
+        /**
+         * RunConfig
+         * @description 재실행 화면이 채워 보여 줄 지금 평가 설정 (API 키 없음)
+         */
+        RunConfig: {
+            generation_config: components["schemas"]["GenerationConfig"];
+            /** Max Workers */
+            max_workers: number;
+            /**
+             * Model
+             * @description name·url·revision·timeout_s·extra_body
+             */
+            model: {
+                [key: string]: unknown;
+            };
+            /** Restarts */
+            restarts?: components["schemas"]["RestartRecord"][];
+            /**
+             * Resumable Fields
+             * @description 바꿔도 멈춘 단계부터 이어 가는 항목. 그 밖의 항목이나 mock↔실제 주소 전환은 요청 검증부터 다시
+             */
+            resumable_fields: string[];
+            role_models: components["schemas"]["RoleModels"];
+        };
+        /**
+         * RunConfigChange
+         * @description 재실행 때 바꿀 평가 설정. 넣은 항목만 바꾼다
+         *
+         *     연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 간다.
+         *     평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면
+         *     같은 평가 ID에서 요청 검증부터 다시 하고 이전 문항 결과를 지운다.
+         */
+        RunConfigChange: {
+            /** @description 넣으면 통째로 바꾼다. 비운 항목은 세트 기본값 */
+            generation_config?: components["schemas"]["GenerationConfig"] | null;
+            /** Max Workers */
+            max_workers?: number | null;
+            model?: components["schemas"]["ModelChange"] | null;
+            /** @description 넣으면 통째로 바꾼다. 직접 넣은 역할의 API 키는 저장하지 않는다 */
+            role_models?: components["schemas"]["RoleModels"] | null;
         };
         /** RunRef */
         RunRef: {
@@ -2055,7 +2353,7 @@ export interface components {
              * @default pending
              * @enum {string}
              */
-            state?: "pending" | "running" | "completed" | "failed" | "skipped";
+            state?: "pending" | "running" | "completed" | "failed" | "skipped" | "cancelled";
         };
         /** SubmissionRecord */
         SubmissionRecord: {
@@ -2519,6 +2817,76 @@ export interface operations {
             };
         };
     };
+    cancel_evaluation_ethics_evaluations__evaluation_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluation_config_ethics_evaluations__evaluation_id__config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_evidence_ethics_evaluations__evaluation_id__evidence_get: {
         parameters: {
             query: {
@@ -2612,7 +2980,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportKey"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -2755,6 +3127,40 @@ export interface operations {
             };
         };
     };
+    pause_evaluation_ethics_evaluations__evaluation_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     evaluation_predictions_ethics_evaluations__evaluation_id__predictions_get: {
         parameters: {
             query?: {
@@ -2861,12 +3267,48 @@ export interface operations {
             };
         };
     };
+    resume_evaluation_ethics_evaluations__evaluation_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Node.js 서버와 공유한 서비스 토큰 */
+                "X-Ethics-Service-Token"?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retry_evaluation_ethics_evaluations__evaluation_id__retry_post: {
         parameters: {
             query?: never;
             header?: {
                 /** @description Node.js 서버와 공유한 서비스 토큰 */
                 "X-Ethics-Service-Token"?: string | null;
+                /** @description Node.js가 확인한 사용자 ID (요청자·검토자 기록) */
+                "X-Ethics-Actor"?: string | null;
             };
             path: {
                 evaluation_id: string;
@@ -2956,7 +3398,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReportKey"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

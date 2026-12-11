@@ -1,7 +1,7 @@
 // 로그인. AUTH_MODE=dev는 개발용 사용자를 골라(비밀번호 없음), luxia는 LUXIA 로그인 토큰 쿠키를 확인해 우리 세션 토큰을 받는다.
 // 모드에 맞지 않는 로그인 경로는 등록하지 않는다
 import type { FastifyInstance } from "fastify";
-import { fetchLuxiaUserId, readCookie } from "../auth/luxia.ts";
+import type { LuxiaIdentity } from "../auth/luxia.ts";
 import { currentUser } from "../auth/plugin.ts";
 import { permissionsOf, type AuthUser } from "../auth/roles.ts";
 import { issueToken } from "../auth/session.ts";
@@ -13,7 +13,7 @@ function view(user: AuthUser) {
   return { id: user.id, name: user.name, roles: user.roles };
 }
 
-export function registerAuthRoutes(app: FastifyInstance, deps: { users: UserDirectory; auth: AuthConfig }): void {
+export function registerAuthRoutes(app: FastifyInstance, deps: { users: UserDirectory; auth: AuthConfig; identity?: LuxiaIdentity }): void {
   const { auth, users } = deps;
   const signIn = (user: AuthUser) => ({ ...issueToken(auth.sessionSecret, user.id, auth.sessionTtlMinutes), user: view(user) });
 
@@ -42,11 +42,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: { users: UserDire
       return signIn(user);
     });
   } else {
-    const { luxia } = auth;
+    const { identity } = deps;
     app.post("/api/auth/luxia-login", { config: { public: true } }, async (request) => {
-      const token = readCookie(request.headers.cookie, luxia.tokenCookie);
-      if (!token) throw new AppError(401, "luxia_login_required", "LUXIA 로그인이 없거나 만료됨");
-      const userId = await fetchLuxiaUserId(luxia, token);
+      if (!identity) throw new AppError(500, "internal_error", "LUXIA 확인이 설정되지 않음");
+      const userId = await identity.userOf(request.headers.cookie);
       const user = users.get(userId);
       if (!user) {
         request.log.warn({ userId }, "luxia login refused: not in users file");

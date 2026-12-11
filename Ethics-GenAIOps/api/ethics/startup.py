@@ -4,7 +4,7 @@
     ETHICS_RECOVER_ON_START  true(기본) | false   멈춘 평가 정리 여부
 
 /ethics의 평가는 엔진 프로세스 안의 스레드에서 돈다. 그래서 엔진은 프로세스 하나(작업자 1개)로
-실행해야 하고, 시작 직후 queued·running으로 남은 문서는 이전 프로세스에서 멈춘 것으로 본다.
+실행해야 하고, 시작 직후 queued·running·paused로 남은 문서는 이전 프로세스에서 멈춘 것으로 본다.
 """
 import os
 import traceback

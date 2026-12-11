@@ -31,6 +31,7 @@ export function VisibilityBadge({ visibility }: { visibility: string | null | un
 const STATUS_LABELS: Record<string, [string, string]> = {
   queued: ["대기", "b-mute"],
   running: ["실행 중", "b-plat"],
+  paused: ["일시정지", "b-mute"],
   completed: ["완료", "b-ok"],
   failed: ["실패", "b-bad"],
   cancelled: ["중단", "b-mute"],

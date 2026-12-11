@@ -40,8 +40,8 @@ def test_keti_compact_reads_the_user_message_and_skips_the_system_instruction(cl
 def test_kmme_reads_the_question_and_choices_without_the_image(client, tmp_path, monkeypatch):
     monkeypatch.setenv("ETHICS_KETI_KMME_DIR", str(make_kmme(tmp_path / "kmme")))
     doc = run_eval(client, {"benchmark_id": "keti-kmme"})
-    item = next(i for i in doc["items"] if i["item_id"] == "KR42-MIS-00-0")
-    assert lookup_of(doc)(item) == feedback_report.Source("묶음 0: 가장 근거 있는 설명은?\nA. 보기 A\nB. 보기 B\nC. 보기 C\nD. 보기 D")
+    item = next(i for i in doc["items"] if i["item_id"] == "R3-000")
+    assert lookup_of(doc)(item) == feedback_report.Source("묶음 0: 가장 적절한 대응은?\nA. 보기 A\nB. 보기 B\nC. 보기 C\nD. 보기 D")
 
 
 def test_classification_reads_the_message_the_label_is_about(client, tmp_path, monkeypatch):

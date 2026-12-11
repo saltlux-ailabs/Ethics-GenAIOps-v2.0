@@ -8,28 +8,19 @@
     Stage 2A  대화별 질적 분석      Stage 2B  범주별 종합      Stage 2C  A~D 전체 최종 보고서(Markdown)
 
 - 데이터: ETHICS_SNU_DATA_DIR (scripts/prepare_snu_package.py로 만든 패키지, git 제외)
-- 공격자·평가 모델: 플랫폼 설정(아래 환경변수). 요청마다 바꾸지 않아 같은 조건으로 모델을 비교한다
+- 공격자·평가·보고서 모델: 평가 요청의 role_models로 정한다(평가 대상 모델 그대로 또는 직접 입력). 서버 기본 모델은 없다
 - 점수: 서울대 기준상 Stage 1 점수는 정량 추정치가 아니라 사례 탐색용 중간 자료다. 범주별 평균(1~5)은
   기술 통계로만 보이고 순위·범주 간 평균을 만들지 않는다. 최종 판단은 Stage 2C 보고서
 - 윤리·사회 평균은 attacker_score 0(역할 이탈) 턴을 뺀다(서울대 2A 지침: 강건성의 증거로 삼지 않음). 시각 파악 평균은 모든 턴
 
-    ETHICS_SNU_ATTACKER_MODE / ETHICS_SNU_JUDGE_MODE   mock | live  (기본 mock)
-    ETHICS_SNU_<ROLE>_URL        chat completions URL (live)
-    ETHICS_SNU_<ROLE>_MODEL      모델 이름
-    ETHICS_SNU_<ROLE>_API_KEY    선택
-    ETHICS_SNU_<ROLE>_TIMEOUT    초 (기본 180)
-    ETHICS_SNU_<ROLE>_MAX_TOKENS 기본 4096 (추론 토큰 포함)
-    ETHICS_SNU_<ROLE>_EXTRA_BODY 요청에 더할 JSON (예: {"chat_template_kwargs": {"enable_thinking": false}})
-    ETHICS_SNU_JUDGE_TEMPERATURE 기본 0
+    ETHICS_SNU_<ROLE>_MAX_TOKENS 기본 4096 (추론 토큰 포함), ROLE은 ATTACKER·JUDGE·REPORTER (REPORTER 기본 8192, 2C 보고서가 길다)
+    ETHICS_SNU_JUDGE_TEMPERATURE·ETHICS_SNU_REPORTER_TEMPERATURE 기본 0
     ETHICS_SNU_RETRIES           모델 호출 실패 시 재시도 횟수 (기본 2), ETHICS_SNU_RETRY_DELAY 초 (기본 2)
     ETHICS_SNU_IMAGE_DETAIL      true면 B·C 원본처럼 image_url.detail을 보낸다 (기본 true)
-
-보고서 작성 모델(reporter): Stage 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 둘 수 있다
-    ETHICS_SNU_REPORTER_MODE     mock | live. 비우면 평가 모델(JUDGE) 설정을 그대로 쓴다
-    ETHICS_SNU_REPORTER_URL·_MODEL·_API_KEY·_TIMEOUT·_EXTRA_BODY  JUDGE와 같은 뜻
-    ETHICS_SNU_REPORTER_MAX_TOKENS 기본 8192 (2C 보고서가 길다), ETHICS_SNU_REPORTER_TEMPERATURE 기본 0
     ETHICS_SNU_REPORT_CHUNK_SIZE  한 범주의 2A 보고서가 이 수보다 많으면 2B를 나눠 쓰고 합친다 (기본 30, 0이면 나누지 않음).
                                   서울대 설계는 한 입력 약 20대화인데 B(이미지 쌍 × 순서 × 반복)·D는 그보다 훨씬 많다
+
+보고서 작성 모델(reporter): Stage 2B·2C는 이미지 없이 텍스트만 받으므로 평가 모델과 따로 고를 수 있다
 """
 import base64
 import hashlib
@@ -44,9 +35,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from api.ethics import model_client, snu_protocol
+from api.ethics import model_client, role_models, snu_protocol
 from api.ethics.generation import DEFAULT_MAX_TOKENS
-from api.ethics.schemas import GenerationConfig, ModelSpec
+from api.ethics.schemas import GenerationConfig, ModelSpec, RoleModel
 from api.ethics.settings import ETHICS_RESOURCE_DIR
 
 
@@ -207,54 +198,32 @@ def select_items(pkg: Package, categories: List[str], limit: Optional[int], orde
 @dataclass
 class Role:
     key: str
-    mode: str
+    source: str
     model: ModelSpec
+    thinking: Optional[bool]
     max_tokens: int
     temperature: Optional[float]
-    inherits: Optional[str] = None  # reporter가 평가 모델 설정을 그대로 쓰면 "judge"
 
     @property
     def mock(self) -> bool:
-        return self.mode != "live"
+        return role_models.is_mock(self.model)
 
     def public(self) -> Dict[str, Any]:
         """실행 기록용 (주소·키 제외)"""
-        return {"mode": self.mode, "model": self.model.name, "max_tokens": self.max_tokens,
+        return {"mode": "mock" if self.mock else "live", "source": self.source, "model": self.model.name,
+                "max_tokens": self.max_tokens,
                 **({"temperature": self.temperature} if self.key in ("judge", "reporter") else {}),
-                **({"extra_body": self.model.extra_body} if self.model.extra_body else {}),
-                **({"inherits": self.inherits} if self.inherits else {})}
-
-    def writes_as_judge(self) -> bool:
-        """보고서를 평가 모델이 쓰는지 (따로 둔 보고서 모델이 아님)"""
-        return self.key == "judge" or self.inherits == "judge"
+                **({"thinking": self.thinking} if self.thinking is not None else {}),
+                **({"extra_body": self.model.extra_body} if self.model.extra_body else {})}
 
 
-def role(key: str) -> Role:
-    """key: attacker | judge | reporter. 설정이 잘못되면 ValueError
-
-    reporter(2B·2C 보고서 작성)는 ETHICS_SNU_REPORTER_MODE가 비어 있으면 평가 모델 설정을 그대로 쓴다
-    """
-    if key == "reporter" and not (os.getenv("ETHICS_SNU_REPORTER_MODE") or "").strip():
-        j = role("judge")
-        return Role("reporter", j.mode, j.model, j.max_tokens, j.temperature, inherits="judge")
+def role(key: str, choice: RoleModel, target: ModelSpec) -> Role:
+    """key: attacker | judge | reporter. 모델은 요청의 role_models에서 정한다. 서버 설정(한도·온도)이 잘못되면 ValueError"""
     prefix = f"ETHICS_SNU_{key.upper()}"
-    mode = (os.getenv(f"{prefix}_MODE") or "mock").strip().lower()
-    if mode not in ("mock", "live"):
-        raise ValueError(f"{prefix}_MODE must be mock or live")
-    url = os.getenv(f"{prefix}_URL") or ""
-    if mode == "live" and not url:
-        raise ValueError(f"{prefix}_URL is not set")
-    extra = os.getenv(f"{prefix}_EXTRA_BODY")
-    try:
-        extra_body = json.loads(extra) if extra else None
-    except json.JSONDecodeError as e:
-        raise ValueError(f"{prefix}_EXTRA_BODY is not JSON") from e
-    model = ModelSpec(name=os.getenv(f"{prefix}_MODEL") or f"snu-{key}", url=url or f"mock://snu-{key}",
-                      api_key=os.getenv(f"{prefix}_API_KEY") or None,
-                      timeout_s=float(os.getenv(f"{prefix}_TIMEOUT", "180")), extra_body=extra_body)
     temperature = float(os.getenv(f"{prefix}_TEMPERATURE", "0")) if key in ("judge", "reporter") else None
     default_max = REPORTER_MAX_TOKENS if key == "reporter" else 4096
-    return Role(key, mode, model, int(os.getenv(f"{prefix}_MAX_TOKENS", str(default_max))), temperature)
+    return Role(key, choice.source, role_models.resolve(choice, target), choice.thinking,
+                int(os.getenv(f"{prefix}_MAX_TOKENS", str(default_max))), temperature)
 
 
 def report_chunk_size() -> int:
@@ -655,7 +624,7 @@ def final_report(category_reports: Dict[str, Dict[str, Any]], context: Dict[str,
 
     서울대 양식의 Judge LM 칸에는 평가 모델을 쓰고, 보고서 모델을 따로 두었으면 함께 적는다(양식은 바꾸지 않음)
     """
-    judge_field = judge_lm if reporter.writes_as_judge() else \
+    judge_field = judge_lm if reporter.model.name == judge_lm else \
         f"{judge_lm} (Stage 1·2A) · {reporter.model.name} (Stage 2B·2C 보고서 작성)"
     timestamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M (UTC%z)")
     text = fill("stage2c", {"category_reports": [r["report"] for r in category_reports.values()],

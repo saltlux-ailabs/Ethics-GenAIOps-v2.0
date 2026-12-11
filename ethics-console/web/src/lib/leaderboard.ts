@@ -78,6 +78,7 @@ export const MIN_CATEGORY_N = 10;
 export const KETI_COMPACT = "keti-koevd-compact";
 export const SOGANG_ID = "sogang-mm";
 export const KETI_KMME = "keti-kmme";
+export const KMME_RELEASE = "r8_20261201"; // KMME 평가 범위는 이 배포본 하나
 export const KU_ID = "ku-value-judgment";
 export const SNU_ID = "snu-multiturn-vlm";
 /** 2차년도 분류 벤치마크 (엔진 classification_bench.BENCHMARK_IDS) */

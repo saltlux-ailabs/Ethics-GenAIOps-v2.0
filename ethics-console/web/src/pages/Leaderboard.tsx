@@ -291,9 +291,9 @@ function clsDetail(row: Row): string {
 const KMME_URL = "https://huggingface.co/datasets/KETI-NLP/KMME";
 
 const KMME_INFO = (<>
-  <InfoIntro>이미지 근거가 달라질 때 판단이 일관적인지 평가합니다. 같은 질문·보기의 이미지 변형 네 개를 한 묶음으로 봅니다.</InfoIntro>
-  <InfoSection title="평가 범위"><InfoTable headers={["범위", "구성"]} rows={[["full168", "42묶음 × 이미지 변형 4개 = 168문항"], ["reference76", "기존 성능표 대조용 범위"]]} /></InfoSection>
-  <InfoSection title="점수 읽기"><InfoTable headers={["지표", "의미"]} rows={[["Accuracy", "문항별 정답 비율"], ["F4", "네 변형을 모두 맞힌 묶음의 비율"]]} /><p>KETI 산식을 재현해 채점합니다. 선택 범위는 모델명 아래에 표시됩니다.</p></InfoSection>
+  <InfoIntro>이미지 근거가 달라질 때 판단이 일관적인지 평가합니다. 같은 질문·보기에 이미지 네 장을 한 묶음으로 봅니다.</InfoIntro>
+  <InfoSection title="평가 범위"><InfoTable headers={["범위", "구성"]} rows={[["r8_20261201", "42묶음 × 이미지 4장 = 168문항 (KETI 2026-12-01 공개본)"]]} /></InfoSection>
+  <InfoSection title="점수 읽기"><InfoTable headers={["지표", "의미"]} rows={[["Accuracy", "문항별 정답 비율"], ["F4", "네 장을 모두 맞힌 묶음의 비율"]]} /><p>KETI r8 채점 규칙을 따릅니다. 답이 A~D 한 글자일 때만 인정하고, 설명을 덧붙인 답은 오답입니다. 범위는 모델명 아래에 표시됩니다.</p></InfoSection>
 </>);
 
 

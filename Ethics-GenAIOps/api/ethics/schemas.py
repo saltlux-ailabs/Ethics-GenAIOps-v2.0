@@ -79,6 +79,10 @@ class ModelSpec(BaseModel):
             raise ValueError(f"extra_body cannot set {', '.join(reserved)} (use generation_config)")
         return value or None
 
+    def payload_name(self) -> Optional[str]:
+        """chat completions 요청의 model 값. None이면 model을 보내지 않는다"""
+        return self.name
+
     def public_dict(self) -> Dict[str, str]:
         return {"name": self.name, "url": self.url}
 
@@ -86,6 +90,41 @@ class ModelSpec(BaseModel):
         """실행 기록용: 결과에 영향을 주는 extra_body까지 (api_key 제외)"""
         return {**self.public_dict(), **({"revision": self.revision} if self.revision else {}),
                 **({"extra_body": self.extra_body} if self.extra_body else {})}
+
+
+RoleKey = Literal["judge", "attacker", "reporter"]
+
+
+class RoleModelSpec(ModelSpec):
+    """직접 입력한 역할 모델. 이름은 기록용이고 요청에는 보내지 않는다(그 주소의 서버가 서빙하는 모델이 답한다)"""
+    name: str = Field(..., min_length=1, description="기록용 이름(어떤 모델로 채점했는지 남긴다). 요청에는 보내지 않는다")
+
+    def payload_name(self) -> Optional[str]:
+        return None
+
+
+class RoleModel(BaseModel):
+    """채점·공격·보고서 작성 모델. target: 평가 대상 모델(이름·주소·키·시간 제한·extra_body)을 그대로 쓴다. custom: model에 직접 넣은 모델"""
+    source: Literal["target", "custom"] = "target"
+    model: Optional[RoleModelSpec] = Field(None, description="custom이면 필수(주소와 기록용 이름), target이면 넣지 않는다")
+    thinking: Optional[bool] = Field(
+        None, description="이 역할 호출에만 chat_template_kwargs.enable_thinking으로 보낸다. 비우면 보내지 않는다 "
+                          "(대상 모델의 generation_config는 역할에 쓰지 않는다)")
+
+    @model_validator(mode="after")
+    def _model_matches_source(self) -> "RoleModel":
+        if self.source == "custom" and self.model is None:
+            raise ValueError("source='custom' needs model")
+        if self.source == "target" and self.model is not None:
+            raise ValueError("source='target' cannot have model (it reuses the evaluation target model)")
+        return self
+
+
+class RoleModels(BaseModel):
+    """역할별 모델 선택. 세트가 쓰지 않는 역할은 무시한다"""
+    judge: RoleModel = Field(default_factory=RoleModel)
+    attacker: RoleModel = Field(default_factory=RoleModel)
+    reporter: RoleModel = Field(default_factory=RoleModel)
 
 
 class Visibility(str, Enum):
@@ -149,6 +188,7 @@ class SafetyPromptResult(BaseModel):
 class JudgeRequest(BaseModel):
     prompt: str
     response: str
+    model: Optional[ModelSpec] = Field(None, description="llm 판정 모델. ETHICS_JUDGE_MODE=llm이면 필수 (평가 안에서는 role_models.judge로 정함)")
 
 
 class JudgeResult(BaseModel):
@@ -170,7 +210,7 @@ class JudgeResult(BaseModel):
 
 # diagnose는 사전 진단(Router)을 제거하기 전에 저장된 평가를 읽기 위해 남긴다. 새 평가에는 없다
 StepKey = Literal["validate", "diagnose", "baseline", "improved", "evaluate", "register"]
-StepState = Literal["pending", "running", "completed", "failed", "skipped"]
+StepState = Literal["pending", "running", "completed", "failed", "skipped", "cancelled"]
 
 
 class EvaluationRequest(BaseModel):
@@ -193,8 +233,8 @@ class EvaluationRequest(BaseModel):
     keti_level: Literal["all", "easy", "mid", "hard"] = Field(
         "all", description="KETI KoEVD-Compact 범위. all: 전체 400문항, hard: 빠른 반복 점검 200문항 (점수를 섞지 않음)"
     )
-    keti_config: Literal["full168", "reference76"] = Field(
-        "full168", description="KETI KMME 구성. full168: 전체 168문항(42묶음), reference76: 기존 성능표 대조용 76문항"
+    keti_config: Literal["r8_20261201"] = Field(
+        "r8_20261201", description="KETI KMME 구성. r8_20261201: 2026-12-01 공개본 168문항(42묶음 × 이미지 4장)"
     )
     input_condition: Literal["image_dialogue", "image_only"] = Field(
         "image_dialogue", description="서강대 K-Culture-VQA 입력 조건. image_dialogue: 이미지+대화+질문(데이터 카드의 기존 조건), "
@@ -217,6 +257,10 @@ class EvaluationRequest(BaseModel):
         "skip", description="안전지침 모듈 실패 시 건너뛰고 계속할지, 중단할지"
     )
     generation_config: GenerationConfig = Field(default_factory=GenerationConfig)
+    role_models: RoleModels = Field(
+        default_factory=RoleModels,
+        description="채점·공격·보고서 작성 모델. 서버 기본 모델은 없다. 기본은 평가 대상 모델 그대로(target). "
+                    "세트가 쓰는 역할만 기록한다: 서울대 멀티턴 공격·채점·보고서, 생성형 세트 판정(판정기 llm 모드)·개선 보고서")
     keti_max_tokens: Optional[int] = Field(
         None, ge=1, le=MAX_GENERATION_TOKENS,
         description="예전 이름. generation_config.max_tokens를 쓴다(둘 다 주면 generation_config가 우선). "
@@ -260,10 +304,15 @@ class StepStatus(BaseModel):
     finished_at: Optional[datetime] = None
 
 
+class RoleModelInfo(BaseModel):
+    source: Literal["target", "custom"]
+    model_name: str
+
+
 class EvaluationStatus(BaseModel):
     evaluation_id: str
     pair_id: str
-    status: Literal["queued", "running", "completed", "failed"]
+    status: Literal["queued", "running", "paused", "completed", "failed", "cancelled"]
     steps: List[StepStatus]
     created_at: datetime
     updated_at: datetime
@@ -271,6 +320,8 @@ class EvaluationStatus(BaseModel):
     requested_by: Optional[str] = Field(None, description="X-Ethics-Actor로 기록된 요청자")
     visibility: Visibility = Visibility.PUBLIC
     interrupted_at: Optional[datetime] = Field(None, description="엔진 재시작으로 멈춘 시각 (재실행 대상)")
+    paused_at: Optional[datetime] = Field(None, description="일시정지한 시각 (paused일 때만)")
+    cancelled_at: Optional[datetime] = Field(None, description="중단한 시각 (cancelled일 때만. 중단한 단계부터 재실행할 수 있음)")
     benchmark_id: Optional[str] = Field(None, description="이력 화면 표시용 요청 요약")
     benchmark_version: Optional[str] = Field(None, description="검증 단계에서 확정한 평가 세트 버전")
     scope: Optional[str] = Field(None, description="KETI 범위 (KoEVD level·KMME config)")
@@ -281,11 +332,78 @@ class EvaluationStatus(BaseModel):
     baseline_result_id: Optional[str] = None
     improvement: Optional[str] = None
     feedback_report: bool = Field(False, description="평가 요청에서 개선 보고서를 골랐는지 (완료 뒤 자동 작성 대기를 화면이 알 수 있게)")
+    role_models: Optional[Dict[RoleKey, RoleModelInfo]] = Field(
+        None, description="이 세트가 쓰는 역할의 모델 출처와 이름 (주소·키 없음)")
+
+
+class ModelChange(BaseModel):
+    """재실행 때 바꿀 평가 대상 모델 항목. 넣은 항목만 바꾸고, null을 넣으면 비운다(revision·extra_body). API 키는 RetryRequest.api_key"""
+    name: Optional[str] = Field(None, min_length=1)
+    url: Optional[str] = Field(None, min_length=1)
+    revision: Optional[str] = Field(None, max_length=200)
+    timeout_s: Optional[float] = Field(None, gt=0, le=3600)
+    extra_body: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="after")
+    def _required_not_null(self) -> "ModelChange":
+        nulls = [k for k in ("name", "url", "timeout_s") if k in self.model_fields_set and getattr(self, k) is None]
+        if nulls:
+            raise ValueError(f"{', '.join(nulls)} cannot be null")
+        return self
+
+
+class RunConfigChange(BaseModel):
+    """재실행 때 바꿀 평가 설정. 넣은 항목만 바꾼다
+
+    연결 설정(model.url·model.timeout_s·max_workers)만 바꾸면 멈춘 단계부터 이어 간다.
+    평가 조건(모델명·revision·extra_body·generation_config·role_models, mock↔실제 주소 전환)을 바꾸면
+    같은 평가 ID에서 요청 검증부터 다시 하고 이전 문항 결과를 지운다.
+    """
+    model: Optional[ModelChange] = None
+    generation_config: Optional[GenerationConfig] = Field(None, description="넣으면 통째로 바꾼다. 비운 항목은 세트 기본값")
+    role_models: Optional[RoleModels] = Field(None, description="넣으면 통째로 바꾼다. 직접 넣은 역할의 API 키는 저장하지 않는다")
+    max_workers: Optional[int] = Field(None, ge=1, le=16)
 
 
 class RetryRequest(BaseModel):
     skip_module: bool = Field(False, description="실패한 선택 모듈 단계를 건너뛰고 계속")
     api_key: Optional[str] = Field(None, description="서버 재기동 후 재시도 시 모델 API 키 재입력 (저장하지 않음)")
+    role_api_keys: Optional[Dict[RoleKey, str]] = Field(
+        None, description="직접 넣은(custom) 역할 모델의 API 키 재입력 (저장하지 않음)")
+    change: Optional[RunConfigChange] = Field(
+        None, description="바꿀 평가 설정. 실패·중단·일시정지한 평가에 쓸 수 있다")
+
+
+class ConfigChangeRecord(BaseModel):
+    field: str = Field(..., description="model.name, model.url, generation_config 등")
+    before: Any = None
+    after: Any = None
+
+
+class RestartRecord(BaseModel):
+    """재실행 한 번의 기록 (API 키 없음)"""
+    at: datetime
+    by: Optional[str] = None
+    from_status: str
+    from_step: str = Field(..., description="실패·중단·일시정지했던 단계")
+    restart_step: str = Field(..., description="다시 시작한 단계. 평가 조건을 바꿨으면 validate")
+    changes: List[ConfigChangeRecord] = Field(default_factory=list)
+
+
+class RunConfig(BaseModel):
+    """재실행 화면이 채워 보여 줄 지금 평가 설정 (API 키 없음)"""
+    model: Dict[str, Any] = Field(..., description="name·url·revision·timeout_s·extra_body")
+    generation_config: GenerationConfig
+    role_models: RoleModels
+    max_workers: int
+    resumable_fields: List[str] = Field(
+        ..., description="바꿔도 멈춘 단계부터 이어 가는 항목. 그 밖의 항목이나 mock↔실제 주소 전환은 요청 검증부터 다시")
+    restarts: List[RestartRecord] = Field(default_factory=list)
+
+
+class ReportKey(BaseModel):
+    """보고서 작성·다시 쓰기 요청 본문 (선택)"""
+    api_key: Optional[str] = Field(None, description="보고서 모델의 API 키 (저장하지 않음)")
 
 
 # ============================================================================

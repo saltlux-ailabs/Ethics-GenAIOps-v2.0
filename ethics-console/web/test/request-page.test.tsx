@@ -278,7 +278,7 @@ describe("EvaluationRequestPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /KMME/ }));
-    fireEvent.click(screen.getByRole("radio", { name: "reference76", description: "(기존 성능표 대조)" }));
+    expect(screen.queryByRole("radio", { name: "reference76" })).toBeNull(); // r8 하나뿐이라 범위 선택이 없다
     expect(screen.queryByRole("region", { name: "KoEVD-Compact 설정" })).toBeNull();
     const summary = screen.getByRole("complementary", { name: "실행 요약" });
     expect(within(summary).getByText("KoEVD-Compact")).toBeTruthy();
@@ -287,7 +287,6 @@ describe("EvaluationRequestPage", () => {
     expect(screen.queryByRole("region", { name: "KMME 설정" })).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>("hard").checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Multimodal VLM" }));
-    expect(screen.getByRole<HTMLInputElement>("radio", { name: "reference76" }).checked).toBe(true);
     chooseImprovement();
     fireEvent.click(screen.getByLabelText("내부"));
     rejectBenchmark = "keti-kmme";
@@ -299,8 +298,9 @@ describe("EvaluationRequestPage", () => {
       .toBe("/history/runs?run=ev-keti-koevd-compact");
     expect(posted).toMatchObject([
       { model: { name: "batch-model" }, visibility: "internal", benchmark_id: "keti-koevd-compact", keti_level: "hard" },
-      { model: { name: "batch-model" }, visibility: "internal", benchmark_id: "keti-kmme", keti_config: "reference76" },
+      { model: { name: "batch-model" }, visibility: "internal", benchmark_id: "keti-kmme" },
     ]);
+    expect(posted[1]).not.toHaveProperty("keti_config");
     rejectBenchmark = undefined;
     fireEvent.click(retry);
     await waitFor(() => expect(posted).toHaveLength(3));

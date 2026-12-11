@@ -1,0 +1,7 @@
+{
+  "_comment": "AUTH_MODE=luxia에서 기본 역할에 더할 역할. LUXIA 계정은 누구나 LUXIA_DEFAULT_ROLES(기본 viewer,requester: 열람·평가 요청)로 들어오므로, 여기에는 승인자·관리자처럼 더 필요한 사람만 적는다(LUXIA_DEFAULT_ROLES=none이면 이 표에 있는 계정만 들어온다). setup.sh가 빈 luxia-users.json을 만들고, 실제 계정이 들어가므로 커밋하지 않는다. id는 LUXIA_USER_ID_FIELD 값(기본 email)이고 이메일은 소문자로 적는다. 역할: viewer 열람, requester 평가 요청, approver 남의 내부 결과 열람·승인, admin 전체",
+  "users": [
+    { "id": "approver@example.com", "name": "승인자 예시", "roles": ["approver"] },
+    { "id": "admin@example.com", "name": "관리자 예시", "roles": ["admin"] }
+  ]
+}

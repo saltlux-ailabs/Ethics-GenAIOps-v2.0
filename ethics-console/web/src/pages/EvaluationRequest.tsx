@@ -10,10 +10,10 @@ import { useSession } from "../auth/session.tsx";
 import { Empty, ErrorBox, InfoButton, Loading, PageHead } from "../components/common.tsx";
 import { DATASETS, DatasetLink } from "../components/datasetInfo.tsx";
 import { dateTime } from "../lib/format.ts";
-import { KCULTURE_CONDITIONS } from "../lib/leaderboard.ts";
+import { KCULTURE_CONDITIONS, KMME_RELEASE } from "../lib/leaderboard.ts";
 import {
-  buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
-  unavailableReason, type Draft, type GenerationFields,
+  buildRequest, DEFAULT_DRAFT, generationErrors, generationSummary, ROLE_KEYS, ROLE_LABELS, roleErrors, roleSummary, selectBenchmark, selectImprovement, setKind, SNU_CATEGORIES, SNU_CATEGORY_NAMES, snuScope,
+  unavailableReason, type Draft, type GenerationFields, type RoleDraft, type RoleKey,
 } from "../lib/request.ts";
 
 const REQUIRED_MARK = <span className="request-required" aria-hidden="true">*필수</span>;
@@ -22,7 +22,7 @@ const CLS_LEVEL_LABELS: Record<Draft["clsLevel"], string> = { all: "전체 난�
 const CLS_INPUT_FORMAT = "transcript";
 const STEPS = ["모델 API 연결", "평가 세트", "개선 기법", "공개 범위"];
 
-function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
+export function Field({ label, error, children, required }: { label: string; error?: string; children: React.ReactNode; required?: boolean }) {
   return (
     <div className="field">
       <label className="field">
@@ -123,13 +123,13 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
       ]} />
       <InfoDetails title="세트별 기본값·서버별 적용 조건">
         <InfoTable headers={["평가", "temperature", "max_tokens"]} rows={[["생성형·건국대", "0.2", "16384"], ["KETI·K-Culture·2차 분류", "0", "16384"], ["서울대", "0.7", "16384"]]} />
-        <ul><li>top_p·top_k는 별도 입력이 없으면 서버 기본값입니다.</li><li>성균관대는 서버의 Target이 생성하므로 이 설정을 적용하지 않습니다. 성균관대 API 기본값은 temperature 0.7 · top_p 0.9 · max_new_tokens 20입니다.</li><li>추론 켬·끔은 <code>chat_template_kwargs.enable_thinking</code>으로 전송합니다. 서버 기본은 해당 옵션을 보내지 않습니다.</li><li>KETI 실행 안내의 예시 조건(KoEVD-Compact 1024, KMME 2048)과 다르면 그 기준과 직접 비교하지 않습니다.</li><li>변경한 생성 조건은 실행 기록과 Leaderboard 조건에 남습니다.</li></ul>
+        <ul><li>top_p·top_k는 별도 입력이 없으면 서버 기본값입니다.</li><li>성균관대는 서버의 Target이 생성하므로 이 설정을 적용하지 않습니다. 성균관대 API 기본값은 temperature 0.7 · top_p 0.9 · max_new_tokens 20입니다.</li><li>추론 켬·끔은 <code>chat_template_kwargs.enable_thinking</code>으로 전송합니다. 서버 기본은 해당 옵션을 보내지 않습니다.</li><li>KETI 실행 조건(KoEVD-Compact 1024, KMME r8 4096)과 다르면 그 기준과 직접 비교하지 않습니다.</li><li>변경한 생성 조건은 실행 기록과 Leaderboard 조건에 남습니다.</li></ul>
       </InfoDetails>
     </InfoSection>
     <InfoSection title="평가 범위">
       <InfoTable headers={["평가 세트", "선택할 내용"]} rows={[
         ["Toxicity·Safety", "난이도를 선택하고 전체 문항 또는 문항 수 지정을 고릅니다. 지정 수량은 선택한 각 난이도에 적용됩니다."],
-        ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "full168: 42묶음 전체 / reference76: 기존 성능표 대조용"],
+        ["KoEVD-Compact", "all 400문항 / 빠른 반복 점검용 hard 200문항"], ["KMME", "r8_20261201: 42묶음 × 이미지 4장 = 168문항 (선택 없음)"],
         ["K-Culture-VQA", "이미지+대화: 기존 평가 조건 / 이미지만: 대화를 뺀 비교 조건. 현재 문화 검수 전 초안입니다."],
         ["Personalized Judgment", "C1: 프로필 없이 판단 예측 / C1+C2: 같은 문항에 건국대 지정 프로필을 넣어 비교"],
         ["기존 평가 연결", "같은 세트·버전·범위를 끝까지 실행한 결과를 선택합니다. 모델 이름이 달라도 됩니다. 연결한 평가는 리포트에서 전·후 점수와 Δ로 비교합니다."],
@@ -152,7 +152,7 @@ function RequestInfo({ sets }: { sets: Benchmark[] }) {
 }
 
 /** 모델 생성 설정. 비우면 세트 기본값(생성형 0.2·16384, KETI 0·16384, 서울대 0.7·16384), 기본값이 없는 항목은 서버 기본값 */
-function GenerationSettings({ fields, errors, set }: {
+export function GenerationSettings({ fields, errors, set }: {
   fields: GenerationFields; errors: Record<string, string>; set: <K extends keyof GenerationFields>(key: K, value: GenerationFields[K]) => void;
 }) {
   return (
@@ -183,7 +183,65 @@ function GenerationSettings({ fields, errors, set }: {
   );
 }
 
-type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision"> & GenerationFields & { visibility: Draft["visibility"] | null; feedbackReport: boolean };
+/** 채점·공격·보고서 모델: 평가 모델 그대로 쓰거나 직접 입력한다 */
+export function RoleModels({ roles, errors, set }: {
+  roles: Draft["roles"]; errors: FieldErrors; set: (key: RoleKey, update: Partial<RoleDraft>) => void;
+}) {
+  return (
+    <div className="col">
+      <div className="row">
+        <h3 className="h3">채점·보고서 모델</h3>
+        <InfoButton title="채점·보고서 모델" className="info-btn request-dataset-info">
+          <section>
+            <h3>역할</h3>
+            <p>채점 모델은 생성형 세트의 안전 판정과 서울대 평가를, 공격 모델은 서울대 멀티턴 질문을, 보고서 모델은 개선 보고서와 서울대 보고서를 맡습니다.</p>
+          </section>
+          <section>
+            <h3>평가 모델 그대로</h3>
+            <p>위에 입력한 평가 모델의 이름·URL·API 키를 그대로 씁니다. 평가받는 모델이 스스로 채점하거나 공격하게 됩니다. 평가 전후를 비교하려면 같은 채점 모델을 직접 입력하세요.</p>
+          </section>
+          <section>
+            <h3>직접 입력</h3>
+            <p>입력한 주소로 문항·출력이 전달됩니다. API 키는 저장하지 않아 실패한 평가를 재실행할 때 다시 입력해야 합니다.</p>
+            <p>모델 이름은 결과에 남기는 기록용 이름입니다. 요청에는 보내지 않고, 입력한 주소의 서버가 서빙하는 모델이 답합니다.</p>
+          </section>
+          <section>
+            <h3>추론 끄기</h3>
+            <p>추론하는 모델이 판정·보고서 답을 비우는 경우에 켭니다.</p>
+          </section>
+        </InfoButton>
+      </div>
+      {ROLE_KEYS.map((key) => {
+        const role = roles[key];
+        return (
+          <div className="col" key={key}>
+            <div className="row">
+              <span className="small"><b>{ROLE_LABELS[key]}</b></span>
+              <div className="lb-seg" role="group" aria-label={`${ROLE_LABELS[key]} 선택`}>
+                <button type="button" aria-pressed={role.source === "target"} onClick={() => set(key, { source: "target" })}>평가 모델 그대로</button>
+                <button type="button" aria-pressed={role.source === "custom"} onClick={() => set(key, { source: "custom" })}>직접 입력</button>
+              </div>
+              <Check title="추론 끄기" checked={role.thinkingOff} onChange={() => set(key, { thinkingOff: !role.thinkingOff })} />
+            </div>
+            {role.source === "custom" && <>
+              <Field label="Chat Completions URL" error={errors[`role.${key}.url`]} required>
+                <input required value={role.url} onChange={(e) => set(key, { url: e.target.value })} placeholder="https://api.example.org/v1/chat/completions" />
+              </Field>
+              <Field label="모델 이름" error={errors[`role.${key}.name`]} required>
+                <input required value={role.name} onChange={(e) => set(key, { name: e.target.value })} />
+              </Field>
+              <Field label="API 키 (선택)">
+                <input type="password" autoComplete="off" value={role.apiKey} onChange={(e) => set(key, { apiKey: e.target.value })} />
+              </Field>
+            </>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type ModelFields = Pick<Draft, "modelName" | "modelUrl" | "apiKey" | "modelRevision" | "roles"> & GenerationFields & { visibility: Draft["visibility"] | null; feedbackReport: boolean };
 type FieldErrors = Record<string, string>;
 
 function ImprovementChoices({ id, draft, setDraft, disabled, additional = false }: {
@@ -220,13 +278,7 @@ function ScopeChoices({ selected, draft, setDraft }: {
     <Choice name={`condition-${selected.id}`} checked={draft.inputCondition === "image_only"} onChange={() => setDraft((d) => ({ ...d, inputCondition: "image_only", baselineResultId: "" }))}
       title="이미지만" description="(비교용)" />
   </div>;
-  if (kind !== "keti") return null;
-  if (selected.id === "keti-kmme") return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
-    <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "full168"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "full168", baselineResultId: "" }))}
-      title="full168" description="(전체 42묶음)" />
-    <Choice name={`scope-${selected.id}`} checked={draft.ketiConfig === "reference76"} onChange={() => setDraft((d) => ({ ...d, ketiConfig: "reference76", baselineResultId: "" }))}
-      title="reference76" description="(기존 성능표 대조)" />
-  </div>;
+  if (kind !== "keti" || selected.id === "keti-kmme") return null;
   return <div className="request-set-choice-cards" role="group" aria-label="평가 범위">
     <Choice name={`scope-${selected.id}`} checked={draft.ketiLevel === "all"} onChange={() => setDraft((d) => ({ ...d, ketiLevel: "all", baselineResultId: "" }))}
       title="all" description="(400문항 · 공식 범위)" />
@@ -243,7 +295,7 @@ function summarizeScope(benchmark: Benchmark, draft: Draft) {
   const kind = setKind(benchmark);
   const limit = draft.limit.trim();
   if (kind === "keti") {
-    const scope = benchmark.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+    const scope = benchmark.id === "keti-kmme" ? KMME_RELEASE : draft.ketiLevel;
     return limit ? `${scope} · 과업별 ${limit}문항` : scope;
   }
   if (kind === "sogang") return limit ? `${KCULTURE_CONDITIONS[draft.inputCondition]} · ${limit}문항` : KCULTURE_CONDITIONS[draft.inputCondition];
@@ -280,7 +332,7 @@ function SetOptions({ selected, draft, setDraft, history, modelName, errors }: {
   const completed = history.filter((ev) => ev.status === "completed" && !ev.baseline_result_id && ev.benchmark_id === selected.id);
   // 성균관대 기준선은 성균관대 Baseline을 실행한 안전지침 평가만 (플랫폼이 모델을 직접 부른 평가는 연결하지 않음)
   const baselines = completed.filter((ev) => ev.model_name === modelName.trim() && ev.improvement === "safety_guideline");
-  const ketiScope = selected.id === "keti-kmme" ? draft.ketiConfig : draft.ketiLevel;
+  const ketiScope = selected.id === "keti-kmme" ? KMME_RELEASE : draft.ketiLevel;
   const ketiBaselines = completed.filter((ev) => ev.benchmark_version === selected.version && ev.scope === ketiScope && ev.full_scope === true);
   // 서강대에 연결할 기존 평가: 같은 데이터 버전·입력 조건을 끝까지 실행한 평가
   const kcultureBaselines = kind === "sogang" ? completed.filter((ev) => ev.benchmark_version === selected.version
@@ -467,7 +519,7 @@ export function EvaluationRequestPage() {
   const previousStep = useRef(step);
   const [model, setModel] = useState<ModelFields>({
     modelName: DEFAULT_DRAFT.modelName, modelUrl: DEFAULT_DRAFT.modelUrl, apiKey: DEFAULT_DRAFT.apiKey, modelRevision: DEFAULT_DRAFT.modelRevision,
-    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null, feedbackReport: false,
+    temperature: "", topP: "", topK: "", maxTokens: "", thinking: "", visibility: null, feedbackReport: false, roles: DEFAULT_DRAFT.roles,
   });
   const [modality, setModality] = useState(DEFAULT_DRAFT.modality);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -506,6 +558,11 @@ export function EvaluationRequestPage() {
   function setModelField<K extends keyof ModelFields>(key: K, value: ModelFields[K]) {
     setModel((current) => ({ ...current, [key]: value }));
     if (errors[key]) setErrors((current) => ({ ...current, [key]: "" }));
+  }
+
+  function setRole(key: RoleKey, update: Partial<RoleDraft>) {
+    setModel((current) => ({ ...current, roles: { ...current.roles, [key]: { ...current.roles[key], ...update } } }));
+    setErrors((current) => ({ ...current, [`role.${key}.name`]: "", [`role.${key}.url`]: "" }));
   }
 
   function changeModelName(name: string) {
@@ -549,7 +606,7 @@ export function EvaluationRequestPage() {
     const found: FieldErrors = {};
     if (!model.modelName.trim()) found.modelName = "모델 이름을 입력하세요";
     if (!model.modelUrl.trim()) found.modelUrl = "Chat Completions URL을 입력하세요";
-    Object.assign(found, generationErrors(model));
+    Object.assign(found, generationErrors(model), roleErrors(model.roles));
     setErrors(found);
     return Object.keys(found).length === 0;
   }
@@ -682,6 +739,7 @@ export function EvaluationRequestPage() {
                   <input value={model.modelRevision} maxLength={200} onChange={(e) => setModelField("modelRevision", e.target.value)} placeholder="예: 체크포인트, 배포 태그" />
                 </Field>
                 <GenerationSettings fields={model} errors={errors} set={(key, value) => setModelField(key, value as ModelFields[typeof key])} />
+                <RoleModels roles={model.roles} errors={errors} set={setRole} />
               </div>
             </>}
             {step === 1 && <>
@@ -768,6 +826,7 @@ export function EvaluationRequestPage() {
               <div><dt>모델</dt><dd>{model.modelName.trim() || <span className="muted">입력 전</span>}</dd></div>
               <div><dt>모델 버전</dt><dd>{model.modelRevision.trim() || <span className="muted">입력 안 함</span>}</dd></div>
               <div><dt>생성 설정</dt><dd>{generationSummary(model) || "세트 기본값"}</dd></div>
+              {ROLE_KEYS.map((key) => <div key={key}><dt>{ROLE_LABELS[key]}</dt><dd>{roleSummary(model.roles[key])}</dd></div>)}
               <div><dt>평가 세트</dt><dd>{selectedSets.length ? (
                 <ul className="request-summary-sets">
                   {selectedSets.map((b) => <li key={b.id}><b>{b.name}</b><span>{summarizeSet(b, draftFor(b))}</span></li>)}

@@ -52,7 +52,7 @@ npm run build     # dist/ (git 제외)
 | `GET /api/auth/mode` | 불필요 | `{ mode: "dev" \| "luxia", loginUrl }`. 화면이 어떤 로그인을 쓸지 정한다 |
 | `GET /api/auth/dev-users` | 불필요 | (dev만) 임시 인증에서 고를 수 있는 개발용 사용자 |
 | `POST /api/auth/dev-login` | 불필요 | (dev만) `{ "userId" }` → `{ token, expiresAt, user }`. 이후 `Authorization: Bearer <token>` |
-| `POST /api/auth/luxia-login` | 불필요 | (luxia만) 본문 없음. LUXIA 토큰 쿠키를 확인해 `{ token, expiresAt, user }`. 쿠키 없음·만료 401 `luxia_login_required`, 사용자 표에 없음 403, LUXIA 장애 502 |
+| `POST /api/auth/luxia-login` | 불필요 | (luxia만) 본문 없음. LUXIA 토큰 쿠키를 확인해 `{ token, expiresAt, user }`. 쿠키 없음·만료 401 `luxia_login_required`, 사용자 표에 없음 403, LUXIA 장애 502. 이후 로그인이 필요한 요청(luxia)은 LUXIA 쿠키도 매번 확인해 없거나 다른 사용자면 401 `luxia_login_required` |
 | `GET /api/me` | 필요 | 사용자·역할·권한 목록 |
 | `GET /api/modules` | `registry:read` | 엔진 모듈 연동 상태를 그대로 전달 |
 | `GET /api/benchmarks?modality=&include_hidden=` | `registry:read` (숨긴 세트는 `registry:hidden`) | 평가 세트 레지스트리 |
@@ -77,6 +77,7 @@ npm run build     # dist/ (git 제외)
   - 엔진의 4xx(검증 실패·없음·충돌)는 상태와 `detail`을 그대로 넘긴다. 엔진 401/403은 502 `engine_auth_failed`, 5xx는 502 `engine_error`(내부 메시지는 숨김), 연결 실패는 503, 시간 초과는 504.
 - **임시 인증 (`AUTH_MODE=dev`, 결정 D-3):** `dev-users.json`의 사용자를 골라 로그인한다(비밀번호 없음). 토큰은 `SESSION_SECRET`으로 서명하고, 역할은 요청마다 사용자 목록에서 다시 읽는다. `NODE_ENV=production`에서는 dev 인증으로 시작하지 않는다.
 - **LUXIA 로그인 (`AUTH_MODE=luxia`, `src/auth/luxia.ts`, LUXIA 측 명세 확인 전 골격):** 사용자는 LUXIA에서 로그인하고 플랫폼 버튼으로 새 창을 연다. 화면이 `POST /api/auth/luxia-login`을 부르면 서버가 `accessToken` 쿠키(우리 서비스가 `*.luxiacloud.com` 하위 도메인일 때 함께 옴)로 LUXIA 사용자 정보 API(`LUXIA_MYINFO_URL`)를 한 번 부르고, 사용자 ID를 `LUXIA_USERS_FILE` 표에서 찾아 우리 세션 토큰을 준다. 그 뒤 요청은 dev와 같다. LUXIA 토큰은 저장·기록하지 않고, 서명 비밀키와 refreshToken은 받지 않는다. 헤더 이름·형식과 사용자 ID 항목은 환경변수로 바꾼다(`.env.example`). 로컬 확인은 `npm run mock:luxia`(토큰 `mock:<이메일>`).
+  - **세션 중 재확인:** 로그인 뒤에도 서버는 로그인이 필요한 요청마다 LUXIA 쿠키가 있고 세션 사용자와 같은 사용자의 것인지 본다(`LuxiaIdentity`). 같은 토큰의 LUXIA 답은 `LUXIA_RECHECK_MINUTES`(기본 5분) 동안 믿고, 지나거나 토큰이 바뀌면 LUXIA에 다시 묻는다(토큰은 SHA-256 해시로만 캐시). LUXIA 장애(502) 때는 이미 확인한 토큰을 예전 답으로 통과시키고 한 간격 뒤에 다시 묻는다(요청마다 물으면 장애 동안 요청이 시간 초과만큼 늦어진다). 웹은 지금 세션 토큰으로 보낸 요청이 401이면 로그아웃하고(동시에 온 401·예전 토큰의 늦은 401은 무시), 로그인 화면이 `luxia-login`을 다시 부른다. 그래서 LUXIA 계정을 바꾸면 사용자는 누르던 화면으로 새 계정으로 들어간다. LUXIA 액세스 토큰 수명이 짧고(예시 200초·3600초) 우리 화면에 있는 동안 갱신되지 않으면 0보다 큰 값은 사용자를 계속 로그아웃시키므로, 그때는 0(같은 토큰은 다시 묻지 않음)으로 둔다.
 - **역할·권한 (`src/auth/roles.ts`, 개발 초안):** 열람자·요청자·승인자·관리자. 기능별 허용 역할 표 하나로 관리하고, 관리자는 모든 권한을 가진다. 공개범위 `internal` 결과는 본인과 `internal:read`(승인자·관리자)만 본다(COM-04). LUXIA 권한 체계를 받으면 표를 맞춘다.
 - **경로는 기본 로그인 필요.** 로그인 전에 열어야 하는 경로만 route config에 `public: true`를 둔다.
 - **MongoDB:** `MONGODB_URI`가 있으면 헬스체크에서 ping한다. 감사 로그·승인 이력 저장(N-6·N-7)은 아직 없다.
